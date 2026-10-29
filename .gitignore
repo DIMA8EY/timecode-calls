@@ -1,0 +1,25 @@
+# Local secrets and runtime data
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+**/!.env.example
+**/data/
+**/backups/
+/backups/
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/audio/
+**/uploads/
+**/storage/
+**/operator.json
+*.pem
+*.key
+*.p12
+*.pfx
+node_modules/
+dist/
+out/
+.claude/

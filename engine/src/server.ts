@@ -1,0 +1,904 @@
+import http from "node:http";
+import { sendMail, smtpConfigured } from "./mailer.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import zlib from "node:zlib";
+import { pipeline } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { pickTranscriber } from "./transcribe/index.js";
+import { analyze } from "./analyze.js";
+import { analyzeYandex } from "./analyze-yandex.js";
+import { RUBRIC } from "./rubric.js";
+import { llmName, complete } from "./llm.js";
+import { stepClient, gradeTraining, SCENARIO } from "./trainer.js";
+import * as store from "./store.js";
+import { UserError, userMsg } from "./errors.js";
+import { NATIVE_EXT, CONVERTIBLE_EXT, canConvert, toMp3 } from "./convert.js";
+import { VOICES, FEMALE_VOICES, cleanVoice } from "./voices.js";
+import { BUILTIN_CLIENTS, OBJECTIONS, INDUSTRIES, DEFAULT_OBJECTIONS, DIFFICULTY_NAME, DIFFICULTY_START, builtinClient, objectionById, type ClientDef } from "./clients.js";
+import { PERSONAS } from "./personas.js";
+import { classifyOutcome } from "./outcome.js";
+import * as blog from "./blog.js";
+import type { Transcript } from "./types.js";
+import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, listPayments } from "./billing.js";
+import * as integ from "./integrations.js";
+import { PLANS } from "./plans.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const WEB = path.resolve(here, "../../web");
+const DEMO = path.resolve(here, "../../demo");
+const PORT = Number(process.env.PORT || 3000);
+const MAX = 500 * 1048576;
+
+function loadEnv() {
+  if (process.env.SKIP_DOTENV) return; // тесты не должны подхватывать боевые ключи из .env
+  const f = path.resolve(here, "../.env");
+  if (!fs.existsSync(f)) return;
+  for (const line of fs.readFileSync(f, "utf8").split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
+    const k = m?.[1], v = m?.[2];
+    if (k && v && !process.env[k]) process.env[k] = v;
+  }
+}
+loadEnv();
+store.failStuckCalls();
+
+/* ---------- утилиты ---------- */
+class HttpError extends Error {
+  constructor(public code: number, msg: string) { super(msg); }
+}
+
+/** Тело запроса пишется прямо в файл: запись на сотни мегабайт не оседает в памяти. */
+function bodyToFile(req: http.IncomingMessage, dest: string, limit = MAX): Promise<number> {
+  return new Promise((ok, fail) => {
+    const out = fs.createWriteStream(dest);
+    let n = 0, failed = false;
+    const abort = (e: unknown) => { if (failed) return; failed = true; out.destroy(); fs.rmSync(dest, { force: true }); fail(e); };
+    req.on("data", (c: Buffer) => {
+      n += c.length;
+      if (n > limit) { abort(new HttpError(413, "Файл слишком большой")); req.destroy(); return; }
+      if (!out.write(c)) { req.pause(); out.once("drain", () => req.resume()); }
+    });
+    req.on("end", () => { if (!failed) out.end(() => ok(n)); });
+    req.on("error", abort);
+    req.on("aborted", () => abort(new HttpError(400, "Загрузка прервана")));
+    out.on("error", abort);
+  });
+}
+
+/** Очередь обработки: одновременно не больше MAX_JOBS записей, остальные ждут (иначе параллельные разборы съедают память и платные вызовы). */
+const MAX_JOBS = Math.max(1, Number(process.env.CALL_CONCURRENCY || 2));
+let activeJobs = 0;
+const jobQueue: (() => void)[] = [];
+function enqueue<T>(job: () => Promise<T>): Promise<T> {
+  return new Promise((ok, fail) => {
+    const run = () => { activeJobs++; job().then(ok, fail).finally(() => { activeJobs--; jobQueue.shift()?.(); }); };
+    if (activeJobs < MAX_JOBS) run(); else jobQueue.push(run);
+  });
+}
+
+function body(req: http.IncomingMessage, limit = MAX): Promise<Buffer> {
+  return new Promise((ok, fail) => {
+    const parts: Buffer[] = [];
+    let n = 0;
+    req.on("data", (c: Buffer) => {
+      n += c.length;
+      if (n > limit) { fail(new HttpError(413, "Файл слишком большой")); req.destroy(); return; }
+      parts.push(c);
+    });
+    req.on("end", () => ok(Buffer.concat(parts)));
+    req.on("error", fail);
+  });
+}
+async function json<T = Record<string, unknown>>(req: http.IncomingMessage, limit = 1048576): Promise<T> {
+  let v: unknown;
+  try { v = JSON.parse((await body(req, limit)).toString("utf8")); }
+  catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, "Некорректный запрос"); }
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "Некорректный запрос");
+  return v as T;
+}
+function send(res: http.ServerResponse, code: number, data: unknown, headers: Record<string, string | string[]> = {}) {
+  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
+  res.end(JSON.stringify(data));
+}
+function cookie(req: http.IncomingMessage, name: string): string | undefined {
+  for (const part of (req.headers.cookie || "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return undefined;
+}
+// Secure по умолчанию, если сайт на https (SITE_URL); COOKIE_SECURE=0 — явно отключить (для http на localhost).
+const secure = () => (process.env.COOKIE_SECURE === "0" ? "" : process.env.COOKIE_SECURE === "1" || (process.env.SITE_URL || "").startsWith("https://") ? "; Secure" : "");
+const sessionCookie = (token: string) => `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${store.SESSION_TTL_MS / 1000}${secure()}`;
+
+/** Простая защита от перебора пароля: не больше 10 попыток за 15 минут с одного адреса. */
+const attempts = new Map<string, number[]>();
+function throttle(ip: string, max = 10) {
+  const t = Date.now(), recent = (attempts.get(ip) ?? []).filter((x) => t - x < 15 * 60000);
+  if (recent.length >= max) throw new HttpError(429, "Слишком много попыток. Подождите 15 минут.");
+  recent.push(t); attempts.set(ip, recent);
+}
+// Без чистки Map растёт на каждый новый адрес.
+setInterval(() => {
+  const t = Date.now();
+  for (const [k, v] of attempts) if (v.every((x) => t - x >= 15 * 60000)) attempts.delete(k);
+}, 10 * 60000).unref();
+
+/** За прокси (Render и т.п.) remoteAddress — адрес прокси; реальный клиент в X-Forwarded-For, если задан TRUST_PROXY=1. */
+function clientIp(req: http.IncomingMessage): string {
+  if (process.env.TRUST_PROXY === "1") {
+    const xf = String(req.headers["x-forwarded-for"] || "").split(",").pop()?.trim();
+    if (xf) return xf;
+  }
+  return req.socket.remoteAddress || "?";
+}
+
+/** История тренажёра приходит из браузера: проверяем форму и размер, прежде чем отдавать модели. */
+function cleanHistory(h: unknown): { role: "user" | "assistant"; text: string }[] {
+  if (!Array.isArray(h) || h.length > 200) throw new HttpError(400, "Некорректная история диалога");
+  return h.map((m) => {
+    const r = (m as { role?: unknown })?.role, t = (m as { text?: unknown })?.text;
+    if ((r !== "user" && r !== "assistant") || typeof t !== "string") throw new HttpError(400, "Некорректная история диалога");
+    return { role: r, text: t.slice(0, 1000) };
+  });
+}
+
+const hasStt = () => !!((process.env.YANDEX_STT_KEY || process.env.YANDEX_API_KEY) && process.env.YANDEX_FOLDER_ID);
+
+/** Моно-запись: распознавание делит речь на двух говорящих, но не знает, кто из них менеджер. Роли определяет модель по смыслу. */
+async function assignRoles(t: Transcript): Promise<Transcript> {
+  const tags = new Set(t.lines.map((l) => l.tag).filter(Boolean));
+  if (tags.size < 2 || !llmName()) return t;
+  const sample = t.lines.slice(0, 30).map((l) => `Говорящий ${l.tag}: ${l.text}`).join(String.fromCharCode(10));
+  try {
+    const ans = await complete(
+      "Это начало телефонного разговора менеджера по продажам с клиентом. Определи, какой говорящий менеджер (представляется от компании, задаёт вопросы, предлагает услугу). Ответь одной цифрой: номер говорящего-менеджера.",
+      [{ role: "user", text: sample }], 0);
+    const mgr = ans.match(/\d/)?.[0];
+    if (!mgr || !tags.has(mgr)) return t;
+    return { ...t, lines: t.lines.map((l) => ({ ...l, who: l.tag === mgr ? "manager" : "client" })) };
+  } catch { return t; }
+}
+
+function shapeAnalysis(a: Awaited<ReturnType<typeof analyze>>) {
+  const titles = Object.fromEntries(RUBRIC.map((c) => [c.code, { title: c.title, block: c.block }]));
+  return {
+    score: a.scored.score, max: a.scored.max, byBlock: a.scored.byBlock, counts: a.scored.counts,
+    lossAt: a.lossAt, rejected: a.rejected, model: a.model, transcript: a.transcript,
+    findings: a.findings.map((f) => ({ ...f, ...(titles[f.code] ?? { title: f.code, block: "" }) })),
+  };
+}
+const runAnalysis = (t: Transcript) => (llmName() === "claude" ? analyze(t) : analyzeYandex(t));
+
+/** Приём записи: проверки, поток в файл, постановка в очередь. Общий для кабинета и для API с ключом. */
+async function acceptUpload(req: http.IncomingMessage, user: store.User, name: string, managerId: number | null, externalId?: string): Promise<number> {
+  if (!store.isEmailVerified(user.id)) throw new HttpError(403, "Сначала подтвердите почту: ссылка в письме, которое мы отправили при регистрации");
+  throttle("upload:" + user.id, 60);
+  const fext = path.extname(name).slice(1).toLowerCase();
+  if (hasStt() && !NATIVE_EXT.has(fext) && !(CONVERTIBLE_EXT.has(fext) && canConvert())) throw new HttpError(400, `Формат .${fext || "?"} не поддерживается. Загрузите mp3, wav, ogg, amr или m4a.`);
+  if (store.minutesLeft(user.company_id) <= 0) throw new HttpError(403, store.quota(user.company_id).trial ? "Пробные минуты распознавания закончились. Выберите тариф в разделе «Тарифы»." : "Лимит минут тарифа исчерпан. Перейдите на старший тариф в разделе «Тарифы».");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moment-"));
+  const file = path.join(dir, "call" + (path.extname(name).replace(/[^.\w]/g, "") || ".mp3"));
+  let id: number;
+  try {
+    if (!(await bodyToFile(req, file))) throw new HttpError(400, "Пустой файл");
+    try { id = store.createCall(user.company_id, user.id, managerId, name); }
+    catch (e) { throw new HttpError(403, userMsg(e, "Не удалось загрузить")); }
+    if (externalId) integ.setExternalId(id, externalId);
+  } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
+  enqueue(() => processCall(id, file, name)).catch((e) => console.error("processCall", e));
+  return id;
+}
+
+/** Обработка записи в фоне: пользователь не ждёт ответа запроса и может закрыть страницу. */
+async function processCall(id: number, srcFile: string, filename: string) {
+  const dir = path.dirname(srcFile);
+  let file = srcFile;
+  try {
+    let ext = path.extname(filename).replace(/[^.\w]/g, "") || ".mp3";
+    // Телефонные форматы (amr, m4a и др.) переводим в mp3: SpeechKit их не читает, а браузер не проигрывает.
+    if (CONVERTIBLE_EXT.has(ext.slice(1).toLowerCase()) && hasStt()) {
+      file = path.join(dir, "converted.mp3");
+      await toMp3(srcFile, file);
+      ext = ".mp3";
+    }
+    // Запись хранится в каталоге данных (срок: AUDIO_RETENTION_DAYS) и доступна в кабинете по правам роли.
+    const keep = `${id}${ext.toLowerCase()}`;
+    fs.copyFileSync(file, store.audioFile(keep));
+    store.setAudio(id, keep);
+    const tr = pickTranscriber();
+    const t = await assignRoles(await tr.run(file));
+    if (!llmName()) throw new Error("Не задан ключ модели для разбора (YANDEX_GPT_KEY или ANTHROPIC_API_KEY)");
+    // Если до ЛПР не дозвонились (секретарь, автоответчик), звонок не оцениваем и в статистику не берём.
+    const oc = await classifyOutcome(t);
+    if (oc.kind === "no_contact") {
+      store.finishCall(id, { duration: t.duration, score: null, lossAt: null, rejected: 0, model: "-", mock: tr.name === "mock", transcript: t, findings: [], kind: "no_contact", reason: oc.reason });
+      return;
+    }
+    const a = shapeAnalysis(await runAnalysis(t));
+    store.finishCall(id, {
+      duration: a.transcript.duration, score: a.score, lossAt: a.lossAt, rejected: a.rejected,
+      model: a.model, mock: tr.name === "mock", transcript: a.transcript, findings: a.findings,
+    });
+  } catch (e) {
+    console.error("processCall", id, e);
+    try { store.failCall(id, e instanceof UserError ? e.message : "Не удалось обработать запись. Попробуйте загрузить её ещё раз."); } catch (e2) { console.error("failCall", e2); }
+  } finally {
+    // Временную копию для распознавания удаляем: постоянная лежит в каталоге записей.
+    fs.rmSync(dir, { recursive: true, force: true });
+    integ.notifyCall(id).catch((e) => console.error("notifyCall", e)); // уведомление CRM-вебхука
+  }
+}
+
+/** Отдаёт запись с поддержкой Range, чтобы в плеере работала перемотка. */
+const AUDIO_TYPES: Record<string, string> = { ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".opus": "audio/ogg", ".webm": "audio/webm" };
+function serveAudio(req: http.IncomingMessage, res: http.ServerResponse, a: { file: string; name: string; filename: string }, download: boolean) {
+  const size = fs.statSync(a.file).size;
+  const type = AUDIO_TYPES[path.extname(a.name).toLowerCase()] ?? "application/octet-stream";
+  const base = path.basename(a.filename, path.extname(a.filename)).replace(/[^\wЀ-ӿ.-]+/g, "_").slice(0, 80) || "call";
+  const headers: Record<string, string> = { "Content-Type": type, "Accept-Ranges": "bytes", "Cache-Control": "private, no-store" };
+  if (download) headers["Content-Disposition"] = `attachment; filename*=UTF-8''${encodeURIComponent(base + path.extname(a.name))}`;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ""));
+  if (m && (m[1] || m[2])) {
+    let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2])), end = m[1] && m[2] ? Number(m[2]) : size - 1;
+    end = Math.min(end, size - 1);
+    if (start > end || start >= size) { res.writeHead(416, { "Content-Range": `bytes */${size}` }); res.end(); return; }
+    res.writeHead(206, { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(end - start + 1) });
+    fs.createReadStream(a.file, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...headers, "Content-Length": String(size) });
+  fs.createReadStream(a.file).pipe(res);
+}
+
+/* ---------- статика ---------- */
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2",
+  ".wav": "audio/wav", ".mp3": "audio/mpeg", ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8", ".xml": "application/xml; charset=utf-8", ".txt": "text/plain; charset=utf-8",
+};
+const COMPRESSIBLE = new Set([".html", ".js", ".css", ".svg", ".json", ".webmanifest", ".xml", ".txt"]);
+
+/* Данные оператора персональных данных лежат в engine/operator.json и подставляются в страницы. */
+type Operator = { name?: string; inn?: string; email?: string; city?: string; telegram?: string };
+function operator(): Operator {
+  try { return JSON.parse(fs.readFileSync(path.resolve(here, "../operator.json"), "utf8")) as Operator; } catch { return {}; }
+}
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
+
+/** Адрес сайта для canonical, sitemap и соцсетей. Без SITE_URL берётся из запроса. */
+function siteUrl(req: http.IncomingMessage): string {
+  if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, "");
+  const proto = String(req.headers["x-forwarded-proto"] || "http").split(",")[0]!.trim();
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || `localhost:${PORT}`).split(",")[0]!.trim();
+  return `${proto}://${host.replace(/[^\w.:-]/g, "")}`;
+}
+
+function fillTemplate(html: string, req: http.IncomingMessage): string {
+  const o = operator();
+  const name = esc(o.name || "оператор");
+  const inn = o.inn ? `, ИНН ${esc(o.inn)}` : "";
+  const contact = o.email ? `по адресу ${esc(o.email)}` : "через форму заявки на главной странице сайта";
+  const verify = process.env.YANDEX_VERIFICATION ? `<meta name="yandex-verification" content="${esc(process.env.YANDEX_VERIFICATION)}">` : "";
+  return html
+    .replaceAll("{{OP_NAME}}", name).replaceAll("{{OP_INN}}", inn).replaceAll("{{OP_CONTACT}}", contact)
+    .replaceAll("{{AUDIO_DAYS}}", String(store.AUDIO_DAYS)).replaceAll("{{OP_EMAIL}}", esc(o.email || "")).replaceAll("{{OP_CITY}}", esc(o.city || ""))
+    .replaceAll("{{SITE_URL}}", esc(siteUrl(req))).replaceAll("{{YANDEX_VERIFICATION}}", verify)
+    .replaceAll("{{METRIKA}}", METRIKA)
+    // Шрифты встраиваются прямо в страницу: на один блокирующий запрос меньше.
+    .replace("{{FONT_FACES}}", () => fontFaces())
+    .replace("{{BLOG_LATEST}}", () => blog.latestCards(3));
+}
+
+const METRIKA = `<!-- Yandex.Metrika -->
+<script>(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r){return;}}k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})(window,document,'script','https://mc.yandex.ru/metrika/tag.js?id=113725045','ym');ym(113725045,'init',{ssr:true,webvisor:true,clickmap:true,ecommerce:"dataLayer",referrer:document.referrer,url:location.href,accurateTrackBounce:true,trackLinks:true});</script>
+<noscript><div><img src="https://mc.yandex.ru/watch/113725045" style="position:absolute;left:-9999px;" alt=""/></div></noscript>`;
+
+const TG_TOKEN = process.env.TG_TOKEN || "";
+const TG_CHAT = process.env.TG_CHAT || "";
+function notifyTelegram(text: string) {
+  if (!TG_TOKEN || !TG_CHAT) return;
+  fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: TG_CHAT, text, parse_mode: "HTML" }),
+    signal: AbortSignal.timeout(10000),
+  }).catch((e) => console.error("tg notify error:", e.message));
+}
+async function sendVerification(req: http.IncomingMessage, user: { id: number; email: string; name: string }) {
+  const link = (smtpConfigured() ? siteUrl(req) : 'http://' + (req.headers.host || 'localhost')) + '/api/auth/verify?token=' + store.createEmailToken(user.id);
+  try {
+    await sendMail(user.email, 'Подтвердите почту в Таймкоде',
+      `Здравствуйте, ${user.name}!\n\nЧтобы подтвердить почту, откройте ссылку (действует 48 часов):\n${link}\n\nЕсли вы не регистрировались в Таймкоде, просто проигнорируйте письмо.`);
+  } catch (e) { console.error('mail error:', e instanceof Error ? e.message : e); }
+}
+function notifyRegistration(company: string, name: string, email: string) {
+  const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
+  const f = (v: string) => esc(String(v).slice(0, 120));
+  notifyTelegram(`<b>Новая регистрация</b>\nКомпания: ${f(company)}\nИмя: ${f(name)}\nEmail: ${f(email)}\nВремя: ${time}`);
+}
+
+let fontCss = "";
+function fontFaces(): string {
+  if (!fontCss) { try { fontCss = fs.readFileSync(path.join(WEB, "fonts", "fonts.css"), "utf8"); } catch { fontCss = ""; } }
+  return fontCss;
+}
+
+/** Отдаёт текст, сжатый gzip, если браузер это умеет. */
+function sendText(req: http.IncomingMessage, res: http.ServerResponse, code: number, type: string, text: string | Buffer, cache: string) {
+  const raw = typeof text === "string" ? Buffer.from(text, "utf8") : text;
+  const gz = /\bgzip\b/.test(String(req.headers["accept-encoding"] || "")) && raw.length > 1024;
+  const out = gz ? zlib.gzipSync(raw, { level: 9 }) : raw;
+  res.writeHead(code, { "Content-Type": type, "Cache-Control": cache, "Vary": "Accept-Encoding", "Content-Length": out.length, ...(gz ? { "Content-Encoding": "gzip" } : {}) });
+  res.end(req.method === "HEAD" ? undefined : out);
+}
+
+function cacheFor(ext: string, versioned: boolean): string {
+  if (ext === ".html") return "no-cache";
+  if (ext === ".woff2" || versioned) return "public, max-age=31536000, immutable";
+  if (ext === ".css" || ext === ".js") return "no-cache";
+  return "public, max-age=604800";
+}
+
+function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, root: string, rel: string, code = 200): boolean {
+  const target = path.resolve(root, "." + path.sep + (rel.endsWith("/") ? rel + "index.html" : rel));
+  if (!target.startsWith(root + path.sep) || !fs.existsSync(target) || !fs.statSync(target).isFile()) return false;
+  const ext = path.extname(target);
+  const type = TYPES[ext] || "application/octet-stream";
+  const versioned = /[?&]v=/.test(req.url || "");
+
+  if (ext === ".html") {
+    sendText(req, res, code, type, fillTemplate(fs.readFileSync(target, "utf8"), req), "no-cache");
+    return true;
+  }
+  if (COMPRESSIBLE.has(ext)) {
+    sendText(req, res, code, type, fs.readFileSync(target), cacheFor(ext, versioned));
+    return true;
+  }
+
+  // Частичная выдача (Range): без неё браузер не умеет перематывать звук.
+  const size = fs.statSync(target).size;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ""));
+  if (m && (m[1] || m[2])) {
+    let start = m[1] ? Number(m[1]) : size - Number(m[2]);
+    let end = m[1] && m[2] ? Number(m[2]) : size - 1;
+    start = Math.max(0, start); end = Math.min(size - 1, end);
+    if (start > end) { res.writeHead(416, { "Content-Range": `bytes */${size}` }); res.end(); return true; }
+    res.writeHead(206, { "Content-Type": type, "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": end - start + 1, "Cache-Control": cacheFor(ext, versioned) });
+    pipeline(fs.createReadStream(target, { start, end }), res, () => {});
+    return true;
+  }
+  res.writeHead(code, { "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": size, "Cache-Control": cacheFor(ext, versioned) });
+  if (req.method === "HEAD") { res.end(); return true; }
+  pipeline(fs.createReadStream(target), res, () => {});
+  return true;
+}
+
+/** Страницы, которые поисковик должен знать. Кабинет, демо и API закрыты от индексации. */
+const PUBLIC_PAGES = [
+  { loc: "/", priority: "1.0", changefreq: "weekly" },
+  { loc: "/privacy", priority: "0.3", changefreq: "yearly" },
+  { loc: "/consent", priority: "0.3", changefreq: "yearly" },
+];
+function robotsTxt(req: http.IncomingMessage): string {
+  return [
+    "User-agent: *", "Disallow: /app/", "Disallow: /api/", "Disallow: /demo", "Disallow: /primer-otcheta", "Allow: /", "",
+    `Sitemap: ${siteUrl(req)}/sitemap.xml`, "",
+  ].join("\n");
+}
+function sitemapXml(req: http.IncomingMessage): string {
+  const base = siteUrl(req);
+  const lastmod = new Date(fs.statSync(path.join(WEB, "index.html")).mtimeMs).toISOString().slice(0, 10);
+  const rows = PUBLIC_PAGES.map((p) => `  <url><loc>${esc(base + p.loc)}</loc><lastmod>${lastmod}</lastmod><changefreq>${p.changefreq}</changefreq><priority>${p.priority}</priority></url>`)
+    .concat(blog.sitemapEntries().map((e) => `  <url><loc>${esc(base + e.loc)}</loc><lastmod>${e.lastmod}</lastmod><changefreq>monthly</changefreq><priority>${e.loc === "/blog" ? "0.7" : "0.8"}</priority></url>`));
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` + rows.join("\n") + `\n</urlset>\n`;
+}
+
+/** Заголовки безопасности для всех ответов. Микрофон разрешён только своему сайту (голосовой тренажёр). */
+function securityHeaders(res: http.ServerResponse) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Permissions-Policy", "microphone=(self), camera=(), geolocation=(), payment=()");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Content-Security-Policy",
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+    "media-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'");
+  if (process.env.COOKIE_SECURE === "1") res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+}
+
+/* ---------- маршруты ---------- */
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = (req.url || "/").split("?")[0] ?? "/";
+    const ip = clientIp(req);
+    securityHeaders(res);
+
+    if ((req.method === "GET" || req.method === "HEAD") && !url.startsWith("/api/")) {
+      if (url === "/robots.txt") return sendText(req, res, 200, TYPES[".txt"]!, robotsTxt(req), "public, max-age=3600");
+      if (url === "/sitemap.xml") return sendText(req, res, 200, TYPES[".xml"]!, sitemapXml(req), "public, max-age=3600");
+      if (url === "/blog/") { res.writeHead(301, { Location: "/blog" }); res.end(); return; }
+      if (url === "/blog") return sendText(req, res, 200, TYPES[".html"]!, fillTemplate(blog.renderIndex(), req), "no-cache");
+      const post = url.match(/^\/blog\/([a-z0-9-]+)\/?$/);
+      if (post) {
+        if (url.endsWith("/")) { res.writeHead(301, { Location: url.slice(0, -1) }); res.end(); return; }
+        const html = blog.renderPost(post[1]!);
+        if (html) return sendText(req, res, 200, TYPES[".html"]!, fillTemplate(html, req), "no-cache");
+      }
+      // Служебные файлы (макеты, исходники статей) наружу не отдаются.
+      if (url.includes("/_")) { if (!serveStatic(req, res, WEB, "/404.html", 404)) send(res, 404, {}); return; }
+      if (url === "/demo" || url === "/demo/") { if (serveStatic(req, res, DEMO, "/kabinet.html")) return; }
+      else if (url === "/primer-otcheta") { if (serveStatic(req, res, DEMO, "/primer-otcheta.html")) return; }
+      else if (url === "/privacy" || url === "/consent") { if (serveStatic(req, res, WEB, url + ".html")) return; }
+      else if (url === "/app") { res.writeHead(301, { Location: "/app/" }); res.end(); return; }
+      else if (url === "/index.html") { res.writeHead(301, { Location: "/" }); res.end(); return; }
+      else if (!url.endsWith(".html") || url.startsWith("/app/")) {
+        let rel = "/";
+        try { rel = decodeURIComponent(url); } catch { rel = "/__bad__"; }
+        if (serveStatic(req, res, WEB, rel)) return;
+      }
+      if (!serveStatic(req, res, WEB, "/404.html", 404)) send(res, 404, { error: "Страница не найдена" });
+      return;
+    }
+
+    if (!url.startsWith("/api/")) return send(res, 404, { error: "Не найдено" });
+
+    /* --- Публичный API: Bearer-ключ, без кук, без CSRF-заголовка --- */
+    if (url.startsWith("/api/v1/")) {
+      throttle("apikey:" + ip, 600);
+      const ku = integ.userByKey(req.headers.authorization);
+      if (!ku) { throttle("badkey:" + ip, 20); throw new HttpError(401, "Неверный или отозванный API-ключ"); }
+      if (req.method === "GET" && url === "/api/v1/ping") return send(res, 200, { ok: true, company_id: ku.company_id });
+      if (req.method === "POST" && url === "/api/v1/calls") {
+        let name = "call.mp3";
+        try { name = decodeURIComponent(String(req.headers["x-filename"] || "call.mp3")).slice(0, 200) || "call.mp3"; } catch { /* битое имя */ }
+        let managerId: number | null = null;
+        const em = String(req.headers["x-manager-email"] || "").trim();
+        if (em) { managerId = integ.managerByEmail(ku.company_id, em); if (!managerId) throw new HttpError(400, "Менеджер с такой почтой не найден в компании"); }
+        const ext = String(req.headers["x-external-id"] || "").trim();
+        const id = await acceptUpload(req, ku, name, managerId, ext || undefined);
+        return send(res, 202, { id, status: "processing" });
+      }
+      const one = url.match(/^\/api\/v1\/calls\/(\d+)$/);
+      if (req.method === "GET" && one) {
+        const c = store.getCall(ku, Number(one[1]));
+        if (!c) throw new HttpError(404, "Звонок не найден");
+        return send(res, 200, integ.callView(c, new URL(req.url || "", "http://x").searchParams.get("full") === "1"));
+      }
+      if (req.method === "GET" && url.startsWith("/api/v1/calls")) {
+        const ext = new URL(req.url || "", "http://x").searchParams.get("external_id");
+        if (!ext) throw new HttpError(400, "Укажите параметр external_id");
+        return send(res, 200, { calls: integ.findByExternal(ku, ext) });
+      }
+      throw new HttpError(404, "Не найдено");
+    }
+    /* --- Вебхук ЮKassa: без кук, статус перепроверяется запросом в ЮKassa --- */
+    if (req.method === "POST" && url === "/api/billing/yookassa") {
+      throttle("ykhook:" + ip, 300);
+      const b = await json(req, 65536);
+      try { await handleWebhook(b); } catch (e) { console.error("yookassa webhook", e); throw new HttpError(500, "Повторите позже"); }
+      return send(res, 200, { ok: true });
+    }
+
+    // Защита от подделки запросов с чужих сайтов: все изменяющие запросы несут свой заголовок.
+    if (req.method !== "GET" && req.headers["x-requested-with"] !== "moment") throw new HttpError(403, "Запрос отклонён");
+
+    /* --- без входа --- */
+    if (req.method === "POST" && url === "/api/auth/register") {
+      throttle(ip);
+      const b = await json<{ company: string; name: string; email: string; password: string; consent: boolean }>(req);
+      if (!b.consent) throw new HttpError(400, "Нужно согласие на обработку персональных данных");
+      let u;
+      try { u = await store.registerCompany(String(b.company || ""), String(b.name || ""), String(b.email || ""), String(b.password || "")); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Ошибка регистрации")); }
+      notifyRegistration(String(b.company || ""), String(b.name || ""), String(b.email || ""));
+      void sendVerification(req, u);
+      return send(res, 200, { user: u }, { "Set-Cookie": sessionCookie(store.startSession(u.id)) });
+    }
+    if (req.method === "GET" && url === "/api/auth/verify") {
+      throttle("verify:" + ip, 20);
+      const ok = store.confirmEmail(new URL(req.url || "", "http://x").searchParams.get("token") || "");
+      res.writeHead(302, { Location: "/app/?verified=" + (ok ? "1" : "0") });
+      return void res.end();
+    }
+    if (req.method === "POST" && url === "/api/auth/login") {
+      throttle(ip);
+      const b = await json<{ email: string; password: string }>(req);
+      let u;
+      try { u = await store.login(String(b.email || ""), String(b.password || "")); }
+      catch (e) { if (e instanceof Error && e.message === "DISABLED") throw new HttpError(403, "Доступ отключён владельцем компании. Обратитесь к нему."); throw e; }
+      if (!u) throw new HttpError(401, "Неверная почта или пароль");
+      return send(res, 200, { user: u }, { "Set-Cookie": sessionCookie(store.startSession(u.id)) });
+    }
+    if (req.method === "POST" && url === "/api/auth/recover") {
+      throttle("recover:" + ip, 8);
+      const b = await json<{ email: string; code: string; password: string }>(req);
+      let ok = false;
+      try { ok = await store.recoverPassword(String(b.email || ""), String(b.code || ""), String(b.password || "")); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось сменить пароль")); }
+      if (!ok) throw new HttpError(400, "Почта или код восстановления не подходят");
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url === "/api/auth/logout") {
+      const t = cookie(req, "sid");
+      if (t) store.endSession(t);
+      return send(res, 200, { ok: true }, { "Set-Cookie": "sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0" });
+    }
+
+    // Заявка на демо с главной страницы: без входа, с ограничением частоты.
+    if (req.method === "POST" && url === "/api/leads") {
+      throttle("lead:" + ip);
+      const b = await json<{ name: string; contact: string; company: string; teamSize: string; note: string; consent: boolean; website?: string }>(req);
+      if (b.website) return send(res, 200, { ok: true }); // скрытое поле для ботов: люди его не видят
+      if (!b.consent) throw new HttpError(400, "Нужно согласие на обработку персональных данных");
+      try { store.addLead({ name: String(b.name || ""), contact: String(b.contact || ""), company: String(b.company || ""), teamSize: String(b.teamSize || ""), note: String(b.note || "") }); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить")); }
+      return send(res, 200, { ok: true });
+    }
+
+    /* --- дальше только после входа --- */
+    const user = store.userBySession(cookie(req, "sid"));
+    if (!user) throw new HttpError(401, "Нужно войти");
+    const canManage = user.role !== "mgr";
+
+    if (req.method === "POST" && url === "/api/auth/resend") {
+      throttle("resend:" + user.id, 3);
+      if (store.isEmailVerified(user.id)) return send(res, 200, { ok: true, verified: true });
+      await sendVerification(req, user);
+      return send(res, 200, { ok: true, mailed: smtpConfigured() });
+    }
+    if (req.method === "GET" && url === "/api/me") {
+      const company = (store.db.prepare("SELECT name FROM companies WHERE id = ?").get(user.company_id) as { name: string } | undefined)?.name ?? "";
+      const op = operator();
+      return send(res, 200, { user, company, stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), audioDays: store.AUDIO_DAYS, recovery: store.hasRecoveryCode(user.id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, support: { email: op.email || null, telegram: op.telegram || null } });
+    }
+    if (req.method === "POST" && url === "/api/settings") {
+      const b = await json<{ name?: unknown; company?: unknown; product?: unknown; avgCheck?: unknown; voice?: unknown; role?: unknown; speed?: unknown }>(req);
+      try {
+        if (typeof b.name === "string") store.renameUser(user.id, b.name);
+        if (typeof b.company === "string") {
+          if (user.role !== "owner") throw new UserError("Название компании меняет только владелец");
+          store.renameCompany(user.company_id, b.company);
+        }
+        if (typeof b.product === "string") {
+          if (user.role !== "owner") throw new UserError("Описание продукта меняет только владелец");
+          store.setProduct(user.company_id, b.product);
+        }
+        if (b.avgCheck !== undefined) {
+          if (user.role !== 'owner') throw new UserError('Средний чек задаёт только владелец');
+          store.setAvgCheck(user.company_id, Number(b.avgCheck));
+        }
+        if (b.voice !== undefined) store.saveVoice(user.id, cleanVoice(b, store.getVoice(user.id)));
+      } catch (e) { throw new HttpError(400, userMsg(e, "Не удалось сохранить")); }
+      return send(res, 200, { ok: true, voice: store.getVoice(user.id) });
+    }
+    if (req.method === "POST" && url === "/api/auth/password") {
+      throttle("pw:" + user.id);
+      const b = await json<{ current: string; next: string }>(req);
+      try { await store.changePassword(user.id, String(b.current || ""), String(b.next || ""), cookie(req, "sid")); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось сменить пароль")); }
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url === "/api/auth/recovery-code") {
+      throttle("pw:" + user.id);
+      const b = await json<{ password: string }>(req);
+      if (!(await store.login(user.email, String(b.password || "")))) throw new HttpError(400, "Пароль неверный");
+      return send(res, 200, { code: await store.createRecoveryCode(user.id) });
+    }
+    if (req.method === "GET" && url === "/api/rubric") {
+      return send(res, 200, { rubric: RUBRIC.map(({ code, block, title, weight, looksFor }) => ({ code, block, title, weight, looksFor })) });
+    }
+    if (req.method === "GET" && url === "/api/stats") return send(res, 200, store.stats(user));
+    if (req.method === "GET" && url === "/api/analytics") {
+      const sp = new URL(req.url ?? "", "http://x").searchParams;
+      const d = Number(sp.get("days")), mid = Number(sp.get("manager")) || null;
+      if (mid && user.role !== "mgr" && !store.managerBelongs(user.company_id, mid)) throw new HttpError(400, "Менеджер не найден");
+      return send(res, 200, store.analytics(user, [7, 30, 90].includes(d) ? d : 30, mid));
+    }
+    if (req.method === "GET" && url === "/api/ranking") {
+      const d = Number(new URL(req.url ?? "", "http://x").searchParams.get("days"));
+      return send(res, 200, store.ranking(user, [7, 30, 90].includes(d) ? d : 30));
+    }
+    if (req.method === "GET" && url === "/api/admin") {
+      if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
+      return send(res, 200, store.adminData());
+    }
+    if (req.method === "GET" && url === "/api/admin/env") {
+      if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
+      const envPath = path.resolve(here, "../.env");
+      const raw = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
+      // Читаем только известные ключи — не отдаём произвольное содержимое файла
+      const known = ["YANDEX_API_KEY","YANDEX_STT_KEY","YANDEX_GPT_KEY","YANDEX_FOLDER_ID","YANDEX_GPT_MODEL","YANDEX_TTS_KEY","YANDEX_TTS_VOICE","YANDEX_TTS_SPEED","ANTHROPIC_API_KEY","YOOKASSA_SHOP_ID","YOOKASSA_SECRET_KEY","YOOKASSA_RECEIPT","YOOKASSA_VAT_CODE","SMTP_HOST","SMTP_PORT","SMTP_USER","SMTP_PASS","SMTP_FROM","SITE_URL","TG_TOKEN","TG_CHAT","PORT"];
+      const vals: Record<string, string> = {};
+      for (const line of raw.split(/\r?\n/)) {
+        const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
+        if (m?.[1] && known.includes(m[1])) vals[m[1]] = m[2] ?? "";
+      }
+      return send(res, 200, { keys: known, vals, path: envPath, exists: !!raw });
+    }
+    if (req.method === "POST" && url === "/api/admin/env") {
+      if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
+      const b = await json<Record<string, unknown>>(req);
+      const envPath = path.resolve(here, "../.env");
+      const known = ["YANDEX_API_KEY","YANDEX_STT_KEY","YANDEX_GPT_KEY","YANDEX_FOLDER_ID","YANDEX_GPT_MODEL","YANDEX_TTS_KEY","YANDEX_TTS_VOICE","YANDEX_TTS_SPEED","ANTHROPIC_API_KEY","YOOKASSA_SHOP_ID","YOOKASSA_SECRET_KEY","YOOKASSA_RECEIPT","YOOKASSA_VAT_CODE","SMTP_HOST","SMTP_PORT","SMTP_USER","SMTP_PASS","SMTP_FROM","SITE_URL","TG_TOKEN","TG_CHAT","PORT"];
+      // Читаем существующий файл и обновляем только переданные ключи
+      const raw = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
+      const lines: string[] = raw ? raw.split(/\r?\n/) : [];
+      const updated = new Set<string>();
+      // Перевод строки в значении позволил бы дописать в файл ещё одну переменную — отклоняем целиком.
+      for (const k of known) {
+        if (k in b && /[\r\n]/.test(String(b[k] ?? ""))) throw new HttpError(400, `Значение ${k} не может содержать перенос строки`);
+      }
+      const newLines = lines.map((line) => {
+        const m = line.match(/^\s*([A-Z_]+)\s*=/);
+        const k = m?.[1];
+        if (!k || !known.includes(k) || !(k in b)) return line;
+        updated.add(k);
+        const v = String(b[k] ?? "").trim();
+        return v ? `${k}=${v}` : `# ${k}=`;
+      });
+      // Добавляем новые ключи, которых ещё не было в файле
+      for (const k of known) {
+        if (k in b && !updated.has(k)) {
+          const v = String(b[k] ?? "").trim();
+          if (v) newLines.push(`${k}=${v}`);
+        }
+      }
+      fs.writeFileSync(envPath, newLines.filter((l, i) => l || i < newLines.length - 1).join("\n") + "\n", "utf8");
+      return send(res, 200, { ok: true, note: "Перезапустите сервер, чтобы изменения вступили в силу." });
+    }
+
+    /* Тарифы и оплата */
+    if (req.method === "GET" && url === "/api/billing/status") {
+      await syncPending(user.company_id);
+      return send(res, 200, { plan: planView(user.company_id), plans: PLANS, configured: billingConfigured(), payments: listPayments(user.company_id) });
+    }
+    if (req.method === "POST" && url === "/api/billing/checkout") {
+      throttle("checkout:" + user.id, 20);
+      const b = await json<{ plan?: unknown }>(req);
+      try {
+        const c = await createCheckout(user, String(b.plan || ""), `${siteUrl(req)}/app/?paid=1`);
+        return send(res, 200, { url: c.url });
+      } catch (e) { throw new HttpError(400, userMsg(e, "Не удалось создать платёж. Попробуйте позже.")); }
+    }
+    if (req.method === "POST" && url === "/api/admin/plan") {
+      if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
+      const b = await json<{ companyId?: unknown; plan?: unknown; periods?: unknown }>(req);
+      try { return send(res, 200, { until: store.activatePlan(Number(b.companyId), String(b.plan || ""), Number(b.periods) || 1) }); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось включить тариф")); }
+    }
+
+    /* Интеграции */
+    if (url.startsWith("/api/integrations")) {
+      if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");
+      if (req.method === "GET" && url === "/api/integrations") {
+        const w = integ.getWebhook(user.company_id);
+        return send(res, 200, { keys: integ.listKeys(user.company_id), base: siteUrl(req),
+          webhook: w ? { url: w.url, enabled: !!w.enabled, secret: user.role === "owner" ? w.secret : null, last_status: w.last_status, last_at: w.last_at } : null });
+      }
+      try {
+        if (req.method === "POST" && url === "/api/integrations/keys") { const b = await json<{ name?: unknown }>(req); return send(res, 200, integ.createKey(user, String(b.name || ""))); }
+        const kd = url.match(/^\/api\/integrations\/keys\/(\d+)$/);
+        if (req.method === "DELETE" && kd) return integ.revokeKey(user, Number(kd[1])) ? send(res, 200, { ok: true }) : send(res, 404, { error: "Ключ не найден" });
+        if (req.method === "POST" && url === "/api/integrations/webhook") { const b = await json<{ url?: unknown; enabled?: unknown }>(req); return send(res, 200, await integ.setWebhook(user, String(b.url || ""), b.enabled !== false)); }
+        if (req.method === "DELETE" && url === "/api/integrations/webhook") { integ.deleteWebhook(user); return send(res, 200, { ok: true }); }
+        if (req.method === "POST" && url === "/api/integrations/webhook/test") {
+          throttle("whtest:" + user.id, 10);
+          return send(res, 200, { status: await integ.sendEvent(user.company_id, "ping", { message: "Проверка связи из Таймкода" }) });
+        }
+      } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, userMsg(e, "Не удалось выполнить")); }
+    }
+
+    /* Звонки */
+    if (req.method === "GET" && url === "/api/calls") return send(res, 200, { calls: store.listCalls(user, Number(new URL(req.url || "", "http://x").searchParams.get("offset")) || 0), total: store.countCalls(user) });
+    const callAudio = url.match(/^\/api\/calls\/(\d+)\/audio$/);
+    if (callAudio && req.method === "GET") {
+      const a = store.audioOf(user, Number(callAudio[1]));
+      if (!a) throw new HttpError(404, "Записи нет: срок хранения истёк или файл не сохранялся");
+      return serveAudio(req, res, a, new URL(req.url ?? "", "http://x").searchParams.get("download") === "1");
+    }
+    const retalk = url.match(/^\/api\/calls\/(\d+)\/talk$/);
+    if (retalk && req.method === "POST") {
+      const c = store.getCall(user, Number(retalk[1]));
+      if (!c || (c as { kind?: string }).kind !== "no_contact") throw new HttpError(404, "Звонок не найден");
+      if (!llmName()) throw new HttpError(503, "Не задан ключ модели");
+      const a = shapeAnalysis(await runAnalysis(c.transcript as Transcript));
+      store.finishCall(c.id, { duration: a.transcript.duration, score: a.score, lossAt: a.lossAt, rejected: a.rejected, model: a.model, mock: !!c.mock, transcript: a.transcript, findings: a.findings, kind: "talk" });
+      return send(res, 200, { ok: true });
+    }
+    const callId = url.match(/^\/api\/calls\/(\d+)$/);
+    if (callId) {
+      const id = Number(callId[1]);
+      if (req.method === "GET") {
+        const c = store.getCall(user, id);
+        return c ? send(res, 200, { call: c }) : send(res, 404, { error: "Звонок не найден" });
+      }
+      if (req.method === "DELETE") {
+        return store.deleteCall(user, id) ? send(res, 200, { ok: true }) : send(res, 404, { error: "Звонок не найден" });
+      }
+    }
+    if (req.method === "POST" && url === "/api/calls") {
+      let name = "call.mp3";
+      try { name = decodeURIComponent(String(req.headers["x-filename"] || "call.mp3")).slice(0, 200) || "call.mp3"; } catch { /* битое имя файла — берём запасное */ }
+      let managerId: number | null = user.role === "mgr" ? user.id : null;
+      const wanted = Number(req.headers["x-manager-id"] || 0);
+      if (canManage && wanted) {
+        if (!Number.isInteger(wanted) || wanted < 1 || !store.managerBelongs(user.company_id, wanted)) throw new HttpError(400, "Менеджер не найден");
+        managerId = wanted;
+      }
+      const id = await acceptUpload(req, user, name, managerId);
+      return send(res, 202, { id });
+    }
+
+    /* Команда */
+    if (req.method === "GET" && url === "/api/users") {
+      if (!canManage) throw new HttpError(403, "Недостаточно прав");
+      return send(res, 200, { users: store.listUsers(user.company_id) });
+    }
+    if (req.method === "POST" && url === "/api/users") {
+      if (!canManage) throw new HttpError(403, "Недостаточно прав");
+      const b = await json<{ name: string; email: string; role: store.Role; password: string }>(req);
+      if (b.role !== "mgr" && b.role !== "rop") throw new HttpError(400, "Неверная роль");
+      if (b.role === "rop" && user.role !== "owner") throw new HttpError(403, "Руководителя может добавить только владелец");
+      try { return send(res, 200, { user: await store.addUser(user.company_id, String(b.name || ""), String(b.email || ""), b.role, String(b.password || "")) }); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Ошибка")); }
+    }
+
+    /* Клиенты для тренировок */
+    if (req.method === "GET" && url === "/api/clients") {
+      const characters = PERSONAS.filter((p) => !p.b2bOnly).map((p) => ({ id: p.id, name: p.name, opening: p.opening }));
+      const hidden = store.hiddenBuiltinIds(user.company_id);
+      return send(res, 200, {
+        clients: [...store.listCustomClients(user), ...BUILTIN_CLIENTS.filter((c) => !hidden.has(c.id))], objections: [...OBJECTIONS, ...store.listObjections(user.company_id)], defaults: DEFAULT_OBJECTIONS,
+        industries: INDUSTRIES, difficulties: DIFFICULTY_NAME, starts: DIFFICULTY_START, characters,
+      });
+    }
+    if (req.method === "POST" && url === "/api/clients") {
+      throttle("client:" + user.id, 60);
+      const b = await json<Record<string, unknown>>(req);
+      const str = (k: string) => (typeof b[k] === "string" ? (b[k] as string) : "");
+      try {
+        return send(res, 200, { client: store.addClient(user, { name: str("name"), role: str("role"), company: str("company"), industry: str("industry"), difficulty: str("difficulty"), gender: str("gender"), character: str("character"), description: str("description") }) });
+      } catch (e) { throw new HttpError(400, userMsg(e, "Не удалось создать клиента")); }
+    }
+    if (req.method === "POST" && url === "/api/objections") {
+      throttle("obj:" + user.id, 60);
+      const b = await json<{ title?: unknown; phrase?: unknown }>(req);
+      try { return send(res, 200, { objection: store.addObjection(user, String(b.title ?? ""), String(b.phrase ?? "")) }); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось добавить")); }
+    }
+    const objDel = url.match(/^\/api\/objections\/(o\d+)$/);
+    if (objDel && req.method === "DELETE") {
+      return store.deleteObjection(user, objDel[1]!) ? send(res, 200, { ok: true }) : send(res, 404, { error: "Возражение не найдено или нет прав" });
+    }
+    const clientDel = url.match(/^\/api\/clients\/([\w-]+)$/);
+    if (clientDel && req.method === "DELETE") {
+      const ok = /^c\d+$/.test(clientDel[1]!) ? store.deleteClient(user, clientDel[1]!) : store.hideBuiltinClient(user, clientDel[1]!);
+      return ok ? send(res, 200, { ok: true }) : send(res, 404, { error: "Клиент не найден или нет прав" });
+    }
+
+    const staff = url.match(/^\/api\/users\/(\d+)(?:\/(active|role))?$/);
+    if (staff) {
+      const id = Number(staff[1]);
+      try {
+        if (req.method === "DELETE" && !staff[2]) { store.deleteUser(user, id); return send(res, 200, { ok: true }); }
+        if (req.method === "POST" && staff[2] === "active") { const b = await json<{ active: unknown }>(req); store.setActive(user, id, b.active === true); return send(res, 200, { ok: true }); }
+        if (req.method === "POST" && staff[2] === "role") { const b = await json<{ role: unknown }>(req); store.changeRole(user, id, String(b.role || "")); return send(res, 200, { ok: true }); }
+      } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, userMsg(e, "Не удалось выполнить")); }
+    }
+
+    /* Тренажёр */
+    if (req.method === "POST" && url === "/api/trainer/reply") {
+      throttle("train:" + user.id, 400);
+      const tq = store.trainerQuota(user.company_id);
+      if (tq.left !== null && tq.left <= 0) throw new HttpError(403, `Пробных звонков в тренажёре (${tq.limit}) больше нет. Выберите тариф в разделе «Тарифы».`);
+      const b = await json<{ history: unknown; interjected?: unknown; clientId?: unknown; objections?: unknown; state?: unknown; talkSec?: unknown }>(req);
+      const h = cleanHistory(b.history);
+      if (!llmName()) throw new HttpError(503, "Не задан ключ модели");
+      const cid = typeof b.clientId === "string" ? b.clientId : "";
+      const client: ClientDef | undefined = builtinClient(cid) ?? store.customClient(user.company_id, cid) ?? undefined;
+      if (!client) throw new HttpError(400, "Клиент не найден");
+      const ids = (Array.isArray(b.objections) ? b.objections : []).filter((x): x is string => typeof x === "string").slice(0, 20);
+      const queue = store.objectionPhrases(user.company_id, ids, (i) => objectionById(i)?.phrase);
+      const talk = typeof b.talkSec === "number" && Number.isFinite(b.talkSec) ? b.talkSec : 0;
+      return send(res, 200, await stepClient(h, client, store.getProduct(user.company_id), queue, b.state, talk, typeof b.interjected === "string" ? b.interjected.slice(0, 200) : ""));
+    }
+    if (req.method === "POST" && url === "/api/trainer/grade") {
+      throttle("train:" + user.id, 80);
+      const tq = store.trainerQuota(user.company_id);
+      if (tq.left !== null && tq.left <= 0) throw new HttpError(403, `Пробных звонков в тренажёре (${tq.limit}) больше нет. Выберите тариф в разделе «Тарифы».`);
+      const { history } = await json<{ history: unknown }>(req);
+      const h = cleanHistory(history);
+      if (!llmName()) throw new HttpError(503, "Не задан ключ модели");
+      const a = shapeAnalysis(await gradeTraining(h));
+      store.saveTraining(user, { score: a.score, model: a.model, transcript: a.transcript, findings: a.findings });
+      return send(res, 200, a);
+    }
+    if (req.method === "GET" && url === "/api/trainings") return send(res, 200, { trainings: store.listTrainings(user) });
+
+    /* Голос */
+    if (req.method === "POST" && url === "/api/voice/stt") {
+      const key = process.env.YANDEX_STT_KEY || process.env.YANDEX_API_KEY;
+      const folder = process.env.YANDEX_FOLDER_ID;
+      if (!key || !folder) throw new HttpError(503, "Нет YANDEX_STT_KEY");
+      throttle("voice:" + user.id, 400);
+      const pcm = await body(req, 8 * 1048576);
+      const r = await fetch(
+        `https://stt.api.cloud.yandex.net/speech/v1/stt:recognize?folderId=${folder}&lang=ru-RU&format=lpcm&sampleRateHertz=16000`,
+        { method: "POST", headers: { Authorization: `Api-Key ${key}` }, body: pcm, signal: AbortSignal.timeout(30000) });
+      const d = (await r.json().catch(() => ({}))) as { result?: string; error_message?: string };
+      if (!r.ok) { console.error("stt", r.status, d.error_message); throw new HttpError(502, "Не удалось распознать речь"); }
+      return send(res, 200, { text: d.result ?? "" });
+    }
+    if (req.method === "POST" && url === "/api/voice/tts") {
+      const key = process.env.YANDEX_TTS_KEY;
+      const folder = process.env.YANDEX_FOLDER_ID;
+      if (!key || !folder) throw new HttpError(503, "no-tts");
+      throttle("voice:" + user.id, 400);
+      const tb = await json<{ text: unknown; voice?: unknown; role?: unknown; speed?: unknown }>(req, 100000);
+      const text = tb.text;
+      if (typeof text !== "string" || !text.trim()) throw new HttpError(400, "Нет текста для озвучки");
+      // Голос из настроек пользователя; для «Прослушать» в настройках браузер может прислать свой вариант.
+      let vs = cleanVoice(tb, store.getVoice(user.id));
+      // Женщине-клиенту нужен женский голос, мужчине мужской, что бы ни стояло в личных настройках.
+      const g = (tb as { gender?: unknown }).gender;
+      if (g === "f" && !FEMALE_VOICES.includes(vs.voice)) vs = cleanVoice({ voice: "alena", role: "good", speed: vs.speed });
+      if (g === "m" && FEMALE_VOICES.includes(vs.voice)) vs = cleanVoice({ voice: "alexander", role: "good", speed: vs.speed });
+      // SpeechKit v3: голос с ролью и естественной интонацией. Если не вышло, ниже запасной путь через старый v1.
+      try {
+        const r3 = await fetch("https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis", {
+          method: "POST",
+          headers: { Authorization: `Api-Key ${key}`, "x-folder-id": folder },
+          body: JSON.stringify({
+            text: text.slice(0, 4900),
+            hints: [{ voice: vs.voice }, { role: vs.role }, { speed: vs.speed }],
+            outputAudioSpec: { containerAudio: { containerAudioType: "MP3" } },
+            loudnessNormalizationType: "LUFS",
+          }),
+          signal: AbortSignal.timeout(30000),
+        });
+        if (r3.ok) {
+          const parts: Buffer[] = [];
+          for (const line of (await r3.text()).split("\n")) {
+            if (!line.trim()) continue;
+            const d = JSON.parse(line) as { result?: { audioChunk?: { data?: string } } };
+            if (d.result?.audioChunk?.data) parts.push(Buffer.from(d.result.audioChunk.data, "base64"));
+          }
+          if (parts.length) { res.writeHead(200, { "Content-Type": "audio/mpeg" }); res.end(Buffer.concat(parts)); return; }
+        }
+      } catch (e) { console.error("tts v3", e); }
+      const form = new URLSearchParams({ text: text.slice(0, 4900), lang: "ru-RU", voice: process.env.YANDEX_TTS_VOICE || "filipp", format: "mp3", folderId: folder, speed: process.env.YANDEX_TTS_SPEED || "1.12" });
+      const r = await fetch("https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize", { method: "POST", headers: { Authorization: `Api-Key ${key}` }, body: form, signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new HttpError(502, `SpeechKit TTS: код ${r.status}`);
+      res.writeHead(200, { "Content-Type": "audio/mpeg" });
+      res.end(Buffer.from(await r.arrayBuffer()));
+      return;
+    }
+
+    send(res, 404, { error: "Не найдено" });
+  } catch (e) {
+    if (e instanceof HttpError) return send(res, e.code, { error: e.message });
+    console.error(e);
+    if (!res.headersSent) send(res, 500, { error: "Внутренняя ошибка. Попробуйте ещё раз." });
+    else res.end();
+  }
+});
+
+// Старые записи удаляем при старте и раз в шесть часов.
+const purge = () => { try { const n = store.purgeAudio(); if (n) console.log(`Удалено записей по сроку хранения: ${n}`); } catch (e) { console.error("purgeAudio", e); } };
+purge(); setInterval(purge, 6 * 3600 * 1000).unref();
+
+export { server };
+if (!process.env.NO_LISTEN) server.listen(PORT, () => console.log(`Таймкод: http://localhost:${PORT}   (демо для встреч: /demo)`));
+
+process.on("unhandledRejection", (e) => console.error("unhandledRejection", e));
+
+/** Деплой шлёт SIGTERM: перестаём принимать запросы и даём текущим закончиться. */
+function shutdown() {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 10000).unref();
+}
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

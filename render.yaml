@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: timecode-calls
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter # диск нужен для базы, на бесплатном плане данные пропадают
+    healthCheckPath: /
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: DATA_DIR
+        value: /data
+      - key: SITE_URL
+        sync: false
+      - key: YANDEX_FOLDER_ID
+        sync: false
+      - key: YANDEX_STT_KEY
+        sync: false
+      - key: YANDEX_GPT_KEY
+        sync: false
+      - key: YANDEX_TTS_KEY
+        sync: false
+      - key: TRUST_PROXY
+        value: "1"
+      - key: TG_TOKEN
+        sync: false
+      - key: TG_CHAT
+        sync: false

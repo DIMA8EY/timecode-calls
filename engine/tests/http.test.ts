@@ -1,0 +1,269 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import type { AddressInfo } from "node:net";
+import type http from "node:http";
+
+let base = "";
+let server: http.Server;
+let store: typeof import("../src/store.js");
+let n = 0;
+
+type Opts = { body?: unknown; raw?: Buffer; cookie?: string; headers?: Record<string, string>; csrf?: boolean };
+/** Каждый запрос — с «своего» адреса, чтобы ограничитель попыток не мешал другим тестам. */
+async function call(method: string, url: string, o: Opts = {}) {
+  const headers: Record<string, string> = { "x-forwarded-for": `10.0.${Math.floor(++n / 250)}.${n % 250}`, ...o.headers };
+  if (o.csrf !== false && url.startsWith("/api/") && method !== "GET") headers["x-requested-with"] = "moment";
+  if (o.cookie) headers.cookie = o.cookie;
+  let body: Uint8Array | string | undefined;
+  if (o.raw) body = new Uint8Array(o.raw);
+  else if (o.body !== undefined) { body = JSON.stringify(o.body); headers["content-type"] = "application/json"; }
+  const r = await fetch(base + url, { method, headers, body, redirect: "manual" });
+  const text = await r.text();
+  let json: any = null;
+  try { json = JSON.parse(text); } catch { /* не JSON */ }
+  const sc = r.headers.get("set-cookie");
+  return { status: r.status, json, text, headers: r.headers, cookie: sc ? sc.split(";")[0]! : undefined };
+}
+
+async function signup(email: string, verified = true) {
+  const r = await call("POST", "/api/auth/register", { body: { company: "Ко " + email, name: "Имя", email, password: "password123", consent: true } });
+  expect(r.status).toBe(200);
+  if (verified) store.confirmEmail(store.createEmailToken(r.json.user.id));
+  return { id: r.json.user.id as number, cookie: r.cookie! };
+}
+async function addStaff(owner: { cookie: string }, role: "rop" | "mgr", email: string) {
+  const r = await call("POST", "/api/users", { cookie: owner.cookie, body: { name: "Сотр", email, role, password: "password123" } });
+  expect(r.status).toBe(200);
+  const l = await call("POST", "/api/auth/login", { body: { email, password: "password123" } });
+  return { id: r.json.user.id as number, cookie: l.cookie! };
+}
+
+beforeAll(async () => {
+  process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "moment-http-"));
+  process.env.NO_LISTEN = "1"; process.env.SKIP_DOTENV = "1";
+  process.env.TRUST_PROXY = "1";
+  delete process.env.YANDEX_GPT_KEY; delete process.env.ANTHROPIC_API_KEY;
+  store = await import("../src/store.js");
+  server = (await import("../src/server.js")).server;
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(async () => { await new Promise((ok) => server.close(ok)); });
+
+describe("вход и CSRF", () => {
+  it("без заголовка x-requested-with изменяющий запрос отклоняется", async () => {
+    const r = await call("POST", "/api/auth/login", { csrf: false, body: { email: "a@b.ru", password: "x" } });
+    expect(r.status).toBe(403);
+  });
+  it("GET-запросы CSRF-заголовка не требуют", async () => {
+    expect((await call("GET", "/api/rubric")).status).toBe(401);
+  });
+  it("без сессии закрытые маршруты отвечают 401", async () => {
+    for (const u of ["/api/me", "/api/calls", "/api/users", "/api/stats", "/api/admin"]) expect((await call("GET", u)).status).toBe(401);
+    expect((await call("POST", "/api/calls", { raw: Buffer.from("x") })).status).toBe(401);
+  });
+  it("вход выставляет HttpOnly-куку, неверный пароль даёт 401", async () => {
+    const u = await signup("login@h.ru");
+    const ok = await call("POST", "/api/auth/login", { body: { email: "LOGIN@h.ru", password: "password123" } });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("set-cookie")).toMatch(/HttpOnly/);
+    expect((await call("GET", "/api/me", { cookie: u.cookie })).status).toBe(200);
+    expect((await call("POST", "/api/auth/login", { body: { email: "login@h.ru", password: "wrong-pass" } })).status).toBe(401);
+  });
+  it("выход гасит сессию", async () => {
+    const u = await signup("logout@h.ru");
+    await call("POST", "/api/auth/logout", { cookie: u.cookie });
+    expect((await call("GET", "/api/me", { cookie: u.cookie })).status).toBe(401);
+  });
+  it("после пяти-десяти неудачных попыток с одного адреса — 429", async () => {
+    const h = { "x-forwarded-for": "203.0.113.9" };
+    let last = 0;
+    for (let i = 0; i < 12; i++) last = (await call("POST", "/api/auth/login", { headers: h, body: { email: "no@h.ru", password: "bad-password" } })).status;
+    expect(last).toBe(429);
+  });
+});
+
+describe("роли", () => {
+  it("менеджер не видит команду и не добавляет сотрудников", async () => {
+    const owner = await signup("own1@h.ru");
+    const mgr = await addStaff(owner, "mgr", "mgr1@h.ru");
+    expect((await call("GET", "/api/users", { cookie: mgr.cookie })).status).toBe(403);
+    const add = await call("POST", "/api/users", { cookie: mgr.cookie, body: { name: "X", email: "x1@h.ru", role: "mgr", password: "password123" } });
+    expect(add.status).toBe(403);
+    expect((await call("GET", "/api/users", { cookie: owner.cookie })).status).toBe(200);
+  });
+  it("руководителя добавляет только владелец", async () => {
+    const owner = await signup("own2@h.ru");
+    const rop = await addStaff(owner, "rop", "rop2@h.ru");
+    const r = await call("POST", "/api/users", { cookie: rop.cookie, body: { name: "X", email: "x2@h.ru", role: "rop", password: "password123" } });
+    expect(r.status).toBe(403);
+    const m = await call("POST", "/api/users", { cookie: rop.cookie, body: { name: "X", email: "x3@h.ru", role: "mgr", password: "password123" } });
+    expect(m.status).toBe(200);
+  });
+  it("неизвестная роль и чужая роль owner не принимаются", async () => {
+    const owner = await signup("own3@h.ru");
+    const r = await call("POST", "/api/users", { cookie: owner.cookie, body: { name: "X", email: "x4@h.ru", role: "owner", password: "password123" } });
+    expect(r.status).toBe(400);
+  });
+  it("настройки компании меняет только владелец", async () => {
+    const owner = await signup("own4@h.ru");
+    const rop = await addStaff(owner, "rop", "rop4@h.ru");
+    expect((await call("POST", "/api/settings", { cookie: rop.cookie, body: { company: "Новое" } })).status).toBe(400);
+    expect((await call("POST", "/api/settings", { cookie: rop.cookie, body: { avgCheck: 1000 } })).status).toBe(400);
+    expect((await call("POST", "/api/settings", { cookie: owner.cookie, body: { avgCheck: 1000 } })).status).toBe(200);
+  });
+  it("отключённого сотрудника нельзя пустить: сессия перестаёт работать", async () => {
+    const owner = await signup("own5@h.ru");
+    const m = await addStaff(owner, "mgr", "mgr5@h.ru");
+    const off = await call("POST", `/api/users/${m.id}/active`, { cookie: owner.cookie, body: { active: false } });
+    expect(off.status).toBe(200);
+    expect((await call("GET", "/api/me", { cookie: m.cookie })).status).toBe(401);
+    const l = await call("POST", "/api/auth/login", { body: { email: "mgr5@h.ru", password: "password123" } });
+    expect(l.status).toBe(403);
+  });
+  it("сотрудник другой компании недоступен", async () => {
+    const a = await signup("cmpa@h.ru");
+    const b = await signup("cmpb@h.ru");
+    const m = await addStaff(a, "mgr", "mgra@h.ru");
+    expect((await call("DELETE", `/api/users/${m.id}`, { cookie: b.cookie })).status).toBe(400);
+    expect((await call("GET", "/api/me", { cookie: m.cookie })).status).toBe(200);
+  });
+  it("админка закрыта для обычных владельцев", async () => {
+    const owner = await signup("own6@h.ru");
+    expect((await call("GET", "/api/admin", { cookie: owner.cookie })).status).toBe(403);
+  });
+});
+
+describe("загрузка звонка", () => {
+  it("без подтверждённой почты загрузка запрещена", async () => {
+    const u = await signup("unver@h.ru", false);
+    const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.from("audio") });
+    expect(r.status).toBe(403);
+  });
+  it("пустое тело — 400, файл принимается потоком, ошибка разбора без внутренних деталей", async () => {
+    const u = await signup("upl@h.ru");
+    const leftovers = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith("moment-") && fs.existsSync(path.join(os.tmpdir(), f, "call.mp3")));
+    const before = new Set(leftovers()); // остатки прошлых прогонов не считаем
+    expect((await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(0) })).status).toBe(400);
+    const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(200_000, 1), headers: { "x-filename": encodeURIComponent("звонок.mp3") } });
+    expect(r.status).toBe(202);
+    let row: any;
+    for (let i = 0; i < 50; i++) {
+      const list = await call("GET", "/api/calls", { cookie: u.cookie });
+      row = list.json.calls.find((c: any) => c.id === r.json.id);
+      if (row && row.status !== "processing") break;
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+    expect(row).toBeTruthy();
+    expect(row.status).toBe("error");
+    expect(row.error).toBe("Не удалось обработать запись. Попробуйте загрузить её ещё раз.");
+    expect(JSON.stringify(row)).not.toMatch(/YANDEX|ANTHROPIC|ENOENT|SQLITE/i);
+    // временные файлы очищаются после разбора (ждём, пока закончатся и остальные задания очереди)
+    const fresh = () => leftovers().filter((f) => !before.has(f));
+    for (let i = 0; i < 40 && fresh().length; i++) await new Promise((ok) => setTimeout(ok, 100));
+    expect(fresh()).toEqual([]);
+  });
+  it("неизвестный формат (xyz), отклоняется до загрузки с понятным текстом", async () => {
+    const u = await signup("amr@h.ru");
+    const saved = [process.env.YANDEX_STT_KEY, process.env.YANDEX_FOLDER_ID];
+    process.env.YANDEX_STT_KEY = "test"; process.env.YANDEX_FOLDER_ID = "test"; // файл до распознавания не дойдёт
+    try {
+      const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(1000, 1), headers: { "x-filename": "phone_20260831.xyz" } });
+      expect(r.status).toBe(400);
+      expect(r.json.error).toMatch(/.xyz.*mp3, wav, ogg/);
+    } finally {
+      if (saved[0] === undefined) delete process.env.YANDEX_STT_KEY; else process.env.YANDEX_STT_KEY = saved[0];
+      if (saved[1] === undefined) delete process.env.YANDEX_FOLDER_ID; else process.env.YANDEX_FOLDER_ID = saved[1];
+    }
+  });
+  it("загрузки одного пользователя ограничены по частоте", async () => {
+    const u = await signup("flood@h.ru");
+    let last = 0;
+    for (let i = 0; i < 62; i++) last = (await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(0) })).status;
+    expect(last).toBe(429);
+  });
+  it("битое имя файла в заголовке не роняет сервер", async () => {
+    const u = await signup("badname@h.ru");
+    const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.from("abc"), headers: { "x-filename": "%E0%A4%A" } });
+    expect(r.status).toBe(202);
+  });
+  it("чужой менеджер в x-manager-id отклоняется, у менеджера заголовок игнорируется", async () => {
+    const a = await signup("mgra2@h.ru");
+    const b = await signup("mgrb2@h.ru");
+    const foreign = await addStaff(b, "mgr", "foreign@h.ru");
+    const bad = await call("POST", "/api/calls", { cookie: a.cookie, raw: Buffer.from("abc"), headers: { "x-manager-id": String(foreign.id) } });
+    expect(bad.status).toBe(400);
+    const own = await addStaff(a, "mgr", "own-mgr@h.ru");
+    store.confirmEmail(store.createEmailToken(own.id));
+    const ok = await call("POST", "/api/calls", { cookie: own.cookie, raw: Buffer.from("abc"), headers: { "x-manager-id": String(a.id) } });
+    expect(ok.status).toBe(202);
+  });
+});
+
+describe("ошибки не раскрывают внутренности", () => {
+  it("внутренняя ошибка отдаёт общий текст", async () => {
+    const u = await signup("err@h.ru");
+    // Некорректный JSON — 400 с общей формулировкой, а не текст парсера
+    const r = await call("POST", "/api/settings", { cookie: u.cookie, raw: Buffer.from("{oops"), headers: { "content-type": "application/json" } });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toBe("Некорректный запрос");
+  });
+  it("ошибки базы не попадают клиенту", async () => {
+    const { userMsg } = await import("../src/errors.js");
+    const quiet = console.error; console.error = () => {};
+    try {
+      expect(userMsg(new Error("SQLITE_CONSTRAINT: UNIQUE failed: users.email at /srv/data/moment.db"), "Не удалось")).toBe("Не удалось");
+      const { UserError } = await import("../src/errors.js");
+      expect(userMsg(new UserError("Эта почта уже занята"), "Не удалось")).toBe("Эта почта уже занята");
+    } finally { console.error = quiet; }
+  });
+  it("повторная регистрация той же почты даёт понятное сообщение", async () => {
+    await signup("dup@h.ru");
+    const r = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "DUP@h.ru", password: "password123", consent: true } });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toBe("Эта почта уже зарегистрирована");
+  });
+});
+
+describe("статика", () => {
+  it("главная, политика, 404 и заголовки безопасности", async () => {
+    const r = await call("GET", "/");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("content-security-policy")).toContain("default-src 'self'");
+    expect(r.text).not.toContain("{{");
+    expect((await call("GET", "/privacy")).status).toBe(200);
+    expect((await call("GET", "/net-takoy-stranicy")).status).toBe(404);
+  });
+  it("обход каталогов не отдаёт файлы вне web", async () => {
+    for (const u of ["/../engine/.env", "/..%2fengine%2f.env", "/%2e%2e/engine/package.json", "/app/../../engine/.env", "/%00", "/..\\engine\\.env"]) {
+      const r = await call("GET", u);
+      expect([301, 400, 403, 404]).toContain(r.status);
+      expect(r.text).not.toMatch(/YANDEX|"dependencies"|SMTP_PASS/);
+    }
+  });
+  it("файлы с подчёркиванием в пути скрыты", async () => {
+    const r = await call("GET", "/blog/_posts/anything.md");
+    expect(r.status).toBe(404);
+  });
+  it("robots.txt и sitemap.xml отдаются", async () => {
+    const robots = await call("GET", "/robots.txt");
+    expect(robots.status).toBe(200);
+    expect(robots.text).toContain("Disallow: /api/");
+    const map = await call("GET", "/sitemap.xml");
+    expect(map.status).toBe(200);
+    expect(map.text).toContain("<urlset");
+  });
+  it("Range и gzip для статики", async () => {
+    const r = await fetch(base + "/style.css", { headers: { "accept-encoding": "gzip" } });
+    expect(r.status).toBe(200);
+    const range = await fetch(base + "/favicon.svg", { headers: { range: "bytes=0-9", "accept-encoding": "identity" } });
+    expect([200, 206]).toContain(range.status);
+  });
+  it("/api/ без маршрута и не-API POST дают 404", async () => {
+    expect((await call("GET", "/api/nope")).status).toBe(401);
+    expect((await call("POST", "/nope")).status).toBe(404);
+  });
+});

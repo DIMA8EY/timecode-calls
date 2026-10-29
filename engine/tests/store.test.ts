@@ -1,0 +1,237 @@
+import { describe, it, expect, beforeAll } from "vitest";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+
+let s: typeof import("../src/store.js");
+
+beforeAll(async () => {
+  process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "moment-test-"));
+  s = await import("../src/store.js");
+});
+
+describe("регистрация и вход", () => {
+  it("создаёт компанию и владельца, вход работает", async () => {
+    const u = await s.registerCompany("Альфа", "Анна", "anna@alfa.ru", "password123");
+    expect(u.role).toBe("owner");
+    expect((await s.login("ANNA@alfa.ru", "password123"))?.id).toBe(u.id);
+  });
+  it("не пускает с неверным паролем и несуществующей почтой", async () => {
+    expect(await s.login("anna@alfa.ru", "wrong-pass")).toBeNull();
+    expect(await s.login("nobody@x.ru", "password123")).toBeNull();
+  });
+  it("отклоняет короткий пароль и повторную почту", async () => {
+    await expect(s.registerCompany("Б", "Б", "b@b.ru", "short")).rejects.toThrow();
+    await expect(s.registerCompany("Б", "Б", "anna@alfa.ru", "password123")).rejects.toThrow();
+  });
+  it("сессия живёт до выхода", async () => {
+    const u = (await s.login("anna@alfa.ru", "password123"))!;
+    const t = s.startSession(u.id);
+    expect(s.userBySession(t)?.id).toBe(u.id);
+    s.endSession(t);
+    expect(s.userBySession(t)).toBeNull();
+  });
+});
+
+describe("изоляция данных", () => {
+  it("менеджер видит только свои звонки, чужая компания — ничего", async () => {
+    const owner = (await s.login("anna@alfa.ru", "password123"))!;
+    const m1 = await s.addUser(owner.company_id, "М1", "m1@alfa.ru", "mgr", "password123");
+    const m2 = await s.addUser(owner.company_id, "М2", "m2@alfa.ru", "mgr", "password123");
+    const c1 = s.createCall(owner.company_id, owner.id, m1.id, "a.mp3");
+    s.createCall(owner.company_id, owner.id, m2.id, "b.mp3");
+    expect(s.listCalls(m1).map((c) => c.filename)).toEqual(["a.mp3"]);
+    expect(s.listCalls(owner).length).toBe(2);
+    expect(s.getCall(m2, c1)).toBeNull();
+    expect(s.getCall(owner, c1)).not.toBeNull();
+
+    const other = await s.registerCompany("Чужая", "Чужой", "x@other.ru", "password123");
+    expect(s.listCalls(other)).toEqual([]);
+    expect(s.getCall(other, c1)).toBeNull();
+    expect(s.deleteCall(other, c1)).toBe(false);
+    expect(s.deleteCall(m1, c1)).toBe(false); // менеджер не удаляет
+    expect(s.deleteCall(owner, c1)).toBe(true);
+  });
+  it("менеджера нельзя привязать к чужой компании", async () => {
+    const owner = (await s.login("anna@alfa.ru", "password123"))!;
+    const other = (await s.login("x@other.ru", "password123"))!;
+    expect(s.managerBelongs(owner.company_id, other.id)).toBe(false);
+  });
+});
+
+describe("рейтинг менеджеров", () => {
+  it("ставит места по среднему баллу, без звонков места нет, уровни по порогам", async () => {
+    const o = await s.registerCompany("Рейтинг", "Олег", "oleg@rank.ru", "password123");
+    const a = await s.addUser(o.company_id, "Анна", "a@rank.ru", "mgr", "password123");
+    const b = await s.addUser(o.company_id, "Борис", "b@rank.ru", "mgr", "password123");
+    await s.addUser(o.company_id, "Вера", "v@rank.ru", "mgr", "password123");
+    const done = (mgr: number, score: number) => {
+      const id = s.createCall(o.company_id, o.id, mgr, "x.mp3");
+      s.finishCall(id, { duration: 60, score, lossAt: null, rejected: 0, model: "t", mock: false, transcript: {}, findings: [] });
+    };
+    done(a.id, 90); done(a.id, 70); // среднее 80: Эксперт
+    done(b.id, 50);                 // 50: Растёт
+    const r = s.ranking(o, 30);
+    expect(r.ranked).toBe(2);
+    expect(r.list.map((x) => [x.name, x.place])).toEqual([["Анна", 1], ["Борис", 2], ["Вера", 0]]);
+    expect(r.list[0]!.level.key).toBe("expert");
+    expect(r.list[1]!.level.key).toBe("grow");
+    expect(r.list[2]!.level.key).toBe("none");
+  });
+});
+
+describe("смена пароля", () => {
+  it("требует верный текущий пароль, сбрасывает остальные сессии", async () => {
+    const u = await s.registerCompany("Пароль", "Пётр", "p@pw.ru", "password123");
+    const keep = s.startSession(u.id), other = s.startSession(u.id);
+    await expect(s.changePassword(u.id, "wrong-pass", "newpassword1", keep)).rejects.toThrow();
+    await expect(s.changePassword(u.id, "password123", "short", keep)).rejects.toThrow();
+    await s.changePassword(u.id, "password123", "newpassword1", keep);
+    expect((await s.login("p@pw.ru", "newpassword1"))?.id).toBe(u.id);
+    expect(await s.login("p@pw.ru", "password123")).toBeNull();
+    expect(s.userBySession(keep)?.id).toBe(u.id);
+    expect(s.userBySession(other)).toBeNull();
+  });
+});
+
+describe("аналитика", () => {
+  it("считает радар по блокам, воронку и распределение длительности", async () => {
+    const o = await s.registerCompany("Аналитика", "Аня", "a@an.ru", "password123");
+    const m = await s.addUser(o.company_id, "Мила", "m@an.ru", "mgr", "password123");
+    const add = (duration: number, findings: { code: string; verdict: string }[]) => {
+      const id = s.createCall(o.company_id, o.id, m.id, "x.mp3");
+      s.finishCall(id, { duration, score: 50, lossAt: null, rejected: 0, model: "t", mock: false, transcript: {}, findings });
+    };
+    add(300, [{ code: "A1", verdict: "ok" }, { code: "B1", verdict: "bad" }]);
+    add(100, [{ code: "A1", verdict: "warn" }, { code: "B1", verdict: "ok" }]);
+    const a = s.analytics(o, 30, null);
+    expect(a.calls).toBe(2);
+    expect(a.radar.find((x) => x.block === "Начало")!.pct).toBe(75);        // (1 + 0.5) / 2
+    expect(a.radar.find((x) => x.block === "Потребность")!.pct).toBe(50);   // (0 + 1) / 2
+    expect(a.funnel.find((x) => x.block === "Начало")!.pct).toBe(100);
+    expect(a.funnel.find((x) => x.block === "Потребность")!.pct).toBe(50);
+    expect(a.hist.find((x) => x.label === "4–6 мин")!.calls).toBe(1);
+    expect(a.hist.find((x) => x.label === "1–2 мин")!.calls).toBe(1);
+    expect(a.avgDuration).toBe(200);
+    expect(a.weakest[0]!.code).toBe("B1");
+    // менеджер видит только своё, чужого менеджера подсмотреть нельзя
+    expect(s.analytics({ id: m.id, company_id: o.company_id, email: "m@an.ru", name: "Мила", role: "mgr" }, 30, 999).calls).toBe(2);
+  });
+});
+
+describe("записи звонков", () => {
+  it("отдаёт запись по правам, чистит по сроку и при удалении звонка", async () => {
+    const fsm = await import("node:fs");
+    const o = await s.registerCompany("Записи", "Рита", "r@rec.ru", "password123");
+    const m1 = await s.addUser(o.company_id, "М1", "m1@rec.ru", "mgr", "password123");
+    const m2 = await s.addUser(o.company_id, "М2", "m2@rec.ru", "mgr", "password123");
+    const id = s.createCall(o.company_id, o.id, m1.id, "a.mp3");
+    fsm.writeFileSync(s.audioFile(`${id}.mp3`), "audio");
+    s.setAudio(id, `${id}.mp3`);
+    expect(s.audioOf(o, id)?.name).toBe(`${id}.mp3`);
+    expect(s.audioOf(m1, id)).not.toBeNull();
+    expect(s.audioOf(m2, id)).toBeNull(); // чужая запись
+    const other = await s.registerCompany("Чужая", "Ян", "y@other.ru", "password123");
+    expect(s.audioOf(other, id)).toBeNull(); // чужая компания
+    expect(s.purgeAudio(-1)).toBeGreaterThanOrEqual(1);
+    expect(s.audioOf(o, id)).toBeNull();
+    expect(fsm.existsSync(s.audioFile(`${id}.mp3`))).toBe(false);
+    const id2 = s.createCall(o.company_id, o.id, m1.id, "b.mp3");
+    fsm.writeFileSync(s.audioFile(`${id2}.mp3`), "audio");
+    s.setAudio(id2, `${id2}.mp3`);
+    expect(s.deleteCall(o, id2)).toBe(true);
+    expect(fsm.existsSync(s.audioFile(`${id2}.mp3`))).toBe(false);
+  });
+});
+
+describe("сотрудники и восстановление", () => {
+  it("отключение выкидывает из кабинета, роль меняет владелец, удаление освобождает почту", async () => {
+    const o = await s.registerCompany("Штат", "Олег", "o@staff.ru", "password123");
+    const rop = await s.addUser(o.company_id, "Роп", "rop@staff.ru", "rop", "password123");
+    const m = await s.addUser(o.company_id, "Мик", "m@staff.ru", "mgr", "password123");
+    const tok = s.startSession(m.id);
+    expect(s.userBySession(tok)?.id).toBe(m.id);
+    s.setActive(o, m.id, false);
+    expect(s.userBySession(tok)).toBeNull();
+    await expect(s.login("m@staff.ru", "password123")).rejects.toThrow("DISABLED");
+    s.setActive(rop, m.id, true);                      // руководитель управляет менеджерами
+    expect((await s.login("m@staff.ru", "password123"))?.id).toBe(m.id);
+    expect(() => s.setActive(rop, o.id, false)).toThrow();
+    expect(() => s.setActive(o, o.id, false)).toThrow();
+    expect(() => s.changeRole(rop, m.id, "rop")).toThrow(); // роль меняет только владелец
+    s.changeRole(o, m.id, "rop");
+    expect(s.listUsers(o.company_id).find((u) => (u as { id: number }).id === m.id)).toMatchObject({ role: "rop" });
+    s.deleteUser(o, m.id);
+    expect(await s.login("m@staff.ru", "password123")).toBeNull();
+    await s.addUser(o.company_id, "Мик снова", "m@staff.ru", "mgr", "password123"); // почта свободна
+  });
+  it("код восстановления работает один раз и сбрасывает сессии", async () => {
+    const u = await s.registerCompany("Код", "Кира", "k@code.ru", "password123");
+    const tok = s.startSession(u.id);
+    const code = await s.createRecoveryCode(u.id);
+    expect(code).toMatch(/^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
+    expect(await s.recoverPassword("k@code.ru", "WRONG-CODE-0000-1111", "newpassword1")).toBe(false);
+    expect(await s.recoverPassword("K@code.ru", code.toLowerCase(), "newpassword1")).toBe(true);
+    expect((await s.login("k@code.ru", "newpassword1"))?.id).toBe(u.id);
+    expect(s.userBySession(tok)).toBeNull();
+    expect(await s.recoverPassword("k@code.ru", code, "another-pass1")).toBe(false); // код одноразовый
+    expect(await s.recoverPassword("nobody@code.ru", code, "another-pass1")).toBe(false);
+  });
+  it("«не дозвонился» не попадает в рейтинг и аналитику, но считается в попытках", async () => {
+    const o = await s.registerCompany("Секретарь", "Сеня", "s@sec.ru", "password123");
+    const m = await s.addUser(o.company_id, "Мила", "m@sec.ru", "mgr", "password123");
+    const mk = (kind: "talk" | "no_contact", score: number | null) => {
+      const id = s.createCall(o.company_id, o.id, m.id, "x.mp3");
+      s.finishCall(id, { duration: 60, score, lossAt: null, rejected: 0, model: "t", mock: false, transcript: {}, findings: kind === "talk" ? [{ code: "A1", verdict: "ok" }] : [], kind, reason: kind === "no_contact" ? "secretary" : undefined });
+    };
+    mk("talk", 80); mk("no_contact", null); mk("no_contact", null);
+    const st = s.stats(o);
+    expect(st.total).toBe(1); expect(st.noContact).toBe(2); expect(st.attempts).toBe(3); expect(st.avg).toBe(80);
+    expect(s.ranking(o, 30).list[0]).toMatchObject({ calls: 1, avg: 80 });
+    expect(s.analytics(o, 30, null).calls).toBe(1);
+  });
+});
+
+describe("свои возражения", () => {
+  it("видны только своей компании, превращаются в фразы, удаляются автором", async () => {
+    const a = await s.registerCompany("Возр А", "Аня", "a@obj.ru", "password123");
+    const b = await s.registerCompany("Возр Б", "Боря", "b@obj.ru", "password123");
+    const m = await s.addUser(a.company_id, "Мила", "m@obj.ru", "mgr", "password123");
+    const o = s.addObjection(a, "Нам запретили звонки", "");
+    expect(o.phrase).toBe("Нам запретили звонки");
+    expect(s.listObjections(a.company_id).map((x) => x.id)).toContain(o.id);
+    expect(s.listObjections(b.company_id)).toHaveLength(0);
+    expect(s.objectionPhrases(a.company_id, [o.id, "expensive", "nope"], (i) => (i === "expensive" ? "Дорого" : undefined))).toEqual(["Нам запретили звонки", "Дорого"]);
+    expect(s.objectionPhrases(b.company_id, [o.id], () => undefined)).toEqual([]);
+    expect(s.deleteObjection(m, o.id)).toBe(false);   // менеджер не удаляет чужое
+    expect(s.deleteObjection(b, o.id)).toBe(false);   // чужая компания тоже
+    expect(s.deleteObjection(a, o.id)).toBe(true);
+  });
+});
+
+describe("подтверждение почты и деньги", () => {
+  it("новый владелец не подтверждён, токен подтверждает один раз", async () => {
+    const u = await s.registerCompany("Вега", "Вера", "vera@vega.ru", "password123");
+    expect(s.isEmailVerified(u.id)).toBe(false);
+    expect(s.confirmEmail("плохой-токен")).toBe(false);
+    const t = s.createEmailToken(u.id);
+    expect(s.confirmEmail(t)).toBe(true);
+    expect(s.isEmailVerified(u.id)).toBe(true);
+    expect(s.confirmEmail(t)).toBe(false);
+  });
+  it("новый токен отменяет прежний", async () => {
+    const u = await s.registerCompany("Дельта", "Дима", "dima@delta.ru", "password123");
+    const t1 = s.createEmailToken(u.id), t2 = s.createEmailToken(u.id);
+    expect(s.confirmEmail(t1)).toBe(false);
+    expect(s.confirmEmail(t2)).toBe(true);
+  });
+  it("средний чек: сохраняется, мусор отклоняется, в сводке нули без звонков", async () => {
+    const u = await s.registerCompany("Сигма", "Саша", "sasha@sigma.ru", "password123");
+    expect(s.getAvgCheck(u.company_id)).toBe(0);
+    s.setAvgCheck(u.company_id, 45000);
+    expect(s.getAvgCheck(u.company_id)).toBe(45000);
+    expect(() => s.setAvgCheck(u.company_id, -1)).toThrow();
+    expect(() => s.setAvgCheck(u.company_id, NaN)).toThrow();
+    expect(s.stats(u).money).toEqual({ avgCheck: 45000, lostCalls: 0, potentialLoss: 0 });
+  });
+});

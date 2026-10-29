@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Кабинет — Таймкод</title>
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+
+
+<link rel="stylesheet" href="/fonts/fonts.css">
+<script>
+(function () {
+  var t = "dark";
+  try { t = localStorage.getItem("moment-theme") || "dark"; } catch (e) {}
+  document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
+})();
+</script>
+<link rel="stylesheet" href="/style.css">
+{{METRIKA}}
+</head>
+<body>
+<div id="auth" hidden></div>
+<div id="app">
+  <aside>
+    <div class="brand">
+      <span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg></span>
+      <span><b>Таймкод</b></span>
+    </div>
+    <nav id="nav"></nav>
+    <div class="acct">
+      <b id="acctName"></b>
+      <span id="acctRole"></span>
+      <div class="acct-row"><a class="btn ghost sm" href="/" title="Главная страница сайта">На сайт</a><button class="btn ghost sm" id="toSettings" type="button">Настройки</button></div>
+      <button class="btn ghost sm" id="out" type="button" style="margin-top:12px;width:100%">Выйти</button>
+    </div>
+  </aside>
+  <main>
+    <div class="top">
+      <h1 id="ttl"></h1>
+      <button class="icobtn" id="support" type="button" aria-label="Поддержка" title="Поддержка" style="margin-right:8px"></button>
+      <button class="icobtn" id="theme" type="button" aria-label="Переключить тему"></button>
+    </div>
+    <div class="wrap" id="screens"></div>
+  </main>
+</div>
+<script src="/app/app.js"></script>
+</body>
+</html>

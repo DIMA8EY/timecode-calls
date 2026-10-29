@@ -1,0 +1,1668 @@
+(function () {
+  "use strict";
+
+  /* ===================== утилиты ===================== */
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  function h(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    if (attrs) for (var k in attrs) {
+      if (k === "class") e.className = attrs[k];
+      else if (k === "html") e.innerHTML = attrs[k]; // только для собственной статической разметки (иконки), не для данных
+      else if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), attrs[k]);
+      else if (attrs[k] != null && attrs[k] !== false) e.setAttribute(k, attrs[k]);
+    }
+    (kids || []).forEach(function (c) { if (c != null && c !== false) e.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c); });
+    return e;
+  }
+  function mmss(s) { s = Math.round(s || 0); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+  function when(ms) {
+    return new Date(ms).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  }
+  function scoreTag(n) { return h("span", { class: "tag " + (n < 40 ? "bad" : n < 65 ? "warn" : "good") + " mono" }, [n + " из 100"]); }
+  var ROLE_NAME = { owner: "Владелец", rop: "Руководитель", mgr: "Менеджер" };
+
+  /* Все запросы идут с заголовком, который чужой сайт подделать не может: это защита от CSRF. */
+  function req(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ "X-Requested-With": "moment" }, opts.headers || {});
+    opts.credentials = "same-origin";
+    return fetch(path, opts);
+  }
+  function api(path, opts) {
+    return req(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (r.status === 401 && me) { me = null; if (leaveHook) { try { leaveHook(); } catch (e) {} leaveHook = null; } showAuth("login", "Сессия закончилась, войдите снова"); }
+        if (!r.ok) { var e = new Error(d.error || ("код " + r.status)); e.code = r.status; throw e; }
+        return d;
+      });
+    });
+  }
+  function jpost(path, obj, method) {
+    return api(path, { method: method || "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
+  }
+  function jdel(path) {
+    return api(path, { method: "DELETE", headers: { "Content-Type": "application/json" } });
+  }
+
+  var me = null, info = null, RUBRIC = null, state = { screen: "dash", call: null };
+
+  /* ===================== вход и регистрация ===================== */
+  function showAuth(mode, notice) {
+    $("#app").classList.remove("on");
+    var box = $("#auth"); box.hidden = false; box.innerHTML = "";
+    var reg = mode === "register";
+    var err = h("div", { class: "err", hidden: true });
+    var company = h("input", { class: "inp", placeholder: "Название компании", autocomplete: "organization" });
+    var name = h("input", { class: "inp", placeholder: "Ваше имя", autocomplete: "name" });
+    var email = h("input", { class: "inp", type: "email", placeholder: "Рабочая почта", autocomplete: "username" });
+    var pass = h("input", { class: "inp", type: "password", placeholder: reg ? "Пароль, не короче 8 символов" : "Пароль", autocomplete: reg ? "new-password" : "current-password" });
+    var consent = h("input", { type: "checkbox", id: "consent" });
+    var go = h("button", { class: "btn", type: "button" }, [reg ? "Создать компанию" : "Войти"]);
+    function fail(m) { err.hidden = false; err.textContent = m; }
+    function submit() {
+      err.hidden = true; go.disabled = true;
+      var p = reg
+        ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, consent: consent.checked })
+        : jpost("/api/auth/login", { email: email.value, password: pass.value });
+      p.then(function () { box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
+    }
+    go.addEventListener("click", submit);
+    [email, pass].forEach(function (i) { i.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); }); });
+
+    box.appendChild(h("div", { class: "auth-box" }, [
+      h("div", { class: "brand" }, [
+        h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg>' }),
+        h("span", {}, [h("b", {}, ["Таймкод"])])
+      ]),
+      h("h1", {}, [reg ? "Зарегистрируйте компанию" : "Вход в кабинет"]),
+      h("p", { class: "sub" }, [reg
+        ? "Вы станете владельцем. Менеджеров и руководителей добавите потом на экране «Команда»."
+        : "Контроль качества звонков: расшифровка, проверка по оценочной карте, тренажёр."]),
+      notice ? h("div", { class: "ok-msg" }, [notice]) : null,
+      err,
+      h("div", { class: "fields" }, reg ? [company, name, email, pass] : [email, pass]),
+      reg ? h("label", { class: "chk", for: "consent" }, [consent, h("span", {}, [
+        "Я согласен на обработку персональных данных, в том числе записей разговоров и их расшифровок. Расшифровка и разбор выполняются сервисами Яндекса, аудиозаписи хранятся на наших серверах ограниченное время и доступны только вашей компании."
+      ])]) : null,
+      go,
+      h("div", { class: "switch" }, [
+        reg ? "Уже есть аккаунт? " : "Первый раз здесь? ",
+        h("button", { type: "button", onclick: function () { showAuth(reg ? "login" : "register"); } }, [reg ? "Войти" : "Зарегистрировать компанию"]),
+        reg ? null : h("div", { style: "margin-top:8px" }, [h("button", { type: "button", onclick: showRecover }, ["Забыли пароль?"])])
+      ])
+    ]));
+    (reg ? company : email).focus();
+  }
+
+  /* ===================== запуск ===================== */
+  function boot() {
+    api("/api/me").then(function (d) {
+      me = d.user; info = d;
+      return api("/api/rubric");
+    }).then(function (r) {
+      RUBRIC = r.rubric;
+      $("#auth").hidden = true; $("#app").classList.add("on");
+      $("#acctName").textContent = me.name;
+      $("#acctRole").textContent = ROLE_NAME[me.role] + " · " + info.company;
+      go("dash");
+    }).catch(function (e) { if (e.code === 401) showAuth("login"); else showAuth("login", "Сервер недоступен: " + e.message); });
+  }
+  $("#toSettings").addEventListener("click", function () { if (me) go("settings"); });
+  $("#out").addEventListener("click", function () {
+    jpost("/api/auth/logout", {}).finally(function () { me = null; showAuth("login"); });
+  });
+
+  /* ---- тема ---- */
+  var SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7"/></svg>';
+  var MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8.5 8.5 0 019.8 3.5a8.5 8.5 0 1010.7 10.7z"/></svg>';
+  function paintTheme() { $("#theme").innerHTML = document.documentElement.getAttribute("data-theme") === "dark" ? SUN : MOON; }
+  $("#theme").addEventListener("click", function () {
+    var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    try { localStorage.setItem("moment-theme", next); } catch (e) {}
+    paintTheme();
+  });
+  paintTheme();
+
+  /* ---- поддержка ---- */
+  var SUPPORT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.3"/><path d="M5.3 5.3l3 3M18.7 5.3l-3 3M5.3 18.7l3-3M18.7 18.7l-3-3"/></svg>';
+  $("#support").innerHTML = SUPPORT_ICON;
+  $("#support").addEventListener("click", function () {
+    var sup = (info && info.support) || {};
+    var items = [];
+    if (sup.telegram) items.push(h("a", { class: "btn", href: "https://t.me/" + String(sup.telegram).replace(/^@/, ""), target: "_blank", rel: "noopener" }, ["Написать в Telegram"]));
+    if (sup.email) items.push(h("a", { class: "btn ghost", href: "mailto:" + sup.email }, ["Написать на email"]));
+    if (!items.length) items.push(h("p", { class: "sub2" }, ["Контакты поддержки пока не настроены."]));
+    openModal("Поддержка", [h("p", { class: "sub2" }, ["Остались вопросы по работе сервиса? Напишите нам — ответим как можно скорее."]), h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px" }, items)]);
+  });
+
+  /* ===================== навигация ===================== */
+  var ICONS = {
+    dash: "M3 13h7V3H3v10zm0 8h7v-6H3v6zm11 0h7V11h-7v10zm0-18v6h7V3h-7z",
+    calls: "M4 4h6l2 5-3 2a12 12 0 006 6l2-3 5 2v6a16 16 0 01-18-18z",
+    up: "M12 19V5m-7 7l7-7 7 7",
+    team: "M16 20v-2a4 4 0 00-8 0v2M12 11a4 4 0 100-8 4 4 0 000 8z",
+    rub: "M5 4h14M5 10h14M5 16h9",
+    train: "M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z",
+    ana: "M4 20V10M10 20V4M16 20v-7M22 20V8",
+    rank: "M8 21h8M12 17v4M7 4h10v5a5 5 0 01-10 0V4zM17 5h3v2a3 3 0 01-3 3M7 5H4v2a3 3 0 003 3",
+    link: "M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3A4 4 0 0010 18.7l1-1",
+    pay: "M3 7h18v10H3zM3 11h18M7 15h3",
+    set: "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M14 4v4M8 10v4M16 16v4",
+    admin: "M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4"
+  };
+  var NAV = [
+    { k: "dash", t: "Дашборд", i: "dash", r: ["owner", "rop", "mgr"] },
+    { k: "calls", t: "Звонки", i: "calls", r: ["owner", "rop"] },
+    { k: "calls", t: "Мои звонки", i: "calls", r: ["mgr"] },
+    { k: "upload", t: "Загрузить", i: "up", r: ["rop", "mgr"] },
+    { k: "train", t: "Тренажёр", i: "train", r: ["rop", "mgr"] },
+    { k: "analytics", t: "Аналитика", i: "ana", r: ["owner", "rop", "mgr"] },
+    { k: "rank", t: "Рейтинг", i: "rank", r: ["owner", "rop", "mgr"] },
+    { k: "team", t: "Команда", i: "team", r: ["owner", "rop"] },
+    { k: "rubric", t: "Оценочная карта", i: "rub", r: ["owner", "rop"] },
+    { k: "integr", t: "Интеграции", i: "link", r: ["owner"] },
+    { k: "plans", t: "Тарифы", i: "pay", r: ["owner"] },
+    { k: "settings", t: "Настройки", i: "set", r: ["owner", "rop", "mgr"] }
+  ];
+  var TITLES = { dash: "Дашборд", calls: "Звонки", call: "Разбор звонка", upload: "Загрузить записи", train: "Тренажёр", rank: "Рейтинг менеджеров", analytics: "Аналитика", team: "Команда", rubric: "Оценочная карта", settings: "Настройки", plans: "Тарифы", integr: "Интеграции", admin: "Админ-панель" };
+  var pollTimer = null;
+  var leaveHook = null; // уход с экрана тренажёра: гасим микрофон, голос и запросы звонка
+  function buildNav() {
+    var n = $("#nav"); n.innerHTML = "";
+    var items = NAV.filter(function (x) { return x.r.indexOf(me.role) >= 0; });
+    if (info && info.isAdmin) items.push({ k: "admin", t: "Админ", i: "admin", r: [] });
+    items.forEach(function (x) {
+      var cur = state.screen === x.k || (state.screen === "call" && x.k === "calls");
+      n.appendChild(h("button", { class: "nv", type: "button", "aria-current": String(cur), onclick: function () { go(x.k); } }, [
+        h("span", { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="' + ICONS[x.i] + '"/></svg>' }),
+        x.t
+      ]));
+    });
+  }
+  function addQuota() {
+    var old = document.querySelector("#nav .quota"); if (old) old.remove();
+    if (!info || !info.quota || me.role === "mgr") return;
+    var q = info.quota, low = q.left <= 30;
+    $("#nav").appendChild(h("button", { class: "quota" + (low ? " low" : ""), type: "button", title: "Пробный лимит минут распознавания", onclick: function () { if (me.role === "owner") go("plans"); } }, [
+      h("span", {}, ["Осталось минут"]), h("b", { class: "mono" }, [q.left + " из " + q.limit])
+    ]));
+  }
+  function verifyBanner() {
+    var msg = h("span", { class: "sub2" }, ["Мы отправили письмо со ссылкой на " + me.email + ". Пока почта не подтверждена, загрузка звонков недоступна."]);
+    var btn = h("button", { class: "btn ghost", type: "button" }, ["Отправить письмо ещё раз"]);
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      jpost("/api/auth/resend", {}).then(function (d) { msg.textContent = d.mailed ? "Письмо отправлено, проверьте почту (и папку «Спам»)." : "Почтовый сервер не настроен: ссылка выведена в консоль сервера."; })
+        .catch(function (e) { msg.textContent = e.message; }).then(function () { btn.disabled = false; });
+    });
+    return h("div", { class: "card p", style: "display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px;border-color:var(--acc)" }, [h("b", {}, ["Подтвердите почту"]), msg, btn]);
+  }
+  function go(k) {
+    clearTimeout(pollTimer);
+    if (leaveHook) { var lh = leaveHook; leaveHook = null; try { lh(); } catch (e) {} }
+    state.screen = k; buildNav(); addQuota();
+    $("#ttl").textContent = k === "calls" && me.role === "mgr" ? "Мои звонки" : TITLES[k];
+    var r = $("#screens"); r.innerHTML = "";
+    if (info && info.verified === false) r.appendChild(verifyBanner());
+    ({ dash: scrDash, calls: scrCalls, call: scrCall, upload: scrUpload, train: scrTrain, rank: scrRank, analytics: scrAnalytics, team: scrTeam, rubric: scrRubric, settings: scrSettings, plans: scrPlans, integr: scrIntegr, admin: scrAdmin }[k])(r);
+    window.scrollTo({ top: 0 });
+  }
+  function ruTitle(code) { var c = (RUBRIC || []).filter(function (x) { return x.code === code; })[0]; return c ? c.title : code; }
+  function loading() { return h("div", { class: "empty" }, [h("span", { class: "spin" }), "Загрузка…"]); }
+  function fail(box, e) { box.innerHTML = ""; box.appendChild(h("div", { class: "err" }, ["Ошибка: " + e.message])); }
+
+  /* ===================== дашборд ===================== */
+  function kpi(k, v, d) {
+    return h("div", { class: "kpi" }, [h("div", { class: "k" }, [k]), h("div", { class: "v" }, [v]), d ? h("div", { class: "d" }, [d]) : null]);
+  }
+  /* ---- приветствие и мысль дня: только в кабинете менеджера ---- */
+  var THOUGHTS = [
+    "Клиент покупает не продукт, а результат, который он получит.",
+    "Лучший способ продать — сначала понять, что болит у клиента.",
+    "Сделка закрывается не в момент счёта, а в момент доверия.",
+    "Вопрос сильнее аргумента: кто спрашивает, тот ведёт разговор.",
+    "Возражение — это запрос на больше информации, а не отказ.",
+    "Тишина после вопроса — пространство, где клиент думает. Не торопитесь его заполнять.",
+    "Люди забывают, что вы сказали, но помнят, что вы сделали с их проблемой.",
+    "Звонок без названного следующего шага — это звонок, сделанный зря.",
+    "Самая дорогая фраза в продажах: «Я перезвоню, если что».",
+    "Клиент редко возражает цене. Он возражает тому, что не увидел ценность.",
+    "Кто говорит меньше половины разговора, тот обычно продаёт больше.",
+    "Пять минут подготовки к звонку экономят пятьдесят минут разбора ошибок.",
+    "Отказ сегодня — это «не сейчас», если вы сами не закрыли дверь.",
+    "Продают не красноречием, а точным вопросом в нужный момент.",
+    "Каждый звонок — тренировка. Даже тот, что закончился отказом."
+  ];
+  function thoughtOfDay() { return THOUGHTS[Math.floor(Date.now() / 86400000) % THOUGHTS.length]; }
+  function greeting(name) {
+    var hr = new Date().getHours();
+    var part = hr < 5 ? "Доброй ночи" : hr < 12 ? "Доброе утро" : hr < 18 ? "Добрый день" : "Добрый вечер";
+    var first = (name || "").split(/\s+/)[0] || "";
+    return part + (first ? ", " + first : "") + "!";
+  }
+  function greetingCard() {
+    return h("div", { class: "card p" }, [
+      h("b", { style: "font-size:18px" }, [greeting(me.name)]),
+      h("p", { class: "sub2", style: "margin:8px 0 0" }, [h("span", { class: "tag mute", style: "margin-right:8px" }, ["Мысль дня"]), thoughtOfDay()])
+    ]);
+  }
+  function quickTile(label, icon, onclick) {
+    return h("button", { class: "qtile", type: "button", onclick: onclick }, [
+      h("span", { class: "qticon", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="' + icon + '"/></svg>' }),
+      label
+    ]);
+  }
+  function quickActions() {
+    var tiles = me.role === "mgr"
+      ? [["Загрузить звонок", ICONS.up, "upload"], ["Тренажёр", ICONS.train, "train"], ["Мои звонки", ICONS.calls, "calls"], ["Рейтинг", ICONS.rank, "rank"]]
+      : me.role === "rop"
+        ? [["Загрузить звонок", ICONS.up, "upload"], ["Звонки", ICONS.calls, "calls"], ["Аналитика", ICONS.ana, "analytics"], ["Команда", ICONS.team, "team"]]
+        : [["Звонки", ICONS.calls, "calls"], ["Аналитика", ICONS.ana, "analytics"], ["Команда", ICONS.team, "team"], ["Интеграции", ICONS.link, "integr"]];
+    return h("div", { class: "qgrid" }, tiles.map(function (t) {
+      return quickTile(t[0], t[1], function () { go(t[2]); });
+    }));
+  }
+  /* ---- «главное сейчас» и прогноз: только у владельца и руководителя, и только если на это есть данные ---- */
+  function nowBanner(s) {
+    var mgrs = s.managers.filter(function (m) { return m.calls >= 2; }).sort(function (a, b) { return a.score - b.score; });
+    var worstMgr = mgrs[0], worstCode = s.weakest[0];
+    if (!worstMgr || !worstCode) return null;
+    return h("p", { class: "fcast" }, [
+      h("b", {}, ["Главное сейчас: "]),
+      worstMgr.name + " чаще других не закрывает пункт «" + ruTitle(worstCode.code) + "»" + (worstCode.share ? " — так в " + worstCode.share + "% звонков" : "") + ". ",
+      h("span", {}, ["Средняя оценка " + worstMgr.name + " — " + worstMgr.score + " из 100 по " + worstMgr.calls + " звонкам."])
+    ]);
+  }
+  function forecastLine(weeks) {
+    var pts = []; weeks.forEach(function (w, i) { if (w.score != null) pts.push([i, w.score]); });
+    if (pts.length < 3) return null;
+    var n = pts.length, sx = 0, sy = 0, sxy = 0, sxx = 0;
+    pts.forEach(function (p) { sx += p[0]; sy += p[1]; sxy += p[0] * p[1]; sxx += p[0] * p[0]; });
+    var denom = n * sxx - sx * sx; if (!denom) return null;
+    var slope = (n * sxy - sx * sy) / denom, intercept = (sy - slope * sx) / n;
+    var future = Math.max(0, Math.min(100, Math.round(intercept + slope * (weeks.length - 1 + 4))));
+    var dir = slope > 0.3 ? "растёт" : slope < -0.3 ? "снижается" : "держится на одном уровне";
+    return h("p", { class: "fcast" }, [
+      h("b", {}, ["Прогноз: "]),
+      "средняя оценка команды " + dir + ", при текущей динамике через 4 недели она будет около " + future + " из 100. ",
+      h("span", {}, ["Расчёт по линии тренда за " + weeks.length + " недель — это экстраполяция, а не обязательство."])
+    ]);
+  }
+  function scrDash(r) {
+    var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
+    r.appendChild(box);
+    api("/api/stats").then(function (s) {
+      box.innerHTML = "";
+      box.appendChild(greetingCard());
+      box.appendChild(quickActions());
+      if (!s.total && !s.processing) {
+        box.appendChild(h("div", { class: "card p" }, [
+          h("b", { style: "font-size:16px" }, ["Здесь появится картина по вашим звонкам"]),
+          h("p", { class: "sub2", style: "margin:7px 0 14px" }, ["Загрузите первую запись разговора: система расшифрует её, проверит по оценочной карте и покажет, где менеджер теряет сделки."]),
+          h("button", { class: "btn", type: "button", onclick: function () { go(me.role === "owner" ? "integr" : "upload"); } }, [me.role === "owner" ? "Подключить CRM" : "Загрузить звонок"])
+        ]));
+        return;
+      }
+      if (me.role !== "mgr") { var nb = nowBanner(s); if (nb) box.appendChild(nb); }
+      var last = s.weeks[s.weeks.length - 1], prev = s.weeks[s.weeks.length - 2];
+      var delta = last.score != null && prev && prev.score != null ? last.score - prev.score : null;
+      box.appendChild(h("div", { class: "kpis" }, [
+        kpi("Звонков разобрано", String(s.total), s.processing ? "ещё в обработке: " + s.processing : ""),
+        s.noContact ? kpi("Дозвон до ЛПР", s.total + " из " + s.attempts, "без разговора: " + s.noContact + ", в оценки не входят") : null,
+        kpi("Средняя оценка", s.avg != null ? s.avg + " из 100" : "—", ""),
+        kpi("За эту неделю", last.score != null ? String(last.score) : "—", delta != null ? (delta >= 0 ? "↑ " : "↓ ") + Math.abs(delta) + " к прошлой неделе" : "звонков: " + last.calls)
+      ]));
+      if (me.role !== "mgr") box.appendChild(moneyCard(s.money));
+      box.appendChild(weeksChart(s.weeks));
+      if (me.role !== "mgr") { var fc = forecastLine(s.weeks); if (fc) box.appendChild(fc); }
+      var g = h("div", { class: "grid g2" }, []);
+      if (me.role !== "mgr") g.appendChild(managersCard(s.managers));
+      g.appendChild(weakCard(s.weakest));
+      box.appendChild(g);
+    }).catch(function (e) { fail(box, e); });
+  }
+  function money(n) { return Number(n).toLocaleString("ru-RU") + " ₽"; }
+  function moneyCard(m) {
+    var body;
+    if (!m.avgCheck) {
+      body = h("div", { style: "padding:15px 17px" }, [
+        h("p", { class: "sub2", style: "margin:0 0 12px" }, ["Укажите средний чек — и здесь появится, сколько денег уходит в разговорах, где менеджер потерял клиента. Звонков с моментом потери за 30 дней: " + m.lostCalls + "."]),
+        me.role === "owner" ? h("button", { class: "btn", type: "button", onclick: function () { go("settings"); } }, ["Указать средний чек"]) : h("span", { class: "sub2" }, ["Средний чек задаёт владелец."])
+      ]);
+    } else {
+      body = h("div", { class: "kpis", style: "padding:15px 17px" }, [
+        kpi("Потенциальные потери за 30 дней", money(m.potentialLoss), "верхняя оценка: не каждый потерянный разговор закрылся бы сделкой"),
+        kpi("Разговоров с моментом потери", String(m.lostCalls), ""),
+        kpi("Средний чек", money(m.avgCheck), "")
+      ]);
+    }
+    return h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Деньги"]), m.avgCheck ? h("span", { class: "hint" }, ["потери × чек"]) : null]), body]);
+  }
+  function weeksChart(weeks) {
+    var w = 560, ht = 130, pad = 12, pts = [], vals = weeks.filter(function (x) { return x.score != null; });
+    weeks.forEach(function (x, i) { if (x.score != null) pts.push([pad + i * (w - pad * 2) / (weeks.length - 1), ht - 22 - x.score / 100 * (ht - 44), x.score]); });
+    var d = pts.map(function (p, i) { return (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1); }).join(" ");
+    var svg = '<svg viewBox="0 0 ' + w + " " + ht + '" style="display:block;width:100%;height:auto" role="img" aria-label="Средняя оценка по неделям">' +
+      (pts.length > 1 ? '<path d="' + d + '" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round"/>' : "") +
+      pts.map(function (p) {
+        return '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="4" fill="var(--acc)" stroke="var(--card)" stroke-width="2"/>' +
+          '<text x="' + p[0].toFixed(1) + '" y="' + (p[1] - 10).toFixed(1) + '" text-anchor="middle" font-family="var(--m)" font-size="11" fill="var(--ink2)">' + Number(p[2]) + "</text>";
+      }).join("") +
+      '<text x="' + pad + '" y="' + (ht - 4) + '" font-family="var(--m)" font-size="11" fill="var(--ink3)">8 недель назад</text>' +
+      '<text x="' + (w - pad) + '" y="' + (ht - 4) + '" text-anchor="end" font-family="var(--m)" font-size="11" fill="var(--ink3)">эта неделя</text></svg>';
+    return h("div", { class: "card" }, [
+      h("div", { class: "ch" }, [h("h2", {}, ["Средняя оценка по неделям"]), h("span", { class: "hint" }, ["из 100"])]),
+      vals.length ? h("div", { style: "padding:14px 17px", html: svg }) : h("div", { class: "empty" }, ["Пока мало данных для графика"])
+    ]);
+  }
+  function managersCard(list) {
+    return h("div", { class: "card" }, [
+      h("div", { class: "ch" }, [h("h2", {}, ["Менеджеры"]), h("span", { class: "hint" }, ["слабые сверху"])]),
+      list.length ? h("div", { class: "bars", style: "padding:15px 17px" }, list.map(function (m) {
+        return h("div", { class: "brow", style: "grid-template-columns:120px minmax(0,1fr) 70px" }, [
+          h("span", {}, [m.name]),
+          h("span", { class: "track" }, [h("span", { class: "fill", style: "width:" + Math.max(0, Math.min(100, Number(m.score) || 0)) + "%" })]),
+          h("span", { class: "val" }, [m.score + " · " + m.calls + " зв."])
+        ]);
+      })) : h("div", { class: "empty" }, ["Нет данных"])
+    ]);
+  }
+  function weakCard(list) {
+    return h("div", { class: "card" }, [
+      h("div", { class: "ch" }, [h("h2", {}, ["Что чаще всего не выполняется"]), h("span", { class: "hint" }, ["доля звонков по пункту карты"])]),
+      list.length ? h("div", {}, list.map(function (x, i) {
+        return h("div", { class: "listnum" }, [
+          h("i", {}, [String(i + 1).padStart(2, "0")]),
+          h("div", {}, [h("b", {}, [ruTitle(x.code)]), h("div", { class: "sub2" }, [x.share + "% звонков · проверено звонков: " + x.seen])])
+        ]);
+      })) : h("div", { class: "empty" }, ["Нет данных"])
+    ]);
+  }
+
+  /* ===================== список звонков ===================== */
+  var NC_REASON = { secretary: "Секретарь не пропустил к ЛПР", voicemail: "Автоответчик или голосовая почта", wrong_number: "Ошибся номером или не тот человек", no_answer: "Не взяли трубку или сразу сбросили" };
+  var callF = { mgr: "", res: "", q: "", period: "all" };
+  var PERIODS = [["all", "Всё время"], ["today", "Сегодня"], ["week", "7 дней"], ["month", "30 дней"]];
+  var PERIOD_MS = { today: 86400000, week: 7 * 86400000, month: 30 * 86400000 };
+  function statusTag(c) {
+    if (c.status === "processing") return h("span", { class: "tag warn" }, [h("span", { class: "spin" }), "обрабатывается"]);
+    if (c.status === "error") return h("span", { class: "tag bad" }, ["ошибка"]);
+    if (c.kind === "no_contact") return h("span", { class: "tag mute", title: NC_REASON[c.reason] || "" }, ["не дозвонился до ЛПР"]);
+    return c.score != null ? scoreTag(c.score) : null;
+  }
+  function scrCalls(r) {
+    var periodBar = h("div", { class: "card" }), bar = h("div", { class: "toolbar" }), box = h("div", {}, [loading()]);
+    r.appendChild(periodBar); r.appendChild(bar); r.appendChild(box);
+    var all = [];
+    function resOf(c) { return c.status !== "done" ? c.status : c.kind === "no_contact" ? "no_contact" : "done"; }
+    function buildPeriodBar() {
+      periodBar.innerHTML = "";
+      var tabs = h("div", { class: "chipbar" }, PERIODS.map(function (p) {
+        return h("button", { type: "button", "aria-pressed": String(callF.period === p[0]), onclick: function () { callF.period = p[0]; buildPeriodBar(); render(); } }, [p[1]]);
+      }));
+      periodBar.appendChild(h("div", { class: "filters" }, [h("span", { class: "flab" }, ["Период"]), tabs]));
+    }
+    function render() {
+      box.innerHTML = "";
+      if (!all.length) {
+        box.appendChild(h("div", { class: "card" }, [h("div", { class: "empty" }, ["Звонков пока нет. ", h("button", { class: "lnk", type: "button", onclick: function () { go("upload"); } }, ["Загрузить первый"])])]));
+        return;
+      }
+      var q = callF.q.trim().toLowerCase();
+      var list = all.filter(function (c) {
+        return (!callF.mgr || String(c.manager_id || 0) === callF.mgr) && (!callF.res || resOf(c) === callF.res) &&
+          (callF.period === "all" || Date.now() - c.created <= PERIOD_MS[callF.period]) &&
+          (!q || (c.filename + " " + (c.manager_name || "")).toLowerCase().indexOf(q) >= 0);
+      });
+      if (!list.length) { box.appendChild(h("div", { class: "card" }, [h("div", { class: "empty" }, ["По этим фильтрам звонков нет."])])); return; }
+      var rows = list.map(function (c) {
+        return h("tr", { onclick: function () { state.call = c.id; go("call"); }, style: c.kind === "no_contact" ? "opacity:.75" : "" }, [
+          h("td", { class: "mono" }, [when(c.created)]),
+          h("td", {}, [c.manager_name || "—"]),
+          h("td", {}, [c.filename, c.status === "error" && c.error ? h("div", { class: "sub2", style: "color:var(--bad)" }, [c.error]) : null, c.kind === "no_contact" ? h("div", { class: "sub2" }, [NC_REASON[c.reason] || ""]) : null]),
+          h("td", { class: "mono" }, [c.duration != null ? mmss(c.duration) : "—"]),
+          h("td", {}, [c.loss_at != null ? h("span", { class: "tag bad mono" }, [mmss(c.loss_at)]) : h("span", { style: "color:var(--ink3)" }, ["—"])]),
+          h("td", {}, [statusTag(c)])
+        ]);
+      });
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [
+        h("table", { style: "min-width:700px" }, [
+          h("thead", {}, [h("tr", {}, ["Когда", "Менеджер", "Запись", "Длит.", "Момент потери", "Результат"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("tbody", {}, rows)
+        ])
+      ])]));
+      var scored = list.filter(function (c) { return c.score != null; });
+      var avgScore = scored.length ? Math.round(scored.reduce(function (s, c) { return s + c.score; }, 0) / scored.length) : null;
+      var lostN = list.filter(function (c) { return c.loss_at != null; }).length;
+      box.appendChild(h("p", { class: "sub2", style: "margin:10px 0 0" }, [
+        "Показано " + list.length + " из " + all.length + (avgScore != null ? " · средняя оценка " + avgScore + " из 100" : "") + (lostN ? " · с моментом потери: " + lostN : "") + ". Звонки «не дозвонился до ЛПР» не влияют на оценки, рейтинг и аналитику."
+      ]));
+    }
+    function load() {
+      api("/api/calls").then(function (d) {
+        if (state.screen !== "calls") return;
+        all = d.calls;
+        if (!periodBar.childNodes.length) buildPeriodBar();
+        if (!bar.childNodes.length) buildBar();
+        render();
+        if (all.some(function (c) { return c.status === "processing"; })) pollTimer = setTimeout(load, 3000);
+      }).catch(function (e) { fail(box, e); });
+    }
+    function buildBar() {
+      var q = h("input", { class: "inp", placeholder: "Поиск по записи или менеджеру…", "aria-label": "Поиск", value: callF.q });
+      q.addEventListener("input", function () { callF.q = q.value; render(); });
+      var res = h("select", { class: "inp", "aria-label": "Результат" }, [["", "Любой результат"], ["done", "Разобранные"], ["no_contact", "Не дозвонился до ЛПР"], ["processing", "В обработке"], ["error", "С ошибкой"]].map(function (o) { return h("option", { value: o[0] }, [o[1]]); }));
+      res.value = callF.res; res.addEventListener("change", function () { callF.res = res.value; render(); });
+      bar.appendChild(q);
+      if (me.role !== "mgr") {
+        var seen = {}, opts = [h("option", { value: "" }, ["Все менеджеры"])];
+        all.forEach(function (c) { var k = String(c.manager_id || 0); if (!seen[k]) { seen[k] = 1; opts.push(h("option", { value: k }, [c.manager_name || "Не назначен"])); } });
+        var mg = h("select", { class: "inp", "aria-label": "Менеджер" }, opts);
+        mg.value = callF.mgr; mg.addEventListener("change", function () { callF.mgr = mg.value; render(); });
+        bar.appendChild(mg);
+      }
+      bar.appendChild(res);
+    }
+    load();
+  }
+
+  /* ===================== разбор звонка ===================== */
+  var VD = { ok: ["ok", "+"], warn: ["wn", "~"], bad: ["bd", "−"], na: ["na", "·"] };
+  function findingsList(findings) {
+    return h("div", { class: "rub" }, findings.map(function (f) {
+      return h("div", { class: "find" }, [
+        h("span", { class: "st " + VD[f.verdict][0] }, [VD[f.verdict][1]]),
+        h("div", {}, [
+          h("b", {}, [f.code + " · " + (f.title || ruTitle(f.code))]),
+          f.quote ? h("div", { class: "sub2", style: "font-style:italic" }, ["«" + f.quote + "»" + (f.at != null ? " · " + mmss(f.at) : "")]) : null,
+          h("div", { class: "sub2" }, [f.demoted ? f.demoted : f.why]),
+          f.better ? h("div", { class: "better" }, [h("span", { class: "bl" }, ["Как надо было"]), "«" + f.better + "»"]) : null
+        ])
+      ]);
+    }));
+  }
+  /* Доля речи считается программой, не моделью: по секундам реплик, а где секунд нет (тренажёр), по объёму текста. */
+  function talkShare(t, byChars) {
+    var m = 0, c = 0, L = t.lines || [];
+    L.forEach(function (l, i) {
+      var w;
+      if (byChars) w = (l.text || "").length;
+      else {
+        var next = L[i + 1] ? L[i + 1].at : (t.duration || l.at + 8);
+        w = Math.max(0, Math.min(45, next - l.at));
+      }
+      if (l.who === "manager") m += w; else if (l.who === "client") c += w;
+    });
+    if (!byChars && m + c <= 0) return talkShare(t, true);
+    var tot = m + c;
+    return tot > 0 ? Math.round(m / tot * 100) : null;
+  }
+  function talkCard(t, byChars) {
+    var mg = talkShare(t, byChars);
+    if (mg == null) return null;
+    var tone = mg <= 50 ? "good" : mg <= 65 ? "warn" : "bad";
+    return h("div", { class: "card p" }, [
+      h("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap" }, [
+        h("b", {}, ["Доля речи"]), h("span", { class: "tag " + tone + " mono" }, ["менеджер " + mg + "% · клиент " + (100 - mg) + "%"])
+      ]),
+      h("div", { class: "tbar" }, [h("span", { class: "tm", style: "width:" + mg + "%" }), h("span", { class: "tc" })]),
+      h("p", { class: "sub2", style: "margin:8px 0 0" }, [mg <= 50 ? "Хороший баланс: клиент говорит не меньше половины." : "Менеджер говорит слишком много. Цель: клиент не меньше половины времени, больше вопросов и пауз."])
+    ]);
+  }
+  function transcriptBox(t, lossAt) {
+    var lossIdx = -1;
+    if (lossAt != null) t.lines.forEach(function (l, i) { if (l.at <= lossAt) lossIdx = i; });
+    return h("div", { class: "tr" }, t.lines.map(function (l, i) {
+      return h("div", { class: "ln " + (l.who === "manager" ? "mgr" : "") + (i === lossIdx ? " lossline" : "") }, [
+        h("span", { class: "t" }, [mmss(l.at)]),
+        h("span", { class: "w" }, [l.who === "manager" ? "Менеджер" : l.who === "client" ? "Клиент" : "?"]),
+        h("span", {}, [l.text])
+      ]);
+    }));
+  }
+  function scrCall(r) {
+    var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]); r.appendChild(box);
+    api("/api/calls/" + state.call).then(function (d) {
+      var c = d.call; box.innerHTML = "";
+      box.appendChild(h("div", { style: "display:flex;gap:9px;align-items:center;flex-wrap:wrap" }, [
+        h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("calls"); } }, ["← К списку"]),
+        h("b", { style: "font-size:16px" }, [c.filename]),
+        h("span", { class: "tag mute" }, [c.manager_name || "менеджер не указан"]),
+        h("span", { class: "tag mute mono" }, [when(c.created)]),
+        c.mock ? h("span", { class: "tag warn" }, ["расшифровка тестовая (mock)"]) : null,
+        me.role !== "mgr" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-left:auto", onclick: function () {
+          if (!confirm("Удалить звонок и его расшифровку безвозвратно?")) return;
+          api("/api/calls/" + c.id, { method: "DELETE" }).then(function () { go("calls"); }).catch(function (e) { alert(e.message); });
+        } }, ["Удалить"]) : null
+      ]));
+      if (c.status === "processing") { box.appendChild(h("div", { class: "card p" }, [h("span", { class: "spin" }), "Запись обрабатывается, обычно около минуты."])); pollTimer = setTimeout(function () { go("call"); }, 3000); return; }
+      if (c.status === "error") { box.appendChild(h("div", { class: "err" }, ["Не удалось обработать запись: " + (c.error || "неизвестная ошибка")])); return; }
+      if (c.kind !== "no_contact") box.appendChild(h("div", { class: "card p", style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
+        h("span", { class: "big-score" }, [c.score + " из 100"]),
+        h("span", { class: "tag mute" }, [c.model]),
+        c.loss_at != null ? h("span", { class: "tag bad mono" }, ["момент потери " + mmss(c.loss_at)]) : null,
+        c.rejected ? h("span", { class: "tag warn", title: "Выводы модели, которые не подтвердились цитатой из разговора, система сняла" }, ["выводов снято защитой: " + c.rejected]) : null
+      ]));
+      if (c.kind === "no_contact") {
+        var back = h("button", { class: "btn", type: "button" }, ["Это был разговор: вернуть в статистику"]);
+        back.addEventListener("click", function () {
+          back.disabled = true; back.textContent = "Разбираю…";
+          jpost("/api/calls/" + c.id + "/talk", {}).then(function () { go("call"); }).catch(function (e) { back.disabled = false; back.textContent = "Это был разговор: вернуть в статистику"; alert(e.message); });
+        });
+        box.appendChild(h("div", { class: "card p" }, [
+          h("span", { class: "tag mute" }, ["Не дозвонился до ЛПР"]),
+          h("p", { style: "margin:10px 0 4px;font-weight:600" }, [NC_REASON[c.reason] || "Разговор с лицом, принимающим решение, не состоялся"]),
+          h("p", { class: "sub2", style: "margin:0 0 12px" }, ["Этот звонок не получил оценку и не влияет на средний балл, рейтинг и аналитику. Расшифровка ниже. Если система ошиблась, верните звонок в статистику."]),
+          back
+        ]));
+        if (c.audio) box.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Запись звонка"]), h("audio", { controls: "", preload: "metadata", src: "/api/calls/" + c.id + "/audio", style: "width:100%;margin-top:10px" })]));
+        box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"])]), transcriptBox(c.transcript, null)]));
+        return;
+      }
+      var tk = talkCard(c.transcript, false); if (tk) box.appendChild(tk);
+      if (c.audio) {
+        var until = new Date(c.created + (info.audioDays || 30) * 86400000).toLocaleDateString("ru");
+        box.appendChild(h("div", { class: "card p" }, [
+          h("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center" }, [
+            h("b", {}, ["Запись звонка"]),
+            h("a", { class: "btn ghost sm", href: "/api/calls/" + c.id + "/audio?download=1", download: "" }, ["Скачать запись"])
+          ]),
+          h("audio", { controls: "", preload: "metadata", src: "/api/calls/" + c.id + "/audio", style: "width:100%;margin-top:10px" }),
+          h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Запись хранится до " + until + ", затем удаляется. Текст разговора и оценка остаются."])
+        ]));
+      }
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Проверка по оценочной карте"])]), findingsList(c.findings)]));
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), h("span", { class: "hint" }, ["красная черта — момент потери"])]), transcriptBox(c.transcript, c.loss_at)]));
+    }).catch(function (e) { fail(box, e); });
+  }
+
+  /* ===================== загрузка ===================== */
+  function scrUpload(r) {
+    var mgrSel = h("select", { class: "inp", style: "max-width:300px" }, [h("option", { value: "" }, ["Не указан"])]);
+    var results = h("div", {});
+    if (me.role !== "mgr") {
+      api("/api/users").then(function (d) {
+        d.users.filter(function (u) { return u.role === "mgr"; }).forEach(function (u) { mgrSel.appendChild(h("option", { value: String(u.id) }, [u.name])); });
+      }).catch(function () { /* список менеджеров необязателен: загрузка работает и с «Не указан» */ });
+      r.appendChild(h("div", { class: "card p" }, [h("span", { class: "lbl" }, ["Чей это звонок"]), mgrSel]));
+    }
+    var inp = h("input", { type: "file", multiple: "", accept: "audio/*,.mp3,.wav,.ogg,.amr,.m4a,.aac", style: "display:none", onchange: function (e) { add([].slice.call(e.target.files)); e.target.value = ""; } });
+    var drop = h("div", { class: "drop" }, [
+      h("b", {}, ["Перетащите записи сюда"]),
+      h("span", {}, ["mp3, wav, ogg, amr или m4a, до 500 МБ. Лучше всего распознаётся запись, где менеджер и клиент слышны чётко."]),
+      h("div", { style: "margin-top:14px" }, [h("button", { class: "btn sm", type: "button", onclick: function () { inp.click(); } }, ["Выбрать файлы"])])
+    ]);
+    ["dragover", "dragenter"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); }); });
+    ["dragleave", "drop"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); }); });
+    drop.addEventListener("drop", function (e) { add([].slice.call(e.dataTransfer.files)); });
+    function add(files) {
+      files.forEach(function (f) {
+        var tag = h("span", { class: "tag warn" }, [h("span", { class: "spin" }), "загружается"]);
+        var row = h("div", { class: "q-item", style: "grid-template-columns:minmax(0,1fr) auto" }, [h("div", {}, [h("b", {}, [f.name]), h("div", { class: "sub2 mono" }, [(f.size / 1048576).toFixed(1) + " МБ"])]), tag]);
+        results.appendChild(row);
+        if (f.size > 500 * 1048576) { tag.className = "tag bad"; tag.textContent = "больше 500 МБ"; return; }
+        var headers = { "x-filename": encodeURIComponent(f.name) };
+        if (mgrSel.value) headers["x-manager-id"] = mgrSel.value;
+        api("/api/calls", { method: "POST", headers: headers, body: f }).then(function (d) {
+          tag.className = "tag good"; tag.textContent = "принята, идёт разбор"; addQuota();
+          row.appendChild(h("button", { class: "lnk", type: "button", onclick: function () { state.call = d.id; go("call"); } }, ["Открыть"]));
+        }).catch(function (e) { tag.className = "tag bad"; tag.textContent = e.message; });
+      });
+    }
+    r.appendChild(h("div", { class: "card p" }, [
+      h("b", { style: "font-size:15px" }, ["Прежде чем загружать записи"]),
+      h("p", { class: "sub2", style: "margin-top:6px" }, ["Запись разговора — персональные данные. Клиент должен быть предупреждён о записи. Запись хранится на нашем сервере ограниченное время, её можно прослушать и скачать в разборе звонка, а после срока она удаляется. Текст разговора и оценка остаются."])
+    ]));
+    r.appendChild(drop); r.appendChild(inp);
+    r.appendChild(h("div", { class: "card", hidden: false }, [h("div", { class: "ch" }, [h("h2", {}, ["Загруженные сейчас"]), h("button", { class: "lnk", type: "button", onclick: function () { go("calls"); } }, ["Все звонки"])]), results]));
+  }
+
+  /* ===================== тренажёр ===================== */
+  var trainCfg = null; // выбранный клиент и очередь возражений; пусто — показываем каталог
+  function scrTrain(r) { if (!trainCfg) scrTrainHub(r); else if (!trainCfg.micOk) scrMicCheck(r); else scrTrainCall(r); }
+  function scrMicCheck(r) {
+    var client = trainCfg.client;
+    var fill = h("div", { class: "fill" });
+    var status = h("p", { class: "sub2", style: "margin-top:10px" }, ["Разрешите доступ к микрофону, чтобы проверить звук."]);
+    var startBtn = h("button", { class: "btn", type: "button", disabled: true }, ["Начать разговор"]);
+    var skipBtn = h("button", { class: "btn ghost sm", type: "button" }, ["Всё равно позвонить"]);
+    var backBtn = h("button", { class: "btn ghost sm", type: "button" }, ["Назад"]);
+    var stream = null, ctx = null, raf = null;
+    function stopMeter() {
+      if (raf) cancelAnimationFrame(raf); raf = null;
+      if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+      if (ctx) { try { ctx.close(); } catch (e) {} ctx = null; }
+    }
+    function proceed() { stopMeter(); trainCfg.micOk = true; go("train"); }
+    startBtn.addEventListener("click", proceed);
+    skipBtn.addEventListener("click", proceed);
+    backBtn.addEventListener("click", function () { stopMeter(); trainCfg = null; go("train"); });
+    leaveHook = stopMeter;
+    r.appendChild(h("div", { class: "card p" }, [
+      h("div", { class: "pcard" }, [avatar(client, true), h("div", {}, [h("b", { style: "font-size:15px" }, ["Проверим микрофон"]), h("div", { class: "sub2" }, ["Прежде чем позвонить " + client.name + ", скажите пару слов — убедимся, что вас хорошо слышно."])])]),
+      h("div", { style: "margin-top:18px;max-width:420px" }, [h("div", { class: "miclevel" }, [fill])]),
+      status,
+      h("div", { style: "margin-top:16px;display:flex;gap:8px;flex-wrap:wrap" }, [startBtn, skipBtn, backBtn])
+    ]));
+    function micFailed(msg) {
+      status.textContent = msg;
+      startBtn.disabled = true; startBtn.hidden = true;
+      skipBtn.className = "btn";
+    }
+    if (!navigator.mediaDevices) { micFailed("Микрофон доступен только на https или localhost. Можно позвонить без проверки звука."); return; }
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (s) {
+      stream = s;
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      var src = ctx.createMediaStreamSource(stream);
+      var analyser = ctx.createAnalyser(); analyser.fftSize = 512;
+      src.connect(analyser);
+      var data = new Float32Array(analyser.fftSize);
+      status.textContent = "Микрофон подключён. Скажите что-нибудь — полоска должна двигаться.";
+      startBtn.disabled = false;
+      function tick() {
+        analyser.getFloatTimeDomainData(data);
+        var sum = 0; for (var i = 0; i < data.length; i++) sum += data[i] * data[i];
+        var rms = Math.sqrt(sum / data.length);
+        var pct = Math.min(100, Math.round(rms * 400));
+        fill.style.width = pct + "%";
+        fill.style.background = pct > 60 ? "var(--warn)" : "var(--good)";
+        raf = requestAnimationFrame(tick);
+      }
+      tick();
+    }).catch(function () {
+      micFailed("Нет доступа к микрофону: разрешите его в браузере, либо позвоните без проверки звука.");
+    });
+  }
+  function scrTrainCall(r) {
+    var hist = [], done = false, busy = false, call = null, hangup = false;
+    var client = trainCfg.client, cat = trainCfg.cat;
+    var character = cat.characters.filter(function (x) { return x.id === client.character; })[0] || { opening: info.scenario.opening };
+    var start = cat.starts[client.difficulty] || { trust: 4, patience: 6 };
+    var cState = { trust: start.trust, patience: start.patience, noQ: 0, turns: 0, objIdx: 0 }; // доверие и терпение клиента: сервер присылает новое после каждой реплики
+    var meters = h("div", { class: "sub2", style: "padding:0 17px 10px;display:flex;gap:18px;flex-wrap:wrap" });
+    function paintMeters() {
+      if (!cState) { meters.textContent = ""; return; }
+      function bar(label, v) { return h("span", {}, [label + " ", h("b", { class: "mono" }, [v + "/10"])]); }
+      meters.innerHTML = ""; meters.appendChild(bar("Доверие клиента", cState.trust)); meters.appendChild(bar("Терпение клиента", cState.patience));
+    }
+    var chat = h("div", { class: "chat" });
+    var hint = h("span", { class: "hint" }, [""]);
+    var input = h("input", { class: "inp", placeholder: "Ваш ответ клиенту…", "aria-label": "Ваш ответ клиенту" });
+    var send = h("button", { class: "btn", type: "button" }, ["Отправить"]);
+    var row = h("div", { class: "sendrow" }, [input, send]);
+    var after = h("div", { style: "display:flex;flex-direction:column;gap:16px" });
+    var PH_CALL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h5l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v5a2 2 0 01-2 2A16 16 0 012 6a2 2 0 012-2z"/></svg>';
+    var PH_HANG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9.5a16 16 0 0119 0v3l-5 1-1-3a12 12 0 00-7 0l-1 3-5-1z"/><path d="M3 3l18 18"/></svg>';
+    var callBtn = h("button", { class: "phbtn ok", type: "button", "aria-label": "Позвонить клиенту", title: "Позвонить клиенту", html: PH_CALL });
+    var hangBtn = h("button", { class: "phbtn no", type: "button", "aria-label": "Положить трубку и получить разбор", title: "Положить трубку и получить разбор", html: PH_HANG });
+    var callLabel = h("div", { class: "phlabel" }, ["Позвонить клиенту"]);
+    var note = h("div", { class: "phlabel" }, [""]);
+    hangBtn.disabled = true;
+    hangBtn.addEventListener("click", function () {
+      if (done || busy) return;
+      if (call) { var withGrade = userTurns() > 0; endCall(withGrade); if (!withGrade) hint.textContent = "звонок завершён"; return; }
+      if (userTurns() < 1) { hint.textContent = "сначала скажите клиенту хотя бы одну реплику"; return; }
+      finish();
+    });
+    var convTitle = h("h2", {}, ["Разговор"]);
+    var phClock = h("div", { class: "phtop" }, ["--:--"]);
+    var phStatus = h("div", { class: "phstat" }, ["Готов к звонку"]);
+    var phTimer = h("div", { class: "phtime", style: "display:none" }, ["0:00"]);
+    var phAv = avatar(client, true);
+    var phone = h("div", { class: "phone" }, [
+      phClock, phAv,
+      h("b", { class: "phname" }, [client.name]),
+      h("div", { class: "phrole" }, [client.role + (client.company ? " · " + client.company : "")]),
+      phStatus, phTimer,
+      h("div", { class: "phkeys" }, [callBtn, hangBtn]),
+      callLabel, note
+    ]);
+    var clockTimer = null, callStart = 0;
+    function paintClock() {
+      var now = new Date();
+      phClock.textContent = now.getHours() + ":" + (now.getMinutes() < 10 ? "0" : "") + now.getMinutes();
+      if (callStart) phTimer.textContent = mmss(Math.floor((Date.now() - callStart) / 1000));
+    }
+    function startCallClock() {
+      callStart = Date.now(); convTitle.textContent = "Расшифровка звонка";
+      phTimer.style.display = ""; phStatus.textContent = "Идёт разговор"; phStatus.className = "phstat live";
+      phAv.classList.add("ring"); callBtn.disabled = true; hangBtn.disabled = false;
+      paintClock(); clockTimer = setInterval(paintClock, 1000);
+    }
+    function stopCallClock() {
+      if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+      convTitle.textContent = "Разговор"; callStart = 0;
+      phTimer.style.display = "none"; phStatus.textContent = "Звонок завершён"; phStatus.className = "phstat";
+      phAv.classList.remove("ring"); callBtn.disabled = false;
+    }
+
+    if (!info.llm) {
+      r.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Тренажёр не подключён"]), h("p", { class: "sub2", style: "margin-top:6px" }, ["Нужен ключ модели (YANDEX_GPT_KEY или ANTHROPIC_API_KEY) в настройках сервера."])]));
+      return;
+    }
+    r.appendChild(h("div", { class: "card p" }, [
+      h("b", { style: "font-size:15px" }, [client.name + " · " + client.role]),
+      h("p", { class: "sub2", style: "margin-top:6px" }, ["Вы звоните вымышленному клиенту вхолодную. У него свой характер: он может торопиться, отговариваться и перебивать. Его доверие и терпение меняются от ваших слов: вопросы и точные формулировки их повышают, монологи и давление понижают. Можно писать или позвонить голосом. Разговор идёт без ограничений: пока клиент не бросит трубку или вы не завершите звонок. После этого система проверит его по оценочной карте. Голос клиента настраивается в «Настройках»."]),
+      h("div", { style: "margin-top:10px" }, [h("button", { class: "btn ghost sm", type: "button", onclick: function () { if (hist.length > 1 || call) { hint.textContent = "клиента можно сменить до начала разговора"; return; } trainCfg = null; go("train"); } }, ["Выбрать другого клиента"])])
+    ]));
+    r.appendChild(h("div", { class: "callwrap" }, [
+      phone,
+      h("div", { class: "card" }, [
+        h("div", { class: "ch" }, [convTitle, hint]),
+        meters,
+        chat,
+        row
+      ])
+    ]));
+    r.appendChild(after);
+    paintClock();
+    hint.textContent = "без ограничения реплик";
+    note.textContent = info.tts ? "клиент говорит голосом Яндекса" : "клиент говорит голосом браузера";
+
+    function scroll() { chat.scrollTop = chat.scrollHeight; }
+    function clientSays(txt) { chat.appendChild(h("div", { class: "msg cli" }, [h("span", { class: "who" }, ["Клиент"]), txt])); hist.push({ role: "assistant", text: txt }); scroll(); }
+    function iSay(txt) { chat.appendChild(h("div", { class: "msg me" }, [h("span", { class: "who" }, ["Вы"]), txt])); hist.push({ role: "user", text: txt }); hangBtn.disabled = false; scroll(); }
+    function userTurns() { return hist.filter(function (m) { return m.role === "user"; }).length; }
+    function finish() {
+      if (done) return; done = true; endCall(false);
+      input.disabled = true; send.disabled = true; callBtn.disabled = true; hangBtn.disabled = true; hint.textContent = "проверяю разговор…";
+      jpost("/api/trainer/grade", { history: hist }).then(function (a) {
+        hint.textContent = "разговор завершён";
+        after.appendChild(h("div", { class: "card p" }, [h("b", {}, [hangup ? "Клиент бросил трубку" : "Вы завершили звонок"]), h("p", { class: "sub2", style: "margin:6px 0 0" }, [hangup ? "Терпение клиента закончилось раньше, чем вы договорились о шаге. Посмотрите, где оно упало." : "Звонок закончили вы. Важно, чтобы к этому моменту был назван следующий шаг с датой."])]));
+        var tk2 = a.transcript ? talkCard(a.transcript, true) : null; if (tk2) after.appendChild(tk2);
+        after.appendChild(h("div", { class: "card" }, [
+          h("div", { class: "ch" }, [h("h2", {}, ["Разбор тренировки"]), h("span", { class: "big-score" }, [a.score + " из 100"])]),
+          findingsList(a.findings),
+          h("div", { style: "padding:14px 17px" }, [h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("train"); } }, ["Пройти заново"]), " ", h("button", { class: "btn ghost sm", type: "button", onclick: function () { trainCfg = null; go("train"); } }, ["Другой клиент"])])
+        ]));
+      }).catch(function (e) { hint.textContent = "ошибка проверки: " + e.message; });
+    }
+    // Озвучка кэшируется: короткие вставки для перебивания готовятся заранее, чтобы клиент встревал без задержки.
+    var ttsCache = {};
+    function ttsUrl(text) {
+      if (!ttsCache[text]) {
+        ttsCache[text] = req("/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: text, gender: client.gender }) })
+          .then(function (rs) { if (!rs.ok) throw 0; return rs.blob(); })
+          .then(function (b) { return URL.createObjectURL(b); })
+          .catch(function (e) { delete ttsCache[text]; throw e; });
+      }
+      return ttsCache[text];
+    }
+    function reply(interjected, talkSec) {
+      busy = true; hint.textContent = "клиент отвечает…";
+      return jpost("/api/trainer/reply", { history: hist, interjected: interjected || "", clientId: client.id, objections: trainCfg.queue, state: cState, talkSec: talkSec || 0 }).then(function (d) {
+        busy = false; cState = d.state; paintMeters(); clientSays(d.reply); hangup = !!d.ended;
+        hint.textContent = hangup ? "клиент положил трубку" : "без ограничения реплик"; return d.reply;
+      }).catch(function (e) { busy = false; hint.textContent = "ошибка: " + e.message; throw e; });
+    }
+    function submit() {
+      if (done || busy || call) return;
+      var v = input.value.trim(); if (!v) return input.focus();
+      input.value = ""; iSay(v);
+      // Для текста длительность речи прикидываем по длине: около 14 знаков в секунду.
+      reply("", v.length / 14).then(function () { if (hangup) finish(); }).catch(function () {});
+    }
+    leaveHook = function () { done = true; endCall(false); };
+    send.addEventListener("click", submit);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); });
+    clientSays(character.opening); paintMeters();
+
+    /* ---- голосовой звонок: микрофон → SpeechKit → модель → голос клиента ---- */
+    function speak(text) {
+      var c = call;
+      return new Promise(function (done1) {
+        var finished = false;
+        function ok() { if (finished) return; finished = true; if (c) { c.speaking = false; c.stopSpeech = null; } done1(); }
+        // Человек заговорил поверх клиента: обрываем голос, как это сделал бы живой собеседник.
+        if (c) { c.speaking = true; c.pre = []; c.loud = 0; c.stopSpeech = function () { if (c.audio) c.audio.pause(); if (window.speechSynthesis) speechSynthesis.cancel(); ok(); }; }
+        function browserVoice() {
+          if (finished) return;
+          if (!window.speechSynthesis) return ok();
+          var u = new SpeechSynthesisUtterance(text); u.lang = "ru-RU"; u.onend = ok; u.onerror = ok; speechSynthesis.speak(u);
+        }
+        if (!info.tts) return browserVoice();
+        ttsUrl(text)
+          .then(function (u) { if (finished || (c && call !== c)) { URL.revokeObjectURL(u); return ok(); } var a = new Audio(u); var rel = function () { URL.revokeObjectURL(u); ok(); }; a.onended = rel; a.onerror = rel; if (call) call.audio = a; a.play().catch(rel); })
+          .catch(browserVoice);
+      });
+    }
+    function endCall(grade) {
+      if (!call) return;
+      var c = call; call = null;
+      try { c.proc.disconnect(); c.stream.getTracks().forEach(function (t) { t.stop(); }); c.ctx.close(); } catch (e) {}
+      if (c.audio) c.audio.pause();
+      if (window.speechSynthesis) speechSynthesis.cancel();
+      callLabel.textContent = "Позвонить клиенту";
+      stopCallClock();
+      if (grade) finish();
+    }
+    callBtn.addEventListener("click", function () {
+      if (done || busy) return;
+      if (call) {
+        var withGrade = userTurns() > 0;
+        endCall(withGrade);
+        if (!withGrade) hint.textContent = "звонок завершён";
+        return;
+      }
+      if (!navigator.mediaDevices) { hint.textContent = "Микрофон доступен только на https или localhost"; return; }
+      navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
+        var ctx = new (window.AudioContext || window.webkitAudioContext)();
+        var proc = ctx.createScriptProcessor(4096, 1, 1);
+        var c = call = { stream: stream, ctx: ctx, proc: proc, listening: false, speaking: false, stopSpeech: null, pre: [], loud: 0, chunks: [], voiced: 0, lastVoice: 0, audio: null, interjected: "", cutAt: 5 };
+        var ratio = ctx.sampleRate / 16000;
+        var MAX_TALK = 27; // секунд речи за раз: дальше слать на распознавание нельзя
+        // Заранее готовим вставки, которыми клиент оборвёт менеджера.
+        (info.scenario.interjections || []).forEach(function (t) { ttsUrl(t).catch(function () {}); });
+        // Клиент встревает, пока менеджер ещё говорит: играет вставку поверх и не прерывается на ней.
+        function cutIn() {
+          var list = info.scenario.interjections || []; if (!list.length) return;
+          var t = list[Math.floor(Math.random() * list.length)];
+          c.interjected = t;
+          chat.appendChild(h("div", { class: "msg cli" }, [h("span", { class: "who" }, ["Клиент перебивает"]), t])); scroll();
+          ttsUrl(t).then(function (u) { if (call !== c) return; var a = new Audio(u); c.audio = a; a.play().catch(function () {}); })
+            .catch(function () { if (window.speechSynthesis) { var s = new SpeechSynthesisUtterance(t); s.lang = "ru-RU"; speechSynthesis.speak(s); } });
+        }
+        proc.onaudioprocess = function (e) {
+          if (call !== c) return;
+          var d = e.inputBuffer.getChannelData(0), sum = 0, i;
+          for (i = 0; i < d.length; i++) sum += d[i] * d[i];
+          var rms = Math.sqrt(sum / d.length), dur = d.length / ctx.sampleRate, now = Date.now();
+          if (c.speaking) {
+            // Порог выше обычного, чтобы не реагировать на эхо собственного голоса клиента.
+            c.pre.push(new Float32Array(d)); if (c.pre.length > 6) c.pre.shift();
+            c.loud = rms > 0.05 ? c.loud + dur : 0;
+            if (c.loud > 0.25 && c.stopSpeech) {
+              c.chunks = c.pre.slice(); c.pre = []; c.voiced = c.loud; c.lastVoice = now; c.listening = true; c.interjected = "";
+              hint.textContent = "🎤 вы перебили клиента, говорите…";
+              c.stopSpeech();
+            }
+            return;
+          }
+          if (!c.listening) return;
+          if (rms > 0.015) { c.voiced += dur; c.lastVoice = now; }
+          if (c.voiced > 0) c.chunks.push(new Float32Array(d));
+          if (c.voiced > 0.4 && now - c.lastVoice > 1000) { c.listening = false; recognise(); }
+          else if (c.voiced > MAX_TALK) { c.listening = false; recognise(); }
+          else if (c.voiced > c.cutAt && !c.interjected) cutIn();
+        };
+        ctx.createMediaStreamSource(stream).connect(proc); proc.connect(ctx.destination);
+        function listen() { if (call !== c || c.listening) return; c.chunks = []; c.voiced = 0; c.interjected = ""; c.cutAt = cState.patience <= 3 ? 3 + Math.random() * 2 : cState.patience >= 7 ? 8 + Math.random() * 4 : 5 + Math.random() * 3; c.lastVoice = Date.now(); c.listening = true; hint.textContent = "🎤 говорите…"; }
+        function recognise() {
+          hint.textContent = "распознаю…";
+          var interjected = c.interjected, talk = c.voiced;
+          var total = 0, p = 0; c.chunks.forEach(function (x) { total += x.length; });
+          var all = new Float32Array(total); c.chunks.forEach(function (x) { all.set(x, p); p += x.length; });
+          var n = Math.floor(total / ratio), out = new Int16Array(n);
+          for (var k = 0; k < n; k++) out[k] = Math.max(-1, Math.min(1, all[Math.floor(k * ratio)])) * 32767;
+          api("/api/voice/stt", { method: "POST", body: out.buffer }).then(function (d) {
+            if (call !== c) return;
+            var text = (d.text || "").trim();
+            if (!text) return listen();
+            iSay(text);
+            return reply(interjected, talk).then(function (rp) { hint.textContent = "клиент говорит…"; return speak(rp).then(function () { if (hangup) return endCall(true); listen(); }); });
+          }).catch(function (e) { hint.textContent = "ошибка: " + e.message; setTimeout(listen, 1500); });
+        }
+        callLabel.textContent = "Красная кнопка завершит звонок и даст разбор";
+        hint.textContent = "клиент говорит…";
+        startCallClock();
+        speak(info.scenario.opening).then(listen);
+      }).catch(function () { hint.textContent = "нет доступа к микрофону: разрешите его в браузере"; });
+    });
+
+    // История тренировок
+    api("/api/trainings").then(function (d) {
+      if (!d.trainings.length) return;
+      r.appendChild(h("div", { class: "card" }, [
+        h("div", { class: "ch" }, [h("h2", {}, [me.role === "mgr" ? "Мои прошлые тренировки" : "Тренировки команды"])]),
+        h("div", { class: "tw" }, [h("table", { style: "min-width:420px" }, [
+          h("tbody", {}, d.trainings.slice(0, 15).map(function (t) {
+            return h("tr", { style: "cursor:default" }, [h("td", { class: "mono" }, [when(t.created)]), h("td", {}, [t.user_name]), h("td", {}, [t.score != null ? scoreTag(t.score) : "—"])]);
+          }))
+        ])])
+      ]));
+    }).catch(function () { /* история необязательна: тренажёр работает и без неё */ });
+  }
+
+  /* ===================== каталог клиентов для тренировок ===================== */
+  var DIFF_TONE = { easy: "good", medium: "warn", hard: "bad" };
+  function initials(name) { return name.split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0].toUpperCase(); }).join(""); }
+  var AVATAR_POOL = 12;
+  function nameHash(s) { var n = 0; for (var i = 0; i < s.length; i++) n = (n * 31 + s.charCodeAt(i)) % 1000003; return n; }
+  // Портреты лежат в web/clients/: у встроенного клиента свой файл, у своего — из пула по полу.
+  function avatarSrc(c) {
+    if (c.builtin) return "/clients/" + encodeURIComponent(c.id) + ".svg";
+    var n = (nameHash(String(c.id) + "|" + c.name) % AVATAR_POOL) + 1;
+    return "/clients/" + (c.gender === "f" ? "f" : "m") + (n < 10 ? "0" : "") + n + ".svg";
+  }
+  function avatar(c, big) {
+    var img = h("img", {
+      src: avatarSrc(c), alt: "", loading: "lazy",
+      onerror: function () { img.replaceWith(document.createTextNode(initials(c.name))); },
+    });
+    return h("span", { class: "av" + (big ? " big" : ""), style: "--hue:" + (nameHash(c.name) % 360) }, [img]);
+  }
+  function openModal(title, nodes) {
+    var ov = h("div", { class: "ov", role: "dialog", "aria-modal": "true", "aria-label": title });
+    var m = h("div", { class: "modal wide" }, [h("h3", {}, [title])].concat(nodes));
+    ov.appendChild(m);
+    function close() { ov.remove(); document.removeEventListener("keydown", onKey); }
+    function onKey(e) { if (e.key === "Escape") close(); }
+    ov.addEventListener("mousedown", function (e) { if (e.target === ov) close(); });
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(ov);
+    return close;
+  }
+  function loadSel(c, cat) {
+    var raw = null; try { raw = JSON.parse(localStorage.getItem("moment-obj-" + c.id) || "null"); } catch (e) {}
+    var sel = {};
+    if (raw && typeof raw === "object") Object.keys(raw).forEach(function (k) { if (cat.objections.some(function (o) { return o.id === k; })) sel[k] = Math.max(1, Math.min(3, raw[k] | 0)); });
+    if (!Object.keys(sel).length) cat.defaults.forEach(function (k) { sel[k] = 1; });
+    return sel;
+  }
+  function startCall(c, cat, sel) {
+    try { localStorage.setItem("moment-obj-" + c.id, JSON.stringify(sel)); } catch (e) {}
+    var queue = [];
+    Object.keys(sel).forEach(function (k) { for (var i = 0; i < sel[k]; i++) queue.push(k); });
+    for (var i = queue.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = queue[i]; queue[i] = queue[j]; queue[j] = t; }
+    trainCfg = { client: c, cat: cat, queue: queue.slice(0, 12) };
+    go("train");
+  }
+  function setupModal(c, cat, preset) {
+    var sel = preset || loadSel(c, cat), close;
+    var total = h("span", { class: "mono" }, [""]);
+    function paintTotal() { var n = 0; Object.keys(sel).forEach(function (k) { n += sel[k]; }); total.textContent = "выбрано " + Object.keys(sel).length + ", повторов " + n; }
+    var grid = h("div", { class: "ogrid" }, cat.objections.map(function (o) {
+      var cnt = h("b", { class: "mono" }, [String(sel[o.id] || 0)]);
+      var row = h("div", { class: "orow", "data-on": String(!!sel[o.id]) });
+      var box = h("input", { type: "checkbox", "aria-label": o.title }); box.checked = !!sel[o.id];
+      function paint() { var v = sel[o.id] || 0; cnt.textContent = String(v); row.setAttribute("data-on", String(v > 0)); box.checked = v > 0; paintTotal(); }
+      box.addEventListener("change", function () { if (box.checked) sel[o.id] = 1; else delete sel[o.id]; paint(); });
+      function step(d) { var v = Math.max(0, Math.min(3, (sel[o.id] || 0) + d)); if (v) sel[o.id] = v; else delete sel[o.id]; paint(); }
+      [box, h("span", { class: "otitle" }, [o.title, o.custom ? h("span", { class: "tag mute", style: "margin-left:6px" }, ["своё"]) : null]),
+       o.custom ? h("button", { type: "button", class: "odel", "aria-label": "Удалить возражение", onclick: function () {
+         api("/api/objections/" + o.id, { method: "DELETE" }).then(function () { delete sel[o.id]; refresh(); }).catch(function (e) { alert(e.message); });
+       } }, ["✕"]) : null,
+       h("span", { class: "ostep" }, [h("button", { type: "button", "aria-label": "Меньше", onclick: function () { step(-1); } }, ["−"]), cnt, h("button", { type: "button", "aria-label": "Больше", onclick: function () { step(1); } }, ["+"])])
+      ].forEach(function (n) { if (n) row.appendChild(n); });
+      return row;
+    }));
+    var go2 = h("button", { class: "btn", type: "button" }, ["Позвонить"]);
+    go2.addEventListener("click", function () { close(); startCall(c, cat, sel); });
+    // Своё возражение: общее для компании, дальше доступно в настройке любого звонка.
+    var ownI = h("input", { class: "inp", placeholder: "Своё возражение, например: «Нам запретили звонки»", "aria-label": "Своё возражение" });
+    var ownBtn = h("button", { class: "btn ghost", type: "button", style: "white-space:nowrap" }, ["Добавить"]);
+    function refresh() { api("/api/clients").then(function (d) { cat.objections = d.objections; close(); setupModal(c, cat, sel); }).catch(function (e) { alert(e.message); }); }
+    ownBtn.addEventListener("click", function () {
+      if (!ownI.value.trim()) return ownI.focus();
+      ownBtn.disabled = true;
+      jpost("/api/objections", { title: ownI.value }).then(function (d) { sel[d.objection.id] = 1; refresh(); }).catch(function (e) { alert(e.message); ownBtn.disabled = false; });
+    });
+    ownI.addEventListener("keydown", function (e) { if (e.key === "Enter") ownBtn.click(); });
+    paintTotal();
+    close = openModal("Настройка звонка", [
+      h("div", { class: "pcard" }, [avatar(c, true), h("div", {}, [h("b", {}, [c.name]), h("div", { class: "sub2" }, [c.role + (c.company ? " · " + c.company : "")]), h("div", { class: "sub2" }, [c.industry])])]),
+      c.description ? h("p", { class: "sub2", style: "margin:10px 0 0" }, [c.description]) : null,
+      h("div", { style: "display:flex;justify-content:space-between;margin:16px 0 8px" }, [h("b", {}, ["Возражения в разговоре"]), total]),
+      h("p", { class: "sub2", style: "margin:0 0 10px" }, ["Отметьте возражения, которые клиент выскажет по ходу звонка, и сколько раз. Они прозвучат в случайном порядке."]),
+      grid,
+      h("div", { style: "display:flex;gap:8px;margin-top:12px" }, [ownI, ownBtn]),
+      h("div", { class: "row" }, [h("button", { class: "btn ghost", type: "button", onclick: function () { close(); } }, ["Отмена"]), go2])
+    ]);
+  }
+  function newClientModal(cat, done) {
+    var close, err = h("div", { class: "err", hidden: true });
+    var f = {
+      name: h("input", { class: "inp", placeholder: "Например: Алексей Смирнов" }),
+      role: h("input", { class: "inp", placeholder: "Например: коммерческий директор" }),
+      company: h("input", { class: "inp", placeholder: "Название компании" }),
+      industry: h("select", { class: "inp" }, [h("option", { value: "" }, ["Отрасль"])].concat(cat.industries.map(function (x) { return h("option", { value: x }, [x]); }))),
+      difficulty: h("select", { class: "inp" }, Object.keys(cat.difficulties).map(function (k) { return h("option", { value: k }, [cat.difficulties[k]]); })),
+      character: h("select", { class: "inp" }, cat.characters.map(function (x) { return h("option", { value: x.id }, [x.name]); })),
+      gender: h("select", { class: "inp" }, [h("option", { value: "m" }, ["Мужской"]), h("option", { value: "f" }, ["Женский"])]),
+      description: h("textarea", { class: "inp", rows: "3", placeholder: "Чем занимается, что важно знать о клиенте…" })
+    };
+    f.difficulty.value = "medium";
+    var save = h("button", { class: "btn", type: "button" }, ["Создать клиента"]);
+    save.addEventListener("click", function () {
+      err.hidden = true; save.disabled = true;
+      var body = {}; Object.keys(f).forEach(function (k) { body[k] = f[k].value; });
+      jpost("/api/clients", body).then(function () { close(); done(); })
+        .catch(function (e) { err.hidden = false; err.textContent = e.message; save.disabled = false; });
+    });
+    function lab(t, el) { return h("label", { class: "ff" }, [h("span", { class: "lbl" }, [t]), el]); }
+    close = openModal("Новый клиент", [
+      h("p", {}, ["Создайте своего клиента для тренировок: конкретного человека из вашей отрасли."]), err,
+      h("div", { class: "frm" }, [lab("Имя клиента *", f.name), lab("Должность *", f.role), lab("Компания", f.company), lab("Отрасль", f.industry), lab("Сложность", f.difficulty), lab("Характер", f.character), lab("Пол", f.gender)]),
+      lab("Описание и контекст", f.description),
+      h("div", { class: "row" }, [h("button", { class: "btn ghost", type: "button", onclick: function () { close(); } }, ["Отмена"]), save])
+    ]);
+    f.name.focus();
+  }
+  function scrTrainHub(r) {
+    if (!info.llm) {
+      r.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Тренажёр не подключён"]), h("p", { class: "sub2", style: "margin-top:6px" }, ["Нужен ключ модели (YANDEX_GPT_KEY или ANTHROPIC_API_KEY) в настройках сервера."])]));
+      return;
+    }
+    var tq = info.trainerQuota, trainerOut = tq && tq.left !== null && tq.left <= 0;
+    if (tq && tq.left !== null) {
+      r.appendChild(h("div", { class: "card p" + (trainerOut ? " warn" : "") }, [
+        trainerOut
+          ? h("b", {}, ["Пробные звонки в тренажёре закончились"])
+          : h("span", { class: "sub2" }, ["Осталось пробных звонков в тренажёре: ", h("b", {}, [String(tq.left) + " из " + tq.limit])]),
+        trainerOut ? h("p", { class: "sub2", style: "margin-top:6px" }, ["Выберите тариф в разделе «Тарифы», чтобы тренироваться без ограничений.", " ", me.role === "owner" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-left:8px", onclick: function () { go("plans"); } }, ["К тарифам"]) : null]) : null
+      ]));
+    }
+    var box = h("div", { style: "display:flex;flex-direction:column;gap:14px" }, [loading()]);
+    r.appendChild(box);
+    var tab = "all", q = "", ind = "", dif = "";
+    function render(cat) {
+      box.innerHTML = "";
+      var mine = cat.clients.filter(function (c) { return !c.builtin; });
+      var tabs = h("div", { class: "chipbar" }, [["all", "Все клиенты " + cat.clients.length], ["mine", "Мои клиенты " + mine.length]].map(function (t) {
+        return h("button", { type: "button", "aria-pressed": String(tab === t[0]), onclick: function () { tab = t[0]; render(cat); } }, [t[1]]);
+      }));
+      var search = h("input", { class: "inp", placeholder: "Поиск по имени, описанию, отрасли…", "aria-label": "Поиск", value: q });
+      var indSel = h("select", { class: "inp", "aria-label": "Отрасль" }, [h("option", { value: "" }, ["Все отрасли"])].concat(cat.industries.map(function (x) { return h("option", { value: x }, [x]); })));
+      var difSel = h("select", { class: "inp", "aria-label": "Сложность" }, [h("option", { value: "" }, ["Любая сложность"])].concat(Object.keys(cat.difficulties).map(function (k) { return h("option", { value: k }, [cat.difficulties[k]]); })));
+      indSel.value = ind; difSel.value = dif;
+      var timer;
+      search.addEventListener("input", function () { q = search.value; clearTimeout(timer); timer = setTimeout(function () { renderGrid(); }, 150); });
+      indSel.addEventListener("change", function () { ind = indSel.value; renderGrid(); });
+      difSel.addEventListener("change", function () { dif = difSel.value; renderGrid(); });
+      var grid = h("div", { class: "cgrid" });
+      box.appendChild(h("div", { class: "toolbar" }, [tabs, search, indSel, difSel]));
+      box.appendChild(grid);
+      function renderGrid() {
+        grid.innerHTML = "";
+        grid.appendChild(h("button", { class: "cadd", type: "button", onclick: function () { newClientModal(cat, reload); } }, [h("span", { class: "plus" }, ["+"]), "Добавить своего клиента"]));
+        var qq = q.trim().toLowerCase();
+        var list = (tab === "mine" ? mine : cat.clients).filter(function (c) {
+          return (!ind || c.industry === ind) && (!dif || c.difficulty === dif) &&
+            (!qq || (c.name + " " + c.role + " " + c.company + " " + c.industry + " " + c.description).toLowerCase().indexOf(qq) >= 0);
+        });
+        list.forEach(function (c) {
+          var canDel = c.builtin ? me.role !== "mgr" : (c.mine || me.role !== "mgr");
+          grid.appendChild(h("div", { class: "ccard" }, [
+            h("div", { class: "chead" }, [avatar(c), h("div", { style: "min-width:0" }, [
+              h("div", { class: "cname" }, [c.name, c.mine ? h("span", { class: "tag good", style: "margin-left:8px" }, ["Мой"]) : null]),
+              h("div", { class: "sub2" }, [c.role]), h("div", { class: "sub2" }, [c.industry])
+            ])]),
+            h("div", { class: "ctags" }, [h("span", { class: "tag " + DIFF_TONE[c.difficulty] }, [cat.difficulties[c.difficulty]]), c.industry ? h("span", { class: "tag mute" }, [c.industry]) : null]),
+            h("div", { class: "cbtns" }, [
+              h("button", { class: "btn ghost sm", type: "button", onclick: function () { setupModal(c, cat); } }, ["Настроить"]),
+              h("button", { class: "btn sm", type: "button", disabled: trainerOut, title: trainerOut ? "Пробные звонки закончились" : "", onclick: function () { startCall(c, cat, loadSel(c, cat)); } }, ["Позвонить"]),
+              canDel ? h("button", { class: "btn ghost sm", type: "button", "aria-label": "Удалить клиента", onclick: function () {
+                var q = c.builtin ? "Скрыть клиента «" + c.name + "» из каталога? Это общий типовой клиент, он пропадёт у всей компании, но вернуть его сможет только поддержка." : "Удалить клиента «" + c.name + "»?";
+                if (confirm(q)) api("/api/clients/" + c.id, { method: "DELETE" }).then(reload).catch(function (e) { alert(e.message); });
+              } }, ["✕"]) : null
+            ])
+          ]));
+        });
+        if (!list.length) grid.appendChild(h("div", { class: "empty", style: "grid-column:1/-1" }, [tab === "mine" ? "У вас пока нет своих клиентов. Создайте первого." : "Никого не нашлось, измените фильтры."]));
+      }
+      renderGrid();
+    }
+    function reload() { api("/api/clients").then(render).catch(function (e) { fail(box, e); }); }
+    reload();
+  }
+
+  /* ===================== аналитика ===================== */
+  var anDays = 30, anMgr = "";
+  function svg(tag, attrs, kids) {
+    var e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    (kids || []).forEach(function (c) { e.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return e;
+  }
+  function radarChart(items) {
+    var n = items.length, S = 340, C = S / 2, R = 108;
+    var root = svg("svg", { viewBox: "0 0 " + S + " " + S, class: "radar", role: "img", "aria-label": "Радар по этапам звонка" });
+    function pt(i, f) { var a = -Math.PI / 2 + (2 * Math.PI * i) / n; return [C + Math.cos(a) * R * f, C + Math.sin(a) * R * f]; }
+    [0.25, 0.5, 0.75, 1].forEach(function (f) {
+      var pts = items.map(function (_, i) { return pt(i, f).join(","); }).join(" ");
+      root.appendChild(svg("polygon", { points: pts, fill: "none", stroke: "var(--line)", "stroke-width": "1" }));
+    });
+    items.forEach(function (_, i) { var p = pt(i, 1); root.appendChild(svg("line", { x1: C, y1: C, x2: p[0], y2: p[1], stroke: "var(--line)" })); });
+    var poly = items.map(function (x, i) { return pt(i, (x.pct || 0) / 100).join(","); }).join(" ");
+    root.appendChild(svg("polygon", { points: poly, fill: "var(--acc)", "fill-opacity": ".22", stroke: "var(--acc)", "stroke-width": "2" }));
+    items.forEach(function (x, i) {
+      var d = pt(i, (x.pct || 0) / 100), l = pt(i, 1.2);
+      root.appendChild(svg("circle", { cx: d[0], cy: d[1], r: 3.5, fill: "var(--acc)" }));
+      var anchor = l[0] < C - 8 ? "end" : l[0] > C + 8 ? "start" : "middle";
+      root.appendChild(svg("text", { x: l[0], y: l[1] - 2, "text-anchor": anchor, "font-size": "11.5", fill: "var(--ink2)" }, [x.block]));
+      root.appendChild(svg("text", { x: l[0], y: l[1] + 12, "text-anchor": anchor, "font-size": "12.5", "font-weight": "700", fill: "var(--ink)" }, [x.pct == null ? "—" : x.pct + "%"]));
+    });
+    return root;
+  }
+  function trendChart(trend) {
+    var W = 420, H = 150, P = 26, pts = trend.filter(function (t) { return t.score != null; });
+    var root = svg("svg", { viewBox: "0 0 " + W + " " + H, class: "trend", role: "img", "aria-label": "Динамика среднего балла" });
+    [0, 50, 100].forEach(function (v) {
+      var y = H - P - (v / 100) * (H - 2 * P);
+      root.appendChild(svg("line", { x1: P, x2: W - 8, y1: y, y2: y, stroke: "var(--line)" }));
+      root.appendChild(svg("text", { x: 2, y: y + 4, "font-size": "10", fill: "var(--ink3)" }, [String(v)]));
+    });
+    var step = trend.length > 1 ? (W - P - 40) / (trend.length - 1) : 0;
+    function xy(i, v) { return [P + 8 + i * step, H - P - (v / 100) * (H - 2 * P)]; }
+    var line = "";
+    trend.forEach(function (t, i) { if (t.score == null) return; var p = xy(i, t.score); line += (line ? "L" : "M") + p[0] + "," + p[1]; });
+    if (line) root.appendChild(svg("path", { d: line, fill: "none", stroke: "var(--acc)", "stroke-width": "2.2", "stroke-linejoin": "round" }));
+    trend.forEach(function (t, i) {
+      var x = P + 8 + i * step;
+      root.appendChild(svg("text", { x: x, y: H - 6, "text-anchor": "middle", "font-size": "10", fill: "var(--ink3)" }, [new Date(t.from).toLocaleDateString("ru", { day: "2-digit", month: "2-digit" })]));
+      if (t.score != null) { var p = xy(i, t.score); root.appendChild(svg("circle", { cx: p[0], cy: p[1], r: 3.5, fill: "var(--acc)" })); }
+    });
+    if (!pts.length) root.appendChild(svg("text", { x: W / 2, y: H / 2, "text-anchor": "middle", "font-size": "12", fill: "var(--ink3)" }, ["нет данных за период"]));
+    return root;
+  }
+  function barRow(label, pct, right, tone) {
+    return h("div", { class: "hbar" }, [
+      h("div", { class: "bar-l" }, [h("span", {}, [label]), h("b", { class: "mono" }, [right])]),
+      h("div", { class: "bar-t" }, [h("span", { class: "bar-f " + (tone || ""), style: "width:" + Math.max(0, Math.min(100, pct)) + "%" })])
+    ]);
+  }
+  function scrAnalytics(r) {
+    var bar = h("div", { class: "toolbar" });
+    var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
+    r.appendChild(bar); r.appendChild(box);
+    bar.appendChild(h("div", { class: "chipbar" }, [7, 30, 90].map(function (d) {
+      return h("button", { type: "button", "aria-pressed": String(d === anDays), onclick: function () { anDays = d; go("analytics"); } }, [d + " дней"]);
+    })));
+    api("/api/analytics?days=" + anDays + (anMgr ? "&manager=" + anMgr : "")).then(function (a) {
+      if (me.role !== "mgr") {
+        var sel = h("select", { class: "inp", "aria-label": "Менеджер", style: "max-width:260px" }, [h("option", { value: "" }, ["Вся команда"])].concat(a.managers.map(function (m) { return h("option", { value: String(m.id) }, [m.name]); })));
+        sel.value = anMgr; sel.addEventListener("change", function () { anMgr = sel.value; go("analytics"); });
+        bar.appendChild(sel);
+      }
+      box.innerHTML = "";
+      if (!a.calls) { box.appendChild(h("div", { class: "empty" }, ["За этот период нет разобранных звонков. Загрузите записи на экране «Загрузить»."])); return; }
+      box.appendChild(h("div", { class: "kpis" }, [
+        kpi("Средний балл", String(a.avg), a.level.name), kpi("Разобрано звонков", String(a.calls), "за " + a.days + " дней"),
+        kpi("Средняя длительность", a.avgDuration != null ? mmss(a.avgDuration) : "—", "оптимально 4–6 мин")
+      ]));
+      box.appendChild(h("div", { class: "agrid" }, [
+        h("div", { class: "card p" }, [h("b", {}, ["Разбор звонка по этапам"]), h("div", { class: "radarbox" }, [radarChart(a.radar)])]),
+        h("div", { class: "card p" }, [h("b", {}, ["Воронка внутри звонка"]), h("p", { class: "sub2", style: "margin:4px 0 12px" }, ["Доля звонков, где менеджер дошёл до этапа и сделал на нём хотя бы что-то из нужного."]),
+          h("div", {}, a.funnel.map(function (f) { return barRow(f.block, f.pct, f.pct + "% · " + f.calls + " зв.", f.pct >= 70 ? "good" : f.pct >= 40 ? "warn" : "bad"); }))])
+      ]));
+      box.appendChild(h("div", { class: "agrid" }, [
+        h("div", { class: "card p" }, [h("b", {}, ["Динамика среднего балла"]), h("div", { style: "margin-top:8px" }, [trendChart(a.trend)])]),
+        h("div", { class: "card p" }, [h("b", {}, ["Длительность звонков"]), h("div", { style: "margin-top:12px" }, a.hist.map(function (x) { return barRow(x.label, x.pct, x.pct + "%", x.label === "4–6 мин" ? "good" : ""); }))])
+      ]));
+      box.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Что западает чаще всего"]), h("p", { class: "sub2", style: "margin:4px 0 12px" }, ["Пункты карты, которые менеджеры чаще всего не выполняют."]),
+        a.weakest.length ? h("div", {}, a.weakest.map(function (w) { return barRow(w.code + " · " + w.title, w.share, w.share + "% · " + w.seen + " зв.", "bad"); })) : h("div", { class: "sub2" }, ["Пока нечего показать."])]));
+    }).catch(function (e) { fail(box, e); });
+  }
+
+  /* ===================== рейтинг менеджеров ===================== */
+  var rankDays = 30;
+  function scrRank(r) {
+    var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
+    var bar = h("div", { class: "chipbar", style: "align-self:flex-start" }, [7, 30, 90].map(function (d) {
+      return h("button", { type: "button", "aria-pressed": String(d === rankDays), onclick: function () { rankDays = d; go("rank"); } }, [d + " дней"]);
+    }));
+    r.appendChild(bar); r.appendChild(box);
+    api("/api/ranking?days=" + rankDays).then(function (d) {
+      box.innerHTML = "";
+      var mine = d.meId ? d.list.filter(function (x) { return x.id === d.meId; })[0] : null;
+      if (mine) {
+        box.appendChild(h("div", { class: "card p" }, [
+          h("div", { class: "sub2" }, ["Ваше место за " + d.days + " дней"]),
+          h("div", { style: "display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-top:6px" }, [
+            h("span", { style: "font-family:var(--serif);font-size:52px;font-weight:600;line-height:1" }, [mine.place ? String(mine.place) : "—"]),
+            h("span", { class: "sub2" }, [mine.place ? "из " + d.ranked + " менеджеров" : "пока нет разобранных звонков за период"]),
+            h("span", { class: "tag " + levelTone(mine.level.key) }, [mine.level.name]),
+            mine.avg != null ? h("span", { class: "mono" }, ["средний балл " + mine.avg]) : null,
+            mine.delta ? h("span", { class: "mono", style: "color:var(--" + (mine.delta > 0 ? "good" : "bad") + ")" }, [(mine.delta > 0 ? "+" : "") + mine.delta + " к прошлому периоду"]) : null
+          ]),
+          mine.place > 1 ? h("p", { class: "sub2", style: "margin:10px 0 0" }, ["До места выше — " + Math.max(1, (d.list.filter(function (x) { return x.place === mine.place - 1; })[0].avg || 0) - mine.avg) + " балл(а). Загружайте звонки и тренируйтесь, чтобы подняться."]) : null
+        ]));
+      }
+      if (!d.list.length) { box.appendChild(h("div", { class: "empty" }, ["В компании пока нет менеджеров. Добавьте их на экране «Команда»."])); return; }
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:560px" }, [
+        h("thead", {}, [h("tr", {}, ["Место", "Менеджер", "Уровень", "Балл", "Динамика", "Звонков", "Тренировок"].map(function (t) { return h("th", {}, [t]); }))]),
+        h("tbody", {}, d.list.map(function (x) {
+          var me2 = x.id === d.meId;
+          return h("tr", { style: "cursor:default" + (me2 ? ";background:var(--acc-soft)" : "") }, [
+            h("td", { class: "mono" }, [x.place ? String(x.place) : "—"]),
+            h("td", {}, [x.name + (me2 ? " (вы)" : "")]),
+            h("td", {}, [h("span", { class: "tag " + levelTone(x.level.key) }, [x.level.name])]),
+            h("td", { class: "mono" }, [x.avg != null ? String(x.avg) : "—"]),
+            h("td", { class: "mono", style: x.delta ? "color:var(--" + (x.delta > 0 ? "good" : "bad") + ")" : "" }, [x.delta ? (x.delta > 0 ? "+" : "") + x.delta : "—"]),
+            h("td", { class: "mono" }, [String(x.calls)]),
+            h("td", { class: "mono" }, [String(x.trainings)])
+          ]);
+        }))
+      ])])]));
+      box.appendChild(h("p", { class: "sub2", style: "margin:0" }, ["Место считается по среднему баллу разобранных звонков за период. Рейтинг видят все сотрудники компании. Уровни: Эксперт от 80, Уверенный от 65, Растёт от 45, Новичок ниже."]));
+    }).catch(function (e) { fail(box, e); });
+  }
+  function levelTone(k) { return k === "expert" || k === "pro" ? "good" : k === "grow" ? "warn" : k === "new" ? "bad" : ""; }
+
+  /* ===================== команда ===================== */
+  function askModal(title, text, yes, onYes) {
+    var close, go2 = h("button", { class: "btn", type: "button" }, [yes]);
+    go2.addEventListener("click", function () { close(); onYes(); });
+    close = openModal(title, [h("p", {}, [text]), h("div", { class: "row" }, [h("button", { class: "btn ghost", type: "button", onclick: function () { close(); } }, ["Отмена"]), go2])]);
+  }
+  function scrTeam(r) {
+    var box = h("div", {}, [loading()]);
+    var msg = h("div", { hidden: true });
+    function note(ok, t) { msg.hidden = false; msg.className = ok ? "ok-msg" : "err"; msg.textContent = t; }
+    function act(path, body, method, okText) {
+      return jpost(path, body || {}, method || "POST").then(function () { note(true, okText); load(); }).catch(function (e) { note(false, e.message); load(); });
+    }
+    function load() {
+      api("/api/users").then(function (d) {
+        box.innerHTML = "";
+        var rows = d.users.map(function (u) {
+          var self = u.id === me.id;
+          var canManage = !self && u.role !== "owner" && (me.role === "owner" || (me.role === "rop" && u.role === "mgr"));
+          var roleCell;
+          if (me.role === "owner" && canManage) {
+            var sel = h("select", { class: "inp", style: "padding:6px 8px;width:auto", "aria-label": "Роль " + u.name }, [h("option", { value: "rop" }, ["Руководитель"]), h("option", { value: "mgr" }, ["Менеджер"])]);
+            sel.value = u.role;
+            sel.addEventListener("change", function () { act("/api/users/" + u.id + "/role", { role: sel.value }, "POST", "Роль изменена"); });
+            roleCell = sel;
+          } else roleCell = ROLE_NAME[u.role];
+          var acts = [];
+          if (canManage) {
+            acts.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () {
+              if (u.active) askModal("Отключить сотрудника?", u.name + " сразу потеряет доступ к кабинету. Его звонки и оценки сохранятся, отключение можно отменить.", "Отключить", function () { act("/api/users/" + u.id + "/active", { active: false }, "POST", "Сотрудник отключён"); });
+              else act("/api/users/" + u.id + "/active", { active: true }, "POST", "Доступ возвращён");
+            } }, [u.active ? "Отключить" : "Включить"]));
+            if (me.role === "owner") acts.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () {
+              askModal("Удалить сотрудника навсегда?", "Почта " + u.email + " освободится, его тренировки удалятся, звонки останутся в компании без менеджера. Это нельзя отменить.", "Удалить", function () { act("/api/users/" + u.id, null, "DELETE", "Сотрудник удалён"); });
+            } }, ["Удалить"]));
+          }
+          return h("tr", { style: "cursor:default" + (u.active ? "" : ";opacity:.6") }, [
+            h("td", {}, [u.name + (self ? " (вы)" : "")]), h("td", {}, [u.email]), h("td", {}, [roleCell]),
+            h("td", {}, [h("span", { class: "tag " + (u.active ? "good" : "mute") }, [u.active ? "Активен" : "Отключён"])]),
+            h("td", { style: "white-space:nowrap" }, acts)
+          ]);
+        });
+        box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:640px" }, [
+          h("thead", {}, [h("tr", {}, ["Имя", "Почта", "Роль", "Доступ", ""].map(function (t) { return h("th", {}, [t]); }))]),
+          h("tbody", {}, rows)
+        ])])]));
+      }).catch(function (e) { fail(box, e); });
+    }
+    var f = {
+      name: h("input", { class: "inp", placeholder: "Имя сотрудника" }),
+      email: h("input", { class: "inp", type: "email", placeholder: "Почта для входа" }),
+      pass: h("input", { class: "inp", type: "text", placeholder: "Временный пароль, не короче 8 символов", autocomplete: "off" }),
+      role: h("select", { class: "inp" }, [h("option", { value: "mgr" }, ["Менеджер"])].concat(me.role === "owner" ? [h("option", { value: "rop" }, ["Руководитель"])] : []))
+    };
+    var add = h("button", { class: "btn", type: "button" }, ["Добавить"]);
+    add.addEventListener("click", function () {
+      jpost("/api/users", { name: f.name.value, email: f.email.value, role: f.role.value, password: f.pass.value }).then(function () {
+        note(true, "Добавлено. Передайте сотруднику почту и временный пароль: он сменит его в «Настройках».");
+        f.name.value = f.email.value = f.pass.value = ""; load();
+      }).catch(function (e) { note(false, e.message); });
+    });
+    r.appendChild(msg);
+    r.appendChild(box);
+    r.appendChild(h("div", { class: "card p" }, [
+      h("b", { style: "font-size:15px" }, ["Добавить сотрудника"]), h("div", { style: "height:10px" }),
+      h("div", { class: "fields" }, [f.name, f.email, f.pass, f.role]), add
+    ]));
+    load();
+  }
+
+  /* ===================== настройки ===================== */
+  function scrSettings(r) {
+    var isOwner = me.role === "owner";
+    var isMgr = me.role === "mgr";
+    // Профиль
+    var pmsg = h("div", { hidden: true });
+    var nameI = h("input", { class: "inp", value: me.name, placeholder: "Ваше имя", "aria-label": "Ваше имя" });
+    var fields = [nameI];
+    var compI, prodI, checkI;
+    if (!isMgr) {
+      compI = h("input", { class: "inp", value: info.company, placeholder: "Название компании", "aria-label": "Название компании", disabled: !isOwner });
+      prodI = h("textarea", { class: "inp", rows: "3", placeholder: "Например: бухгалтерские услуги для малого бизнеса", "aria-label": "Что продаёт ваша компания", disabled: !isOwner });
+      prodI.value = info.product || "";
+      checkI = h("input", { class: "inp", type: "number", min: "0", step: "100", placeholder: "Например: 45000", "aria-label": "Средний чек, рублей", disabled: !isOwner });
+      checkI.value = info.avgCheck || "";
+      fields.push(compI, h("label", { class: "ff" }, [h("span", { class: "lbl" }, ["Что вы продаёте: клиенты в тренажёре отвечают именно на это предложение"]), prodI]), h("label", { class: "ff" }, [h("span", { class: "lbl" }, ["Средний чек, ₽: по нему считаем, сколько денег уходит в потерянных разговорах"]), checkI]));
+    }
+    var psave = h("button", { class: "btn", type: "button" }, ["Сохранить"]);
+    psave.addEventListener("click", function () {
+      var body = { name: nameI.value }; if (isOwner) { body.company = compI.value; body.product = prodI.value; body.avgCheck = Number(checkI.value) || 0; }
+      psave.disabled = true;
+      jpost("/api/settings", body).then(function () {
+        me.name = nameI.value.trim(); if (isOwner) { info.company = compI.value.trim(); info.product = prodI.value.trim(); info.avgCheck = Number(checkI.value) || 0; }
+        $("#acctName").textContent = me.name; $("#acctRole").textContent = ROLE_NAME[me.role] + " · " + info.company;
+        pmsg.hidden = false; pmsg.className = "ok-msg"; pmsg.textContent = "Сохранено";
+      }).catch(function (e) { pmsg.hidden = false; pmsg.className = "err"; pmsg.textContent = e.message; })
+        .then(function () { psave.disabled = false; });
+    });
+    r.appendChild(h("div", { class: "card p" }, [
+      h("b", { style: "font-size:15px" }, ["Профиль"]),
+      h("p", { class: "sub2", style: "margin:6px 0 10px" }, [ROLE_NAME[me.role] + (isMgr ? "" : (" · вход по почте " + me.email))]),
+      pmsg, h("div", { class: "fields" }, fields), psave
+    ]));
+
+    if (!isMgr) { r.appendChild(pwCard()); r.appendChild(recoveryCard()); }
+  }
+
+  /* ===================== код восстановления ===================== */
+  function recoveryCard() {
+    var status = h("p", { class: "sub2", style: "margin:6px 0 10px" }, [info.recovery ? "Код восстановления создан. Если забудете пароль, войдите по нему на экране входа." : "Кода пока нет. Создайте его и сохраните: без почты это единственный способ вернуть доступ, если забудете пароль."]);
+    var btn = h("button", { class: "btn ghost", type: "button" }, [info.recovery ? "Создать новый код" : "Создать код восстановления"]);
+    btn.addEventListener("click", function () {
+      var close, err = h("div", { class: "err", hidden: true });
+      var pw = h("input", { class: "inp", type: "password", placeholder: "Ваш текущий пароль", autocomplete: "current-password" });
+      var ok = h("button", { class: "btn", type: "button" }, ["Показать код"]);
+      var body = h("div", {}, [h("p", {}, ["Подтвердите пароль. Код покажем один раз, старый код перестанет работать."]), err, h("div", { class: "fields" }, [pw])]);
+      ok.addEventListener("click", function () {
+        err.hidden = true; ok.disabled = true;
+        jpost("/api/auth/recovery-code", { password: pw.value }).then(function (d) {
+          info.recovery = true; status.textContent = "Код восстановления создан. Если забудете пароль, войдите по нему на экране входа."; btn.textContent = "Создать новый код";
+          body.innerHTML = "";
+          body.appendChild(h("p", {}, ["Сохраните код в надёжном месте, например в менеджере паролей. Больше мы его не покажем."]));
+          body.appendChild(h("div", { class: "mono", style: "font-size:22px;letter-spacing:.06em;padding:14px;border:1px dashed var(--acc);border-radius:10px;text-align:center;user-select:all" }, [d.code]));
+          ok.remove();
+        }).catch(function (e) { err.hidden = false; err.textContent = e.message; ok.disabled = false; });
+      });
+      close = openModal("Код восстановления", [body, h("div", { class: "row" }, [h("button", { class: "btn ghost", type: "button", onclick: function () { close(); } }, ["Закрыть"]), ok])]);
+      pw.focus();
+    });
+    return h("div", { class: "card p" }, [h("b", { style: "font-size:15px" }, ["Код восстановления"]), status, btn]);
+  }
+  function showRecover() {
+    var box = $("#auth"); box.hidden = false; box.innerHTML = "";
+    var err = h("div", { class: "err", hidden: true });
+    var email = h("input", { class: "inp", type: "email", placeholder: "Почта", autocomplete: "username" });
+    var code = h("input", { class: "inp", placeholder: "Код восстановления", autocomplete: "off" });
+    var pass = h("input", { class: "inp", type: "password", placeholder: "Новый пароль, не короче 8 символов", autocomplete: "new-password" });
+    var go2 = h("button", { class: "btn", type: "button" }, ["Сменить пароль"]);
+    go2.addEventListener("click", function () {
+      err.hidden = true; go2.disabled = true;
+      jpost("/api/auth/recover", { email: email.value, code: code.value, password: pass.value })
+        .then(function () { showAuth("login", "Пароль изменён. Войдите с новым паролем."); })
+        .catch(function (e) { err.hidden = false; err.textContent = e.message; go2.disabled = false; });
+    });
+    box.appendChild(h("div", { class: "auth-box" }, [
+      h("div", { class: "brand" }, [h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg>' }), h("span", {}, [h("b", {}, ["Таймкод"])])]),
+      h("h1", {}, ["Восстановление доступа"]),
+      h("p", { class: "sub" }, ["Введите почту, код восстановления из «Настроек» и новый пароль. Кода нет? Тогда вернуть доступ может только поддержка."]),
+      err, h("div", { class: "fields" }, [email, code, pass]), go2,
+      h("div", { class: "switch" }, [h("button", { type: "button", onclick: function () { showAuth("login"); } }, ["← Назад ко входу"])])
+    ]));
+    email.focus();
+  }
+
+  /* ===================== интеграции ===================== */
+  function scrIntegr(r) {
+    var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
+    r.appendChild(box);
+    api("/api/integrations").then(function (d) {
+      box.innerHTML = "";
+
+      /* --- API-ключи --- */
+      var keyMsg = h("div", { hidden: true });
+      var keyList = h("div", { style: "display:flex;flex-direction:column;gap:6px" });
+      function renderKeys(keys) {
+        keyList.innerHTML = "";
+        if (!keys || !keys.length) { keyList.appendChild(h("p", { class: "sub2", style: "margin:0" }, ["Ключей пока нет."])); return; }
+        keys.forEach(function (k) {
+          var del = h("button", { class: "btn-link danger", type: "button" }, ["отозвать"]);
+          del.addEventListener("click", function () {
+            if (!confirm("Отозвать ключ «" + k.name + "»? CRM-интеграции с ним перестанут работать.")) return;
+            jdel("/api/integrations/keys/" + k.id).then(function () { return api("/api/integrations"); }).then(function (d2) { renderKeys(d2.keys); }).catch(function (e) { alert(e.message); });
+          });
+          keyList.appendChild(h("div", { class: "row-flex", style: "gap:8px;align-items:center" }, [
+            h("code", { class: "mono" }, [k.prefix + "…"]),
+            h("span", { style: "flex:1" }, [k.name]),
+            h("span", { class: "sub2" }, [k.last_used ? ("последнее использование: " + when(k.last_used)) : "не использовался"]),
+            del
+          ]));
+        });
+      }
+      renderKeys(d.keys);
+      var keyName = h("input", { class: "inp", type: "text", placeholder: "Название ключа, например «amoCRM»", maxlength: "60", style: "flex:1" });
+      var addBtn = h("button", { class: "btn", type: "button" }, ["Создать ключ"]);
+      addBtn.addEventListener("click", function () {
+        var name = keyName.value.trim();
+        if (!name) { keyMsg.hidden = false; keyMsg.className = "err"; keyMsg.textContent = "Введите название"; return; }
+        addBtn.disabled = true;
+        jpost("/api/integrations/keys", { name: name }).then(function (r2) {
+          keyMsg.hidden = false; keyMsg.className = "ok-msg";
+          keyMsg.textContent = "Ключ создан — скопируйте, он больше не покажется: " + r2.key;
+          keyName.value = "";
+          return api("/api/integrations");
+        }).then(function (d2) { renderKeys(d2.keys); }).catch(function (e) { keyMsg.hidden = false; keyMsg.className = "err"; keyMsg.textContent = e.message; }).then(function () { addBtn.disabled = false; });
+      });
+      box.appendChild(h("div", { class: "card p" }, [
+        h("b", { style: "font-size:15px" }, ["API-ключи"]),
+        h("p", { class: "sub2", style: "margin:8px 0 12px" }, ["CRM или телефония авторизуется через ключ в заголовке Authorization: Bearer tmk_…. Ключ показывается один раз при создании."]),
+        keyList,
+        h("div", { style: "height:10px" }),
+        keyMsg,
+        h("div", { class: "row-flex", style: "gap:8px" }, [keyName, addBtn]),
+        h("p", { class: "sub2", style: "margin:12px 0 0" }, ["Базовый URL: ", h("code", { class: "mono" }, [d.base])])
+      ]));
+
+      /* --- Вебхук --- */
+      var whMsg = h("div", { hidden: true });
+      var whUrl = h("input", { class: "inp", type: "url", placeholder: "https://crm.example.com/webhook/timecode", style: "flex:1" });
+      var whEnabled = h("input", { type: "checkbox", checked: true });
+      var whSave = h("button", { class: "btn", type: "button" }, ["Сохранить"]);
+      var whDel = h("button", { class: "btn-link danger", type: "button", style: "margin-left:8px" }, ["удалить вебхук"]);
+      var whTest = h("button", { class: "btn-link", type: "button", style: "margin-left:8px" }, ["проверить связь"]);
+      var whSecret = h("div", { hidden: true, style: "margin-top:8px" });
+      var whStatus = h("div", { class: "sub2", style: "margin-top:8px" });
+      if (d.webhook) {
+        whUrl.value = d.webhook.url;
+        whEnabled.checked = !!d.webhook.enabled;
+        if (d.webhook.secret) { whSecret.hidden = false; whSecret.appendChild(h("span", { class: "sub2" }, ["Секрет подписи: "])); whSecret.appendChild(h("code", { class: "mono" }, [d.webhook.secret])); }
+        if (d.webhook.last_status) whStatus.textContent = "Последний результат: " + d.webhook.last_status + (d.webhook.last_at ? (" · " + when(d.webhook.last_at)) : "");
+      }
+      whSave.addEventListener("click", function () {
+        whSave.disabled = true; whMsg.hidden = true;
+        jpost("/api/integrations/webhook", { url: whUrl.value, enabled: whEnabled.checked }).then(function (r2) {
+          whMsg.hidden = false; whMsg.className = "ok-msg"; whMsg.textContent = "Сохранено.";
+          if (r2.secret) { whSecret.hidden = false; whSecret.innerHTML = ""; whSecret.appendChild(h("span", { class: "sub2" }, ["Секрет подписи: "])); whSecret.appendChild(h("code", { class: "mono" }, [r2.secret])); }
+        }).catch(function (e) { whMsg.hidden = false; whMsg.className = "err"; whMsg.textContent = e.message; }).then(function () { whSave.disabled = false; });
+      });
+      whDel.addEventListener("click", function () {
+        if (!confirm("Удалить вебхук?")) return;
+        jdel("/api/integrations/webhook").then(function () { whUrl.value = ""; whSecret.hidden = true; whStatus.textContent = ""; whMsg.hidden = false; whMsg.className = "ok-msg"; whMsg.textContent = "Вебхук удалён."; }).catch(function (e) { alert(e.message); });
+      });
+      whTest.addEventListener("click", function () {
+        whTest.disabled = true;
+        jpost("/api/integrations/webhook/test", {}).then(function (r2) { whMsg.hidden = false; whMsg.className = "ok-msg"; whMsg.textContent = "Ответ вебхука: " + r2.status; }).catch(function (e) { whMsg.hidden = false; whMsg.className = "err"; whMsg.textContent = e.message; }).then(function () { whTest.disabled = false; });
+      });
+      box.appendChild(h("div", { class: "card p" }, [
+        h("b", { style: "font-size:15px" }, ["Вебхук (Таймкод → CRM)"]),
+        h("p", { class: "sub2", style: "margin:8px 0 12px" }, ["Таймкод пришлёт POST с разбором звонка в формате JSON, подписанный HMAC-SHA256. Событие call.done — звонок разобран, call.error — ошибка."]),
+        whMsg,
+        h("div", { class: "row-flex", style: "gap:8px;align-items:center" }, [h("label", { class: "sub2" }, ["URL вебхука"]), whUrl]),
+        h("div", { style: "margin-top:8px;display:flex;align-items:center;gap:6px" }, [whEnabled, h("label", { class: "sub2" }, ["Активен"])]),
+        whSecret, whStatus,
+        h("div", { style: "margin-top:10px" }, [whSave, whDel, whTest])
+      ]));
+
+      /* --- Нет разработчика --- */
+      var noDevItems = [];
+      var sup = (info && info.support) || {};
+      if (sup.telegram) noDevItems.push(h("a", { class: "btn sm", href: "https://t.me/" + String(sup.telegram).replace(/^@/, ""), target: "_blank", rel: "noopener" }, ["Написать в Telegram"]));
+      if (sup.email) noDevItems.push(h("a", { class: "btn ghost sm", href: "mailto:" + sup.email }, ["Написать на email"]));
+      box.appendChild(h("div", { class: "card p" }, [
+        h("b", { style: "font-size:15px" }, ["Нет своего разработчика?"]),
+        h("p", { class: "sub2", style: "margin:8px 0 12px" }, [
+          "Код, который передаёт звонки из вашей CRM или АТС в Таймкод, — это обычно 15–20 строк (пример для amoCRM есть в документации), но формат вебхука у каждой CRM/АТС свой, поэтому написать его нужно один раз под вашу систему. Напишите нам — подключим бесплатно как часть внедрения."
+        ]),
+        noDevItems.length ? h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" }, noDevItems) : null,
+        h("p", { class: "sub2", style: "margin:0" }, [
+          "Если не хотите ждать и готовы настроить сами — можно собрать передачу звонков без кода через сервис-коннектор, например ",
+          h("a", { href: "https://albato.ru", target: "_blank", rel: "noopener" }, ["Albato"]),
+          " или ",
+          h("a", { href: "https://apimonster.ru", target: "_blank", rel: "noopener" }, ["ApiMonster"]),
+          " (есть бесплатный период, потом платная подписка у них). Схема настройки — в разделе «Нет разработчика?» документа ",
+          h("code", { class: "mono" }, ["INTEGRATIONS.md"]),
+          "."
+        ])
+      ]));
+    }).catch(function (e) { box.innerHTML = ""; box.appendChild(h("p", { class: "err" }, [e.message])); });
+  }
+
+  /* ===================== тарифы ===================== */
+  function scrPlans(r) {
+    var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
+    r.appendChild(box);
+
+    // handle ?paid=1 return from payment provider
+    var sp = new URLSearchParams(location.search);
+    if (sp.get("paid") === "1") {
+      history.replaceState(null, "", location.pathname + "#plans");
+      api("/api/billing/status").then(function (d) { info.plan = d.plan; }).catch(function () {});
+    }
+
+    api("/api/billing/status").then(function (d) {
+      box.innerHTML = "";
+      var plan = d.plan || {}, plans = d.plans || [], configured = !!d.configured;
+      var q = plan, used = q.limit - q.left;
+
+      // текущий план
+      var planName = q.id ? ("«" + (q.name || q.id) + "»") : "пробный";
+      var hint = q.trial ? (q.left <= 30 ? "Пробные минуты почти закончились. Выберите тариф, чтобы продолжить." : "Тренажёр и рейтинг работают без ограничений, пробный лимит считает только минуты загруженных звонков.")
+        : ("Тариф " + planName + (q.until ? (", действует до " + when(q.until)) : "") + ". Лимит — " + q.limit + " минут распознавания в 30 дней.");
+      box.appendChild(h("div", { class: "card p" }, [
+        h("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap" }, [h("b", {}, ["Ваш тариф: " + planName]), h("span", { class: "mono" }, ["осталось " + q.left + " из " + q.limit + " мин"])]),
+        h("div", { class: "tbar", style: "margin-top:10px" }, [h("span", { class: "tm", style: "width:" + Math.min(100, Math.round(used / q.limit * 100)) + "%" }), h("span", { class: "tc", style: "opacity:.15" })]),
+        h("p", { class: "sub2", style: "margin:10px 0 0" }, [hint])
+      ]));
+
+      if (!plans.length) return;
+
+      var planMsg = h("div", { hidden: true });
+      box.appendChild(planMsg);
+      box.appendChild(h("div", { class: "plans" }, plans.map(function (p) {
+        var isOwner = info.user && info.user.role === "owner";
+        var btn = null;
+        if (isOwner && configured) {
+          btn = h("button", { class: "btn" + (p.id === (plan.id || "") ? " disabled" : ""), type: "button", style: "margin-top:12px;width:100%" }, [p.id === (plan.id || "") ? "Текущий тариф" : "Оплатить"]);
+          if (p.id !== (plan.id || "")) btn.addEventListener("click", function () {
+            btn.disabled = true;
+            jpost("/api/billing/checkout", { plan: p.id }).then(function (r2) {
+              location.href = r2.url;
+            }).catch(function (e) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = e.message; btn.disabled = false; });
+          });
+        } else if (isOwner && !configured) {
+          btn = h("p", { class: "sub2", style: "margin-top:10px;font-size:12px" }, ["Для онлайн-оплаты нужен ЮKassa. Или напишите нам — выставим счёт."]);
+        }
+        var feats = [p.minutes.toLocaleString("ru") + " минут/мес", "До " + p.managers + " менеджеров", "Тренажёр без ограничений", "Аналитика и рейтинг"];
+        return h("div", { class: "plan" + (p.popular ? " hot" : "") }, [
+          p.popular ? h("span", { class: "tag good" }, ["Чаще всего берут"]) : null,
+          h("h3", {}, [p.name]),
+          h("div", { class: "pprice" }, [h("b", {}, [Number(p.price).toLocaleString("ru") + " ₽"]), " в месяц"]),
+          h("ul", {}, feats.map(function (f) { return h("li", {}, [f]); })),
+          btn
+        ]);
+      })));
+
+      // история платежей
+      var pays = d.payments || [];
+      if (pays.length) {
+        box.appendChild(h("div", { class: "card p" }, [
+          h("b", { style: "font-size:15px" }, ["История платежей"]),
+          h("table", { style: "width:100%;margin-top:8px" }, [
+            h("thead", {}, [h("tr", {}, ["Дата", "Тариф", "Сумма", "Статус"].map(function (t) { return h("th", { style: "text-align:left;padding:4px 8px 4px 0" }, [t]); }))]),
+            h("tbody", {}, pays.map(function (py) {
+              return h("tr", {}, [when(py.created), (py.plan || ""), Number(py.amount).toLocaleString("ru") + " ₽", py.status].map(function (v) { return h("td", { style: "padding:4px 8px 4px 0;font-size:13px" }, [v]); }));
+            }))
+          ])
+        ]));
+      }
+    }).catch(function (e) { box.innerHTML = ""; box.appendChild(h("p", { class: "err" }, [e.message])); });
+  }
+
+  function pwCard() {
+    var msg = h("div", { hidden: true });
+    var f = {
+      cur: h("input", { class: "inp", type: "password", placeholder: "Текущий пароль", autocomplete: "current-password" }),
+      next: h("input", { class: "inp", type: "password", placeholder: "Новый пароль, не короче 8 символов", autocomplete: "new-password" }),
+      again: h("input", { class: "inp", type: "password", placeholder: "Новый пароль ещё раз", autocomplete: "new-password" })
+    };
+    var btn = h("button", { class: "btn", type: "button" }, ["Сменить пароль"]);
+    btn.addEventListener("click", function () {
+      msg.hidden = false; msg.className = "err";
+      if (f.next.value !== f.again.value) { msg.textContent = "Новые пароли не совпадают"; return; }
+      btn.disabled = true;
+      jpost("/api/auth/password", { current: f.cur.value, next: f.next.value }).then(function () {
+        msg.className = "ok-msg"; msg.textContent = "Пароль изменён. На других устройствах вход сброшен.";
+        f.cur.value = f.next.value = f.again.value = "";
+      }).catch(function (e) { msg.textContent = e.message; }).then(function () { btn.disabled = false; });
+    });
+    return h("div", { class: "card p" }, [
+      h("b", { style: "font-size:15px" }, ["Смена пароля"]), h("div", { style: "height:10px" }), msg,
+      h("div", { class: "fields" }, [f.cur, f.next, f.again]), btn
+    ]);
+  }
+
+  /* ===================== оценочная карта ===================== */
+  function scrRubric(r) {
+    r.appendChild(h("div", { class: "card p" }, [h("p", { class: "sub2", style: "margin:0" }, ["Карта фиксирована: система оценивает только эти пункты, а оценку считает программа, не модель. Если изменить карту, прошлые замеры перестанут быть сравнимы."])]));
+    r.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:600px" }, [
+      h("thead", {}, [h("tr", {}, ["Код", "Блок", "Пункт", "Вес", "Что ищем"].map(function (t) { return h("th", {}, [t]); }))]),
+      h("tbody", {}, RUBRIC.map(function (c) {
+        return h("tr", { style: "cursor:default" }, [h("td", { class: "mono" }, [c.code]), h("td", {}, [c.block]), h("td", {}, [c.title]), h("td", { class: "mono" }, [c.weight]), h("td", {}, [c.looksFor])]);
+      }))
+    ])])]));
+  }
+
+  /* ===================== админ-панель ===================== */
+  function scrAdmin(r) {
+    var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
+    r.appendChild(box);
+    api("/api/admin").then(function (d) {
+      box.innerHTML = "";
+      box.appendChild(h("div", { style: "display:flex;gap:12px;flex-wrap:wrap" }, [
+        kpi("Компании", String(d.companies.length), ""),
+        kpi("Пользователи", String(d.totalUsers), ""),
+        kpi("Звонки", String(d.totalCalls), ""),
+        kpi("Заявки", String(d.leads.length), "")
+      ]));
+      box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Компании"]));
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
+        h("thead", {}, [h("tr", {}, ["ID", "Название", "Почта владельца", "Дата", "Польз.", "Звонки", "Готовых"].map(function (t) { return h("th", {}, [t]); }))]),
+        h("tbody", {}, d.companies.map(function (c) {
+          return h("tr", {}, [
+            h("td", { class: "mono" }, [String(c.id)]),
+            h("td", {}, [c.name]),
+            h("td", {}, [c.owner_email || "—"]),
+            h("td", {}, [c.created ? new Date(c.created).toLocaleDateString("ru") : "—"]),
+            h("td", { class: "mono" }, [String(c.users)]),
+            h("td", { class: "mono" }, [String(c.calls)]),
+            h("td", { class: "mono" }, [String(c.done)])
+          ]);
+        }))
+      ])])]));
+      if (d.leads.length) {
+        box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Заявки"]));
+        box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
+          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Контакт", "Компания", "Размер", "Примечание"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("tbody", {}, d.leads.map(function (l) {
+            return h("tr", {}, [
+              h("td", { class: "mono" }, [String(l.id)]),
+              h("td", {}, [l.created ? new Date(l.created).toLocaleDateString("ru") : "—"]),
+              h("td", {}, [l.name || "—"]),
+              h("td", {}, [l.contact || "—"]),
+              h("td", {}, [l.company || "—"]),
+              h("td", { class: "mono" }, [l.team_size ? String(l.team_size) : "—"]),
+              h("td", {}, [l.note || "—"])
+            ]);
+          }))
+        ])])]));
+      }
+    }).catch(function (e) { fail(box, e); });
+  }
+
+  // Ссылка «Попробовать» с главной страницы ведёт сразу на регистрацию: /app/#register
+  if (location.hash === "#register") {
+    api("/api/me").then(boot).catch(function () { showAuth("register"); });
+  } else boot();
+})();
