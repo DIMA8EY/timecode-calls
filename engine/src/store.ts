@@ -368,18 +368,22 @@ export function activatePlan(companyId: number, planId: string, periods = 1): nu
   const plan = planById(planId);
   if (!plan) throw new UserError("Неизвестный тариф");
   const cur = companyPlan(companyId);
-  const base = cur.plan && cur.plan.id === plan.id && cur.until ? cur.until : now();
+  // Любая покупка продлевает подписку с конца уже оплаченного периода; смена тарифа
+  // применяется сразу, но не сжигает оставшееся оплаченное время.
+  const base = cur.until && cur.until > now() ? cur.until : now();
   const until = base + PERIOD_MS * Math.max(1, periods | 0);
   db.prepare("UPDATE companies SET plan = ?, plan_until = ? WHERE id = ?").run(plan.id, until, companyId);
   return until;
 }
-export function createCall(companyId: number, uploadedBy: number, managerId: number | null, filename: string): number {
+export function createCall(companyId: number, uploadedBy: number, managerId: number | null, filename: string, reservedSeconds = 0): number {
   db.exec("BEGIN IMMEDIATE"); // проверка лимита и вставка — одним шагом, иначе параллельные загрузки обходят лимит
   try {
-    if (minutesLeft(companyId) <= 0) throw new UserError(quota(companyId).trial ? `Пробные ${TRIAL.minutes} минут распознавания закончились. Выберите тариф в разделе «Тарифы».` : "Лимит минут тарифа исчерпан. Перейдите на старший тариф в разделе «Тарифы».");
+    const q = quota(companyId);
+    const required = Math.ceil(Math.max(0, reservedSeconds) / 60);
+    if (q.left <= 0 || (required > 0 && q.left < required)) throw new UserError(q.trial ? `Пробных минут распознавания недостаточно для этого файла. Выберите тариф в разделе «Тарифы».` : "Оставшихся минут тарифа недостаточно для этого файла. Перейдите на старший тариф в разделе «Тарифы».");
     const r = db.prepare(
-      "INSERT INTO calls (company_id, manager_id, uploaded_by, filename, created, status) VALUES (?, ?, ?, ?, ?, 'processing')"
-    ).run(companyId, managerId, uploadedBy, filename, now());
+      "INSERT INTO calls (company_id, manager_id, uploaded_by, filename, created, status, duration) VALUES (?, ?, ?, ?, ?, 'processing', ?)"
+    ).run(companyId, managerId, uploadedBy, filename, now(), reservedSeconds || null);
     db.exec("COMMIT");
     return Number(r.lastInsertRowid);
   } catch (e) {

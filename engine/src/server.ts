@@ -14,7 +14,7 @@ import { llmName, complete } from "./llm.js";
 import { stepClient, gradeTraining, SCENARIO } from "./trainer.js";
 import * as store from "./store.js";
 import { UserError, userMsg } from "./errors.js";
-import { NATIVE_EXT, CONVERTIBLE_EXT, canConvert, toMp3 } from "./convert.js";
+import { NATIVE_EXT, CONVERTIBLE_EXT, canConvert, toMp3, probeDuration } from "./convert.js";
 import { VOICES, FEMALE_VOICES, cleanVoice } from "./voices.js";
 import { BUILTIN_CLIENTS, OBJECTIONS, INDUSTRIES, DEFAULT_OBJECTIONS, DIFFICULTY_NAME, DIFFICULTY_START, builtinClient, objectionById, type ClientDef } from "./clients.js";
 import { PERSONAS } from "./personas.js";
@@ -178,13 +178,16 @@ async function acceptUpload(req: http.IncomingMessage, user: store.User, name: s
   throttle("upload:" + user.id, 60);
   const fext = path.extname(name).slice(1).toLowerCase();
   if (hasStt() && !NATIVE_EXT.has(fext) && !(CONVERTIBLE_EXT.has(fext) && canConvert())) throw new HttpError(400, `Формат .${fext || "?"} не поддерживается. Загрузите mp3, wav, ogg, amr или m4a.`);
-  if (store.minutesLeft(user.company_id) <= 0) throw new HttpError(403, store.quota(user.company_id).trial ? "Пробные минуты распознавания закончились. Выберите тариф в разделе «Тарифы»." : "Лимит минут тарифа исчерпан. Перейдите на старший тариф в разделе «Тарифы».");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moment-"));
   const file = path.join(dir, "call" + (path.extname(name).replace(/[^.\w]/g, "") || ".mp3"));
   let id: number;
   try {
     if (!(await bodyToFile(req, file))) throw new HttpError(400, "Пустой файл");
-    try { id = store.createCall(user.company_id, user.id, managerId, name); }
+    let duration = 0;
+    if (hasStt()) {
+      try { duration = await probeDuration(file); } catch (e) { throw new HttpError(400, userMsg(e, "Не удалось определить длительность файла")); }
+    }
+    try { id = store.createCall(user.company_id, user.id, managerId, name, duration); }
     catch (e) { throw new HttpError(403, userMsg(e, "Не удалось загрузить")); }
     if (externalId) integ.setExternalId(id, externalId);
   } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }

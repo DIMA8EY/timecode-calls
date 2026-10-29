@@ -210,6 +210,21 @@ describe("свои возражения", () => {
 });
 
 describe("подтверждение почты и деньги", () => {
+  it("продлевает и меняет тариф от конца уже оплаченного срока", async () => {
+    const u = await s.registerCompany("Тариф", "Тест", "plan@test.ru", "password123");
+    const first = s.activatePlan(u.company_id, "start");
+    const switched = s.activatePlan(u.company_id, "growth");
+    expect(switched).toBe(first + (await import("../src/plans.js")).PERIOD_MS);
+    expect(s.companyPlan(u.company_id).plan?.id).toBe("growth");
+  });
+  it("резервирует длительность незавершённой загрузки и отклоняет превышение квоты", async () => {
+    const u = await s.registerCompany("Квота", "Тест", "quota@test.ru", "password123");
+    const id = s.createCall(u.company_id, u.id, null, "long.mp3", 29 * 60);
+    expect(s.quota(u.company_id).left).toBe(1);
+    expect(() => s.createCall(u.company_id, u.id, null, "another.mp3", 2 * 60)).toThrow(/недостаточно/);
+    s.failCall(id, "test");
+    expect(s.quota(u.company_id).left).toBe(30);
+  });
   it("новый владелец не подтверждён, токен подтверждает один раз", async () => {
     const u = await s.registerCompany("Вега", "Вера", "vera@vega.ru", "password123");
     expect(s.isEmailVerified(u.id)).toBe(false);

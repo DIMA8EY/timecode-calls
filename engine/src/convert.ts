@@ -15,6 +15,17 @@ export function ffmpegPath(): string | null {
 
 export const canConvert = () => ffmpegPath() !== null;
 
+/** Reads the container duration before sending audio to paid recognition. */
+export function probeDuration(src: string): Promise<number> {
+  const bin = ffmpegPath();
+  if (!bin) return Promise.reject(new UserError("Не удалось проверить длительность файла: ffmpeg не установлен."));
+  return new Promise((ok, fail) => execFile(bin, ["-hide_banner", "-i", src], { timeout: 30_000, windowsHide: true }, (_err, _out, stderr) => {
+    const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(String(stderr));
+    if (!m) return fail(new UserError("Не удалось определить длительность аудио. Проверьте файл и попробуйте снова."));
+    ok(Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]));
+  }));
+}
+
 /** Переводит запись в mp3. Каналы сохраняются: по двум каналам распознавание отделяет менеджера от клиента. */
 export function toMp3(src: string, dest: string): Promise<void> {
   const bin = ffmpegPath();
