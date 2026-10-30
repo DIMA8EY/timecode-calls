@@ -65,23 +65,39 @@ describe("управленческий аудит", () => {
     const f = (code:string, verdict:string, quote:string) => ({code,verdict,quote,at:12,why:"test"});
     const done=(mock:boolean,kind:"talk"|"no_contact",score:number|null,findings:unknown[])=>{
       const id=s.createCall(o.company_id,o.id,null,"audit.mp3");
-      s.finishCall(id,{duration:90,score,lossAt:12,rejected:0,model:"test",mock,transcript:{lines:[]},findings,kind});
+      const lines=(findings as {verdict:string;quote:string}[]).filter(x=>x.quote).map(x=>({at:12,who:x.verdict==="bad"?"client":"manager",text:x.quote}));
+      s.finishCall(id,{duration:90,score,lossAt:12,rejected:0,model:"test",mock,transcript:{duration:90,lines},findings,kind});
+      return id;
     };
     done(false,"talk",60,[f("B1","bad","цитата подтверждена"),f("E1","bad","шаг не назначен")]);
     done(false,"talk",80,[f("B1","bad","вторая цитата"),f("E1","ok","завтра в десять")]);
     done(true,"talk",20,[f("B1","bad","демо")]);
     done(false,"no_contact",null,[]);
+    const forged=done(false,"talk",99,[f("B1","bad","выдуманная фраза отсутствует в записи")]);
+    s.db.prepare("UPDATE calls SET transcript=? WHERE id=?").run(JSON.stringify({duration:90,lines:[]}),forged);
+    const failed=s.createCall(o.company_id,o.id,null,"failed.mp3"); s.failCall(failed,"test failure");
     const a=s.auditReport(o);
-    expect(a.calls).toBe(2); expect(a.duration).toBe(180); expect(a.averageScore).toBe(70);
-    expect(a.withoutNextStep).toBe(50); expect(a.topErrors[0]!.code).toBe("B1");
+    expect(a.calls).toBe(3); expect(a.duration).toBe(270); expect(a.averageScore).toBe(80);
+    expect(a.duration).toBeLessThanOrEqual(a.volumeLimitSeconds);
+    expect(a.periodFrom).not.toBeNull(); expect(a.periodTo).not.toBeNull();
+    expect(a.withoutNextStep).toBe(33); expect(a.topErrors[0]!.code).toBe("B1");
+    expect(a.topErrors[0]!.count).toBe(2); expect(a.topErrors[0]!.citations).toHaveLength(2);
     expect(a.topErrors[0]!.citations[0]!.at).toBe(12);
+    expect(a.recommendations).toHaveLength(3);
     const long=s.createCall(o.company_id,o.id,null,"long.mp3");
     s.finishCall(long,{duration:1900,score:99,lossAt:null,rejected:0,model:"test",mock:false,transcript:{},findings:[]});
     const volume=s.auditReport(o);
     expect(volume.duration).toBeLessThanOrEqual(1800);
-    expect(volume.calls).toBe(2);
+    expect(volume.calls).toBe(3);
     const m=await s.addUser(o.company_id,"Менеджер","audit-m@a.ru","mgr","password123");
     expect(()=>s.auditReport(m)).toThrow(/Нет доступа/);
+  });
+  it("возвращает честное пустое состояние при недостаточном объёме", async () => {
+    const o=await s.registerCompany("Пустой аудит","Оля","empty-audit@a.ru","password123");
+    const a=s.auditReport(o);
+    expect(a.ready).toBe(false); expect(a.calls).toBe(0); expect(a.duration).toBe(0);
+    expect(a.averageScore).toBeNull(); expect(a.withoutNextStep).toBeNull();
+    expect(a.recommendations).toEqual([]);
   });
 });
 

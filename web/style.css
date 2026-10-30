@@ -477,8 +477,10 @@ textarea.inp { resize: vertical; font: inherit; }
 @media (max-width: 900px) { .acct-row { display: flex; margin-top: 0; } }
 @media print {
   aside, #nav, .acct, #toSettings, #out, button, .btn { display:none !important; }
-  body, #app, main, #screens, .card { background:#fff !important; color:#111 !important; box-shadow:none !important; }
-  main { margin:0 !important; padding:0 !important; }
-  .card { break-inside:avoid; border:1px solid #bbb !important; }
+  body, #app, main, #screens { background:#fff !important; color:#111 !important; box-shadow:none !important; }
+  body * { color:#111 !important; }
+  #app.on { display:block !important; }
+  main { width:100% !important; margin:0 !important; padding:0 !important; }
+  .card, .kpi { background:#fff !important; color:#111 !important; box-shadow:none !important; break-inside:avoid; border:1px solid #bbb !important; }
   a { color:#111 !important; }
 }

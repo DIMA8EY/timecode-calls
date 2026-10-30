@@ -8,6 +8,8 @@ import { RUBRIC, byCode } from "./rubric.js";
 import { validCharacter, builtinClient, type ClientDef, type Difficulty, type Gender } from "./clients.js";
 import { UserError } from "./errors.js";
 import { PLANS, TRIAL, PERIOD_MS, planById, type Plan } from "./plans.js";
+import { guard } from "./guard.js";
+import type { Transcript } from "./types.js";
 
 const dir = path.resolve(process.env.DATA_DIR || "data");
 fs.mkdirSync(dir, { recursive: true });
@@ -706,7 +708,7 @@ export function stats(user: User) {
 export function auditReport(user: User) {
   if (user.role === "mgr") throw new UserError("Нет доступа");
   const candidates = db.prepare(`SELECT id, created, duration, score, loss_at, findings, transcript FROM calls
-    WHERE company_id = ? AND status='done' AND COALESCE(kind,'talk')='talk' AND COALESCE(mock,0)=0 AND score IS NOT NULL
+    WHERE company_id = ? AND status='done' AND kind='talk' AND mock=0 AND duration > 0 AND score IS NOT NULL
     ORDER BY created DESC LIMIT 5000`).all(user.company_id) as { id:number; created:number; duration:number|null; score:number; loss_at:number|null; findings:string|null; transcript:string|null }[];
   // Берём новейшие звонки целиком, пока их суммарная длительность не превысит пробные 30 минут.
   const rows: typeof candidates = [];
@@ -721,7 +723,10 @@ export function auditReport(user: User) {
   let withoutStep = 0, duration = 0;
   for (const c of rows) {
     duration += c.duration ?? 0;
-    const fs = (safeParse(c.findings) ?? []) as {code:string; verdict:string; quote?:string; at?:number|null; demoted?:string}[];
+    const rawFindings = (safeParse(c.findings) ?? []) as {code:string; verdict:string; quote?:string; at?:number|null; demoted?:string}[];
+    // Перепроверяем цитаты по сохранённой расшифровке: старые или повреждённые записи не должны стать «доказательством».
+    const transcript = (safeParse(c.transcript) ?? { lines: [] }) as Transcript;
+    const fs = guard(rawFindings, transcript).findings as typeof rawFindings;
     const nextStep = fs.find(f => f.code === "E1");
     if (nextStep?.verdict === "bad") withoutStep++;
     for (const f of fs) {
@@ -734,9 +739,16 @@ export function auditReport(user: User) {
   }
   const top = [...counts.entries()].map(([code,e])=>({code,title:e.title,count:e.bad,share:rows.length?Math.round(e.bad/rows.length*100):0,citations:e.cites.slice(0,8)})).filter(e=>e.count).sort((a,b)=>b.count-a.count).slice(0,3);
   const ready = rows.length >= 3;
-  const recommendations = ready ? top.map(e=>`На следующей неделе разберите критерий «${e.title}» на планёрке; затем проверьте его на следующих звонках по цитате и таймкоду.`) : [];
+  const recommendations = ready ? [
+    top[0] ? `На планёрке разберите критерий «${top[0].title}» и проверьте его на следующих звонках по цитате и таймкоду.` : "На следующей неделе продолжайте проверять критерии оценочной карты: в этой выборке нет повторяющихся ошибок с подтверждёнными цитатами.",
+    top[1] ? `На планёрке разберите критерий «${top[1].title}» и выберите звонок для повторного прослушивания.` : `Проверьте закрытие разговоров следующим шагом: сейчас его нет в ${withoutStep} из ${rows.length} звонков.`,
+    top[2] ? `Назначьте выборочную проверку критерия «${top[2].title}» по цитате и секунде в следующих звонках.` : `Повторите аудит на следующей неделе и сравните результат с текущей выборкой из ${rows.length} звонков.`
+  ] : [];
   const avgCheck = getAvgCheck(user.company_id);
-  return {ready, minimumCalls:3, calls:rows.length, duration, volumeLimitSeconds:1800, averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,
+  const selectedDates = rows.map(c=>c.created).sort((a,b)=>a-b);
+  return {ready, minimumCalls:3, calls:rows.length, duration, volumeLimitSeconds:1800,
+    periodFrom:selectedDates[0] ?? null, periodTo:selectedDates[selectedDates.length-1] ?? null,
+    averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,
     topErrors:top, withoutNextStep:rows.length?Math.round(withoutStep/rows.length*100):null, withoutNextStepCalls:withoutStep,
     potentialLoss:rows.filter(c=>c.loss_at!==null).length*avgCheck, avgCheck, recommendations};
 }
