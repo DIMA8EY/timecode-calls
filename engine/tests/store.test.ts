@@ -126,9 +126,10 @@ describe("трекер проблем", () => {
     const rop=await s.addUser(owner.company_id,"РОП","problems-rop@a.ru","rop","password123");
     const mgr=await s.addUser(owner.company_id,"Менеджер","problems-mgr@a.ru","mgr","password123");
     const bad=[{code:"B1",verdict:"bad",quote:"плохой вопрос",at:2,why:"не выяснил"}];
-    for(let i=0;i<2;i++){const id=s.createCall(owner.company_id,owner.id,mgr.id,"bad.mp3");s.finishCall(id,{duration:60,score:40,lossAt:null,rejected:0,model:"test",mock:false,transcript:{duration:60,lines:[{at:2,who:"manager",text:"плохой вопрос"}]},findings:bad});}
+    for(let i=0;i<5;i++){const id=s.createCall(owner.company_id,owner.id,mgr.id,"bad.mp3");s.finishCall(id,{duration:60,score:40,lossAt:null,rejected:0,model:"test",mock:false,transcript:{duration:60,lines:[{at:2,who:"manager",text:"плохой вопрос"}]},findings:bad});}
     const list=s.listProblems(owner); expect(list[0]!.code).toBe("B1");
     const id=list[0]!.id as number;
+    expect(()=>s.updateProblem(owner,id,{status:"improved"})).toThrow(/только автоматическим перезамером/);
     expect(()=>s.updateProblem(rop,id,{status:"in_progress"})).toThrow();
     s.updateProblem(owner,id,{ropId:rop.id,managerIds:[mgr.id],status:"assigned",comment:"Проверить вопросы"});
     s.updateProblem(rop,id,{status:"waiting_recheck",recheckDays:1});

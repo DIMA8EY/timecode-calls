@@ -284,7 +284,7 @@ describe("статика", () => {
     expect((await call("GET","/api/my-problem-tasks",{cookie:mgr.cookie})).json.tasks).toHaveLength(1);
     const foreignTasks=await call("GET","/api/my-problem-tasks",{cookie:other.cookie}); expect(foreignTasks.status).toBe(200); expect(foreignTasks.json.tasks).toHaveLength(0);
     expect((await call("POST",`/api/my-problem-tasks/${problem}/complete`,{cookie:mgr.cookie,body:{note:"Отработал вопрос"}})).status).toBe(200);
-    expect((await call("POST",`/api/problems/${problem}`,{cookie:rop.cookie,body:{status:"closed"}})).status).toBe(200);
+    expect((await call("POST",`/api/problems/${problem}`,{cookie:rop.cookie,body:{status:"closed"}})).status).toBe(400);
   });
   it("тренажёр принимает запросы до пяти сохранённых разборов и блокирует прямой API на лимите", async () => {
     const u0=await signup("trainer-zero@h.ru"),user0=store.userBySession(u0.cookie.split("=")[1]!)!;

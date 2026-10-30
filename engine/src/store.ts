@@ -846,9 +846,14 @@ function processDueProblemRechecks(companyId:number){
     if(!managers.length) continue;
     const ids=managers.map(x=>x.manager_id),marks=ids.map(()=>"?").join(",");
     const rows=db.prepare(`SELECT findings FROM calls WHERE company_id=? AND manager_id IN (${marks}) AND status='done' AND COALESCE(kind,'talk')='talk' AND mock=0 AND duration>0 AND score IS NOT NULL AND created>?`).all(companyId,...ids,r.created) as {findings:string|null}[];
-    if(rows.length<5) continue;
     let bad=0;
     for(const row of rows){const fs=(safeParse(row.findings)??[]) as {code:string;verdict:string}[];if(fs.some(f=>f.code===r.code&&f.verdict==="bad"))bad++;}
+    if(rows.length<5){
+      db.prepare("UPDATE problem_rechecks SET result_calls=?,result_bad=?,verdict='insufficient_data' WHERE id=?").run(rows.length,bad,r.id);
+      db.prepare("UPDATE problems SET status='insufficient_data',updated=? WHERE id=?").run(now(),r.problem_id);
+      db.prepare("INSERT INTO problem_actions(problem_id,actor_id,actor_name,kind,status,note,created) VALUES(?,NULL,'Таймкод','recheck','insufficient_data',?,?)").run(r.problem_id,`${rows.length}/5 новых звонков; результата нет`,now());
+      continue;
+    }
     const before=r.baseline_calls?r.baseline_bad/r.baseline_calls:0,after=bad/rows.length;
     const verdict=after<before?"improved":after===before?"unchanged":"worse";
     db.prepare("UPDATE problem_rechecks SET result_calls=?,result_bad=?,verdict=? WHERE id=?").run(rows.length,bad,verdict,r.id);
@@ -885,6 +890,8 @@ export function updateProblem(user: User, id: number, input: {status?:string;rop
     if (input.ropId!==null && !db.prepare("SELECT 1 FROM users WHERE id=? AND company_id=? AND role='rop'").get(input.ropId,user.company_id)) throw new UserError("РОП не найден");
   }
   if (input.status && !PROBLEM_STATES.includes(input.status)) throw new UserError("Неизвестный статус");
+  if(input.status&&["improved","unchanged","worse","insufficient_data"].includes(input.status)) throw new UserError("Результат устанавливается только автоматическим перезамером");
+  if(input.status==="closed"&&!db.prepare("SELECT 1 FROM problem_rechecks WHERE problem_id=? AND verdict IS NOT NULL LIMIT 1").get(id)) throw new UserError("Закрыть проблему можно после перезамера");
   if(input.status==="waiting_recheck"&&!input.recheckDays) throw new UserError("Укажите срок перезамера в днях");
   if(input.recheckDays&&!((input.managerIds?.length??0)>0||Number((db.prepare("SELECT COUNT(*) n FROM problem_managers WHERE problem_id=?").get(id) as {n:number}).n)>0)) throw new UserError("Сначала назначьте затронутых менеджеров для сравнимого перезамера");
   const stamp=now(); const next=input.status??(input.ropId!==undefined?"assigned":row.status);
@@ -904,8 +911,13 @@ export function updateProblem(user: User, id: number, input: {status?:string;rop
     const mids=assigned.map(x=>x.manager_id), marks=mids.map(()=>"?").join(",");
     const baseline=db.prepare(`SELECT findings FROM calls WHERE company_id=? AND manager_id IN (${marks}) AND status='done' AND COALESCE(kind,'talk')='talk' AND mock=0 AND duration>0 AND score IS NOT NULL`).all(user.company_id,...mids) as {findings:string|null}[];
     const bad=baseline.filter(x=>((safeParse(x.findings)??[]) as {code:string;verdict:string}[]).some(f=>f.code===row.code&&f.verdict==='bad')).length;
-    db.prepare("INSERT INTO problem_rechecks(problem_id,scheduled,baseline_calls,baseline_bad,created) VALUES(?,?,?,?,?)").run(id,stamp+Math.max(1,Math.min(90,input.recheckDays))*86400000,baseline.length,bad,stamp);
-    db.prepare("UPDATE problems SET status='waiting_recheck',updated=? WHERE id=?").run(stamp,id);
+    if(baseline.length<5){
+      db.prepare("INSERT INTO problem_rechecks(problem_id,scheduled,baseline_calls,baseline_bad,result_calls,result_bad,verdict,created) VALUES(?,?,?,?,0,0,'insufficient_data',?)").run(id,stamp+Math.max(1,Math.min(90,input.recheckDays))*86400000,baseline.length,bad,stamp);
+      db.prepare("UPDATE problems SET status='insufficient_data',updated=? WHERE id=?").run(stamp,id);
+    } else {
+      db.prepare("INSERT INTO problem_rechecks(problem_id,scheduled,baseline_calls,baseline_bad,created) VALUES(?,?,?,?,?)").run(id,stamp+Math.max(1,Math.min(90,input.recheckDays))*86400000,baseline.length,bad,stamp);
+      db.prepare("UPDATE problems SET status='waiting_recheck',updated=? WHERE id=?").run(stamp,id);
+    }
   }
   return true;
 }

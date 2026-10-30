@@ -372,7 +372,8 @@
       if(!items.length){box.appendChild(h("div",{class:"card"},[h("div",{class:"empty"},["Повторяющихся проблем пока не найдено."])]));return;}
       items.forEach(function(p){
         var rops=users.filter(function(u){return u.role==="rop";});
-        var status=h("select",{class:"inp"},[["new","Новая"],["assigned","Передана руководителю"],["in_progress","В работе"],["action_done","Действие выполнено"],["waiting_recheck","Ожидает перезамера"],["improved","Улучшилось"],["unchanged","Без изменений"],["worse","Стало хуже"],["insufficient_data","Недостаточно новых данных"],["closed","Закрыта"]].map(function(x){return h("option",{value:x[0]},[x[1]]);})); status.value=p.status;
+        var hasRecheck=(p.rechecks||[]).some(function(x){return !!x.verdict;});
+        var status=h("select",{class:"inp"},[["new","Новая"],["assigned","Передана руководителю"],["in_progress","В работе"],["action_done","Действие выполнено"],["waiting_recheck","Ожидает перезамера"],["improved","Улучшилось (перезамер)"],["unchanged","Без изменений (перезамер)"],["worse","Стало хуже (перезамер)"],["insufficient_data","Недостаточно данных (перезамер)"],["closed","Закрыта"]].map(function(x){return h("option",{value:x[0],disabled:["improved","unchanged","worse","insufficient_data"].includes(x[0])||(x[0]==="closed"&&!hasRecheck)},[x[1]]);})); status.value=p.status;
         var note=h("input",{class:"inp",placeholder:"Комментарий / действие руководителя"});
         var controls=[status,note];
         var selectedManagers=[];
