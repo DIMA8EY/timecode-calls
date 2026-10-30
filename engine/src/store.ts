@@ -744,7 +744,15 @@ export function stats(user: User) {
   const lost = done.filter((c) => c.loss_at != null && c.created >= since30);
   const avgCheck = getAvgCheck(user.company_id);
   const money = { avgCheck, lostCalls: lost.length, potentialLoss: lost.length * avgCheck };
-  return { total, avg, managers, weeks, weakest, processing, callLimit, callsUsed: allCalls, noContact, attempts: total + noContact, money };
+  const today=new Date(),weekStart=new Date(today); weekStart.setHours(0,0,0,0); weekStart.setDate(weekStart.getDate()-((weekStart.getDay()+6)%7));
+  const start=weekStart.getTime(),previousStart=start-7*weekMs;
+  const current=done.filter(c=>c.created>=start),previous=done.filter(c=>c.created>=previousStart&&c.created<start);
+  const nextStep=current.filter(c=>((safeParse(c.findings)??[]) as {code:string;verdict:string}[]).some(f=>f.code==="E1"&&f.verdict==="ok")).length;
+  const currentScored=current.filter(c=>c.score!=null),previousScored=previous.filter(c=>c.score!=null);
+  const currentAvg=currentScored.length?Math.round(currentScored.reduce((n,c)=>n+c.score,0)/currentScored.length):null;
+  const previousAvg=previousScored.length?Math.round(previousScored.reduce((n,c)=>n+c.score,0)/previousScored.length):null;
+  const currentPeriod={from:start,to:now(),calls:current.length,average:currentAvg,nextStepShare:current.length?Math.round(nextStep/current.length*100):null,delta:currentAvg!=null&&previousAvg!=null?currentAvg-previousAvg:null};
+  return { total, avg, managers, weeks, weakest, processing, callLimit, callsUsed: allCalls, noContact, attempts: total + noContact, money,currentPeriod };
 }
 
 /** Управленческий аудит строится только на завершённых реальных разговорах с подтверждённым разбором. */

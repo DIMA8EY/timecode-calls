@@ -328,13 +328,11 @@
         return;
       }
       if (me.role !== "mgr") { var nb = nowBanner(s); if (nb) box.appendChild(nb); }
-      var last = s.weeks[s.weeks.length - 1], prev = s.weeks[s.weeks.length - 2];
-      var delta = last.score != null && prev && prev.score != null ? last.score - prev.score : null;
       box.appendChild(h("div", { class: "kpis" }, [
-        kpi("Звонков разобрано", String(s.total), s.processing ? "ещё в обработке: " + s.processing : ""),
-        s.noContact ? kpi("Дозвон до ЛПР", s.total + " из " + s.attempts, "без разговора: " + s.noContact + ", в оценки не входят") : null,
-        kpi("Средняя оценка", s.avg != null ? s.avg + " из 100" : "—", ""),
-        kpi("За эту неделю", last.score != null ? String(last.score) : "—", delta != null ? (delta >= 0 ? "↑ " : "↓ ") + Math.abs(delta) + " к прошлой неделе" : "звонков: " + last.calls)
+        kpi("Звонков разобрано · эта неделя", String(s.currentPeriod.calls), s.processing ? "ещё в обработке: " + s.processing : ""),
+        kpi("Средняя оценка", s.currentPeriod.average != null ? s.currentPeriod.average + " из 100" : "—", s.currentPeriod.delta != null ? (s.currentPeriod.delta >= 0 ? "↑ " : "↓ ") + Math.abs(s.currentPeriod.delta) + " к прошлой неделе" : "нет данных для сравнения"),
+        kpi("Со следующим шагом", s.currentPeriod.nextStepShare==null?"—":s.currentPeriod.nextStepShare+"%","по критерию E1 за эту неделю"),
+        s.noContact ? kpi("Дозвон до ЛПР", s.total + " из " + s.attempts, "без разговора: " + s.noContact + ", в оценки не входят") : null
       ]));
       if (me.role !== "mgr") box.appendChild(moneyCard(s.money));
       box.appendChild(weeksChart(s.weeks));
