@@ -484,3 +484,11 @@ textarea.inp { resize: vertical; font: inherit; }
   .card, .kpi { background:#fff !important; color:#111 !important; box-shadow:none !important; break-inside:avoid; border:1px solid #bbb !important; }
   a { color:#111 !important; }
 }
+.quota-card { margin-top: 10px; padding: 10px; background: var(--nav-act); border: 1px solid var(--nav-line); border-radius: 10px; color: var(--nav-ink2); display: grid; gap: 6px; font-size: 12px; }
+.quota-card b { color: var(--nav-ink); font-size: 12.5px; }
+.quota-card.low { border-color: var(--acc); }
+.quota-date,.quota-caption { color: var(--nav-ink2); }
+.quota-track { height: 5px; border-radius: 8px; overflow: hidden; background: var(--nav-line); }
+.quota-track i { display: block; height: 100%; background: var(--acc); }
+.quota-warning { color: var(--acc); }
+.quota-manage { padding: 5px 0 0; border: 0; border-top: 1px solid var(--nav-line); background: transparent; color: var(--nav-ink); text-align: left; font: inherit; cursor: pointer; }

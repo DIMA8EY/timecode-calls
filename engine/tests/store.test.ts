@@ -59,6 +59,23 @@ describe("изоляция данных", () => {
   });
 });
 
+describe("лимит пробных тренировок", () => {
+  it("доступно 5 из 5 при нуле сохранённых разборов", async () => {
+    const u = await s.registerCompany("Trial 0", "Тест", "trial0@example.ru", "password123");
+    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 5, left: 5 });
+  });
+  it("после четырёх сохранённых разборов остаётся одна тренировка", async () => {
+    const u = await s.registerCompany("Trial 4", "Тест", "trial4@example.ru", "password123");
+    for (let i = 0; i < 4; i++) s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [] });
+    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 5, left: 1 });
+  });
+  it("после пяти сохранённых разборов лимит исчерпан", async () => {
+    const u = await s.registerCompany("Trial 5", "Тест", "trial5@example.ru", "password123");
+    for (let i = 0; i < 5; i++) s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [] });
+    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 5, left: 0 });
+  });
+});
+
 describe("управленческий аудит", () => {
   it("фильтрует недозвоны, ошибки и демо; агрегирует реальные звонки и закрытие", async () => {
     const o = await s.registerCompany("Аудит", "Оля", "audit@a.ru", "password123");
@@ -100,6 +117,28 @@ describe("управленческий аудит", () => {
     expect(a.ready).toBe(false); expect(a.calls).toBe(0); expect(a.duration).toBe(0);
     expect(a.averageScore).toBeNull(); expect(a.withoutNextStep).toBeNull();
     expect(a.potentialLoss).toBeNull(); expect(a.recommendations).toEqual([]);
+  });
+});
+
+describe("трекер проблем", () => {
+  it("фиксирует проблему, ограничивает РОПа назначением и автоматически сравнивает новые звонки", async () => {
+    const owner=await s.registerCompany("Проблемы","Оля","problems@a.ru","password123");
+    const rop=await s.addUser(owner.company_id,"РОП","problems-rop@a.ru","rop","password123");
+    const mgr=await s.addUser(owner.company_id,"Менеджер","problems-mgr@a.ru","mgr","password123");
+    const bad=[{code:"B1",verdict:"bad",quote:"плохой вопрос",at:2,why:"не выяснил"}];
+    for(let i=0;i<2;i++){const id=s.createCall(owner.company_id,owner.id,mgr.id,"bad.mp3");s.finishCall(id,{duration:60,score:40,lossAt:null,rejected:0,model:"test",mock:false,transcript:{duration:60,lines:[{at:2,who:"manager",text:"плохой вопрос"}]},findings:bad});}
+    const list=s.listProblems(owner); expect(list[0]!.code).toBe("B1");
+    const id=list[0]!.id as number;
+    expect(()=>s.updateProblem(rop,id,{status:"in_progress"})).toThrow();
+    s.updateProblem(owner,id,{ropId:rop.id,managerIds:[mgr.id],status:"assigned",comment:"Проверить вопросы"});
+    s.updateProblem(rop,id,{status:"waiting_recheck",recheckDays:1});
+    const recheck=s.db.prepare("SELECT id,created FROM problem_rechecks WHERE problem_id=?").get(id) as {id:number;created:number};
+    for(let i=0;i<5;i++){const call=s.createCall(owner.company_id,owner.id,mgr.id,"good.mp3");s.finishCall(call,{duration:60,score:80,lossAt:null,rejected:0,model:"test",mock:false,transcript:{duration:60,lines:[]},findings:[{code:"B1",verdict:"ok",quote:"задача?",at:2,why:"выяснил"}]});}
+    s.db.prepare("UPDATE calls SET created=? WHERE company_id=? AND filename='good.mp3'").run(recheck.created+1000,owner.company_id);
+    s.db.prepare("UPDATE problem_rechecks SET scheduled=? WHERE id=?").run(Date.now()-1,recheck.id);
+    expect(s.listProblems(owner)[0]!.status).toBe("improved");
+    expect(()=>s.listMyProblemTasks(owner)).toThrow();
+    expect(s.listMyProblemTasks(mgr)).toHaveLength(1);
   });
 });
 

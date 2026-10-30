@@ -127,6 +127,24 @@ export async function registerCompany(company: string, name: string, email: stri
 /* ---------- подтверждение почты ---------- */
 try { db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1'); } catch { /* колонка уже есть: прежние пользователи считаются подтверждёнными */ }
 db.exec('CREATE TABLE IF NOT EXISTS email_tokens (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL)');
+db.exec(`CREATE TABLE IF NOT EXISTS problems (
+ id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id), code TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'new', assigned_rop_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+ owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL, due_at INTEGER, comment TEXT NOT NULL DEFAULT '',
+ created INTEGER NOT NULL, updated INTEGER NOT NULL, UNIQUE(company_id,code));
+CREATE TABLE IF NOT EXISTS problem_managers (
+ problem_id INTEGER NOT NULL REFERENCES problems(id) ON DELETE CASCADE, manager_id INTEGER NOT NULL,
+ manager_name TEXT NOT NULL, PRIMARY KEY(problem_id,manager_id));
+CREATE TABLE IF NOT EXISTS problem_actions (
+ id INTEGER PRIMARY KEY, problem_id INTEGER NOT NULL REFERENCES problems(id) ON DELETE CASCADE,
+ actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL, actor_name TEXT NOT NULL, kind TEXT NOT NULL,
+ status TEXT, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS problem_rechecks (
+ id INTEGER PRIMARY KEY, problem_id INTEGER NOT NULL REFERENCES problems(id) ON DELETE CASCADE,
+ scheduled INTEGER NOT NULL, baseline_calls INTEGER NOT NULL, baseline_bad INTEGER NOT NULL,
+ result_calls INTEGER, result_bad INTEGER, verdict TEXT, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS problems_company ON problems(company_id,status,updated);
+`);
 const sha = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 export const VERIFY_TTL_MS = 48 * 3600 * 1000;
 export function isEmailVerified(userId: number): boolean {
@@ -499,16 +517,40 @@ export function purgeAudio(days = AUDIO_DAYS): number {
 const CALL_SELECT =`SELECT c.*, u.name AS manager_name FROM calls c LEFT JOIN users u ON u.id = c.manager_id`;
 
 /** Менеджер видит только свои звонки, руководитель и владелец — все в компании. */
-export function listCalls(user: User, offset = 0, limit = 500): Omit<CallRow, "transcript" | "findings">[] {
-  const mine = user.role === "mgr" ? " AND c.manager_id = ?" : "";
-  const args: number[] = user.role === "mgr" ? [user.company_id, user.id] : [user.company_id];
-  const rows = db.prepare(`${CALL_SELECT} WHERE c.company_id = ?${mine} ORDER BY c.created DESC LIMIT ? OFFSET ?`).all(...args, Math.min(Math.max(1, limit | 0), 500), Math.max(0, offset | 0)) as CallRow[];
+export type CallFilters = { manager?: number; status?: string; kind?: string; minScore?: number; maxScore?: number; minDuration?: number; maxDuration?: number; from?: number; to?: number; q?: string };
+function callWhere(user: User, f: CallFilters) {
+  const terms = ["c.company_id = ?"], args: (number | string)[] = [user.company_id];
+  if (user.role === "mgr") { terms.push("c.manager_id = ?"); args.push(user.id); }
+  else if (f.manager) { terms.push("c.manager_id = ?"); args.push(f.manager); }
+  if (f.status) { terms.push("c.status = ?"); args.push(f.status); }
+  if (f.kind) { terms.push("c.kind = ?"); args.push(f.kind); }
+  if (f.minScore != null) { terms.push("c.score >= ?"); args.push(f.minScore); }
+  if (f.maxScore != null) { terms.push("c.score <= ?"); args.push(f.maxScore); }
+  if (f.minDuration != null) { terms.push("c.duration >= ?"); args.push(f.minDuration); }
+  if (f.maxDuration != null) { terms.push("c.duration <= ?"); args.push(f.maxDuration); }
+  if (f.from != null) { terms.push("c.created >= ?"); args.push(f.from); }
+  if (f.to != null) { terms.push("c.created < ?"); args.push(f.to); }
+  if (f.q) { terms.push("(c.filename LIKE ? OR u.name LIKE ? OR c.transcript LIKE ?)"); const q = `%${f.q.slice(0, 100)}%`; args.push(q, q, q); }
+  return { where: terms.join(" AND "), args };
+}
+export function listCalls(user: User, offset = 0, limit = 50, filters: CallFilters = {}): Omit<CallRow, "transcript" | "findings">[] {
+  const { where, args } = callWhere(user, filters);
+  const rows = db.prepare(`${CALL_SELECT} WHERE ${where} ORDER BY c.created DESC LIMIT ? OFFSET ?`).all(...args, Math.min(Math.max(1, limit | 0), 100), Math.max(0, offset | 0)) as CallRow[];
   return rows.map(({ transcript: _t, findings: _f, ...rest }) => rest);
 }
-export function countCalls(user: User): number {
-  const mine = user.role === "mgr" ? " AND manager_id = ?" : "";
-  const args: number[] = user.role === "mgr" ? [user.company_id, user.id] : [user.company_id];
-  return Number((db.prepare(`SELECT COUNT(*) AS n FROM calls WHERE company_id = ?${mine}`).get(...args) as { n: number }).n);
+export function countCalls(user: User, filters: CallFilters = {}): number {
+  const { where, args } = callWhere(user, filters);
+  return Number((db.prepare(`SELECT COUNT(*) AS n FROM calls c LEFT JOIN users u ON u.id = c.manager_id WHERE ${where}`).get(...args) as { n: number }).n);
+}
+export function callsSummary(user:User,filters:CallFilters={}){
+  const {where,args}=callWhere(user,filters);
+  const rows=db.prepare(`SELECT c.score,c.loss_at,c.findings FROM calls c LEFT JOIN users u ON u.id=c.manager_id WHERE ${where} AND c.status='done' AND COALESCE(c.kind,'talk')='talk' AND c.mock=0`).all(...args) as {score:number|null;loss_at:number|null;findings:string|null}[];
+  let scored=0,totalScore=0,next=0,lost=0;
+  for(const row of rows){if(row.score!=null){scored++;totalScore+=row.score;}if(row.loss_at!=null)lost++;
+    const e=((safeParse(row.findings)??[]) as {code:string;verdict:string}[]).find(x=>x.code==="E1");if(e?.verdict==="ok")next++;
+  }
+  const avgCheck=getAvgCheck(user.company_id);
+  return {calls:rows.length,average:scored?Math.round(totalScore/scored):null,nextStepShare:rows.length?Math.round(next/rows.length*100):null,lostDeals:lost,potentialLoss:avgCheck?lost*avgCheck:null};
 }
 export function getCall(user: User, id: number) {
   const row = db.prepare(`${CALL_SELECT} WHERE c.id = ? AND c.company_id = ?`).get(id, user.company_id) as CallRow | undefined;
@@ -752,6 +794,111 @@ export function auditReport(user: User) {
     averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,
     topErrors:top, withoutNextStep:rows.length?Math.round(withoutStep/rows.length*100):null, withoutNextStepCalls:withoutStep,
     potentialLoss:avgCheck>0?lostCalls*avgCheck:null, lostCalls, avgCheck, recommendations};
+}
+
+/** Детерминированный список повторяющихся ошибок по сохранённым разметкам, без новых AI-запросов. */
+export function problemCandidates(user: User, days = 30) {
+  if (user.role === "mgr") throw new UserError("Нет доступа");
+  const since = now() - Math.max(1, Math.min(365, days)) * 86400000;
+  const rows = db.prepare(`SELECT c.id,c.manager_id,c.created,c.duration,c.loss_at,c.findings,u.name manager_name
+    FROM calls c LEFT JOIN users u ON u.id=c.manager_id
+    WHERE c.company_id=? AND c.status='done' AND COALESCE(c.kind,'talk')='talk' AND c.mock=0 AND c.created>=?
+    ORDER BY c.created DESC LIMIT 10000`).all(user.company_id, since) as
+    {id:number;manager_id:number|null;created:number;duration:number|null;loss_at:number|null;findings:string|null;manager_name:string|null}[];
+  const criteria = new Map(RUBRIC.map((x) => [x.code, x]));
+  const groups = new Map<string, { calls: Set<number>; managers: Map<number,string>; examples: {callId:number;created:number;manager:string;quote:string;at:number|null}[]; bad:number; loss:number }>();
+  for (const row of rows) for (const f of (safeParse(row.findings) ?? []) as {code:string;verdict:string;quote:string;at:number|null}[]) {
+    if (f.verdict !== "bad" || !criteria.has(f.code)) continue;
+    const g = groups.get(f.code) ?? {calls:new Set<number>(),managers:new Map<number,string>(),examples:[],bad:0,loss:0};
+    if (!g.calls.has(row.id)) { g.calls.add(row.id); g.bad++; if (row.loss_at != null) g.loss++; }
+    if (row.manager_id != null) g.managers.set(row.manager_id,row.manager_name ?? "Сотрудник удалён");
+    if (g.examples.length < 3 && f.quote) g.examples.push({callId:row.id,created:row.created,manager:row.manager_name ?? "Сотрудник удалён",quote:f.quote,at:f.at});
+    groups.set(f.code,g);
+  }
+  return [...groups.entries()].filter(([,g]) => g.calls.size >= 2).map(([code,g]) => {
+    const criterion=criteria.get(code)!; const share=rows.length ? g.calls.size / rows.length : 0;
+    return {code,title:criterion.title,description:`Критерий «${criterion.title}» не выполнен в повторяющихся разговорах.`,frequency:Math.round(share*100),calls:g.calls.size,sample:rows.length,managers:[...g.managers.values()],examples:g.examples,period:{from:since,to:now()},confidence:rows.length<5?"мало данных":"достаточно данных",status:"new",potentialLoss:getAvgCheck(user.company_id)>0?g.loss*getAvgCheck(user.company_id):null};
+  }).sort((a,b)=>(b.confidence==="достаточно данных"?1:0)-(a.confidence==="достаточно данных"?1:0)||b.frequency-a.frequency||(criteria.get(b.code)?.weight??0)-(criteria.get(a.code)?.weight??0)||b.managers.length-a.managers.length||b.calls-a.calls);
+}
+
+const PROBLEM_STATES = ["new","assigned","in_progress","action_done","waiting_recheck","improved","unchanged","worse","insufficient_data","closed"];
+export function listProblems(user: User) {
+  if (user.role === "mgr") throw new UserError("Нет доступа");
+  const live = problemCandidates(user);
+  for (const p of live) db.prepare("INSERT OR IGNORE INTO problems(company_id,code,created,updated) VALUES(?,?,?,?)").run(user.company_id,p.code,now(),now());
+  processDueProblemRechecks(user.company_id);
+  const records = db.prepare(`SELECT p.*,u.name assigned_rop_name FROM problems p LEFT JOIN users u ON u.id=p.assigned_rop_id WHERE p.company_id=? ORDER BY p.updated DESC`).all(user.company_id) as any[];
+  return records.map((p) => ({...live.find((x)=>x.code===p.code),...p,managers:db.prepare("SELECT manager_id id,manager_name name FROM problem_managers WHERE problem_id=? ORDER BY manager_name").all(p.id),history:db.prepare("SELECT actor_name,kind,status,note,created FROM problem_actions WHERE problem_id=? ORDER BY created DESC LIMIT 30").all(p.id),rechecks:db.prepare("SELECT * FROM problem_rechecks WHERE problem_id=? ORDER BY scheduled DESC LIMIT 10").all(p.id)}));
+}
+function processDueProblemRechecks(companyId:number){
+  const due=db.prepare(`SELECT r.id,r.problem_id,r.baseline_calls,r.baseline_bad,r.created,p.code FROM problem_rechecks r JOIN problems p ON p.id=r.problem_id WHERE p.company_id=? AND r.verdict IS NULL AND r.scheduled<=?`).all(companyId,now()) as {id:number;problem_id:number;baseline_calls:number;baseline_bad:number;created:number;code:string}[];
+  for(const r of due){
+    const managers=db.prepare("SELECT manager_id FROM problem_managers WHERE problem_id=?").all(r.problem_id) as {manager_id:number}[];
+    if(!managers.length) continue;
+    const ids=managers.map(x=>x.manager_id),marks=ids.map(()=>"?").join(",");
+    const rows=db.prepare(`SELECT findings FROM calls WHERE company_id=? AND manager_id IN (${marks}) AND status='done' AND COALESCE(kind,'talk')='talk' AND mock=0 AND duration>0 AND score IS NOT NULL AND created>?`).all(companyId,...ids,r.created) as {findings:string|null}[];
+    if(rows.length<5) continue;
+    let bad=0;
+    for(const row of rows){const fs=(safeParse(row.findings)??[]) as {code:string;verdict:string}[];if(fs.some(f=>f.code===r.code&&f.verdict==="bad"))bad++;}
+    const before=r.baseline_calls?r.baseline_bad/r.baseline_calls:0,after=bad/rows.length;
+    const verdict=after<before?"improved":after===before?"unchanged":"worse";
+    db.prepare("UPDATE problem_rechecks SET result_calls=?,result_bad=?,verdict=? WHERE id=?").run(rows.length,bad,verdict,r.id);
+    db.prepare("UPDATE problems SET status=?,updated=? WHERE id=?").run(verdict,now(),r.problem_id);
+    db.prepare("INSERT INTO problem_actions(problem_id,actor_id,actor_name,kind,status,note,created) VALUES(?,NULL,'Таймкод','recheck',?,?,?)").run(r.problem_id,verdict,`${r.baseline_bad}/${r.baseline_calls} → ${bad}/${rows.length}`,now());
+  }
+}
+export function listMyProblemTasks(user: User) {
+  if(user.role!=="mgr") throw new UserError("Нет доступа");
+  return db.prepare(`SELECT p.id,p.code,p.status,p.due_at,p.comment,p.updated,pm.manager_name
+    FROM problems p JOIN problem_managers pm ON pm.problem_id=p.id WHERE p.company_id=? AND pm.manager_id=? AND p.status!='closed' ORDER BY p.due_at IS NULL,p.due_at`)
+    .all(user.company_id,user.id).map((raw:any)=>{const live=problemCandidatesForManager(user,raw.code);return {...raw,title:live?.title??raw.code,required:live?.required??"Повторить навык по указанному критерию",example:live?.examples?.[0]??null};});
+}
+function problemCandidatesForManager(user:User,code:string){
+  const rows=db.prepare("SELECT findings FROM calls WHERE company_id=? AND manager_id=? AND status='done' AND COALESCE(kind,'talk')='talk' ORDER BY created DESC LIMIT 100").all(user.company_id,user.id) as {findings:string|null}[];
+  const crit=RUBRIC.find(x=>x.code===code); if(!crit)return null;
+  const example=rows.flatMap(x=>(safeParse(x.findings)??[]) as {code:string;verdict:string;quote:string;at:number|null}[]).find(x=>x.code===code&&x.verdict==="bad"&&x.quote);
+  return {title:crit.title,required:crit.looksFor,examples:example?[{quote:example.quote,at:example.at}]:[]};
+}
+export function completeMyProblemTask(user:User,id:number,note:string){
+  if(user.role!=="mgr") throw new UserError("Нет доступа");
+  const row=db.prepare(`SELECT p.id,p.status FROM problems p JOIN problem_managers pm ON pm.problem_id=p.id WHERE p.id=? AND p.company_id=? AND pm.manager_id=?`).get(id,user.company_id,user.id) as {id:number;status:string}|undefined;
+  if(!row) throw new UserError("Задача не найдена");
+  const name=user.name,stamp=now();
+  db.prepare("INSERT INTO problem_actions(problem_id,actor_id,actor_name,kind,status,note,created) VALUES(?,?,?,?,?,?,?)").run(id,user.id,name,"manager_completed",row.status,note.slice(0,500),stamp);
+  db.prepare("UPDATE problems SET updated=? WHERE id=?").run(stamp,id);
+}
+export function updateProblem(user: User, id: number, input: {status?:string;ropId?:number|null;dueAt?:number|null;comment?:string;managerIds?:number[];action?:string;recheckDays?:number}) {
+  const row=db.prepare("SELECT * FROM problems WHERE id=? AND company_id=?").get(id,user.company_id) as {id:number;code:string;status:string;assigned_rop_id:number|null}|undefined;
+  if (!row || user.role==="mgr") throw new UserError("Проблема не найдена");
+  if (user.role==="rop" && row.assigned_rop_id!==user.id) throw new UserError("Проблема не назначена вам");
+  if (input.ropId !== undefined) {
+    if (user.role!=="owner") throw new UserError("Нет прав назначить руководителя");
+    if (input.ropId!==null && !db.prepare("SELECT 1 FROM users WHERE id=? AND company_id=? AND role='rop'").get(input.ropId,user.company_id)) throw new UserError("РОП не найден");
+  }
+  if (input.status && !PROBLEM_STATES.includes(input.status)) throw new UserError("Неизвестный статус");
+  if(input.status==="waiting_recheck"&&!input.recheckDays) throw new UserError("Укажите срок перезамера в днях");
+  if(input.recheckDays&&!((input.managerIds?.length??0)>0||Number((db.prepare("SELECT COUNT(*) n FROM problem_managers WHERE problem_id=?").get(id) as {n:number}).n)>0)) throw new UserError("Сначала назначьте затронутых менеджеров для сравнимого перезамера");
+  const stamp=now(); const next=input.status??(input.ropId!==undefined?"assigned":row.status);
+  db.prepare("UPDATE problems SET status=?,assigned_rop_id=COALESCE(?,assigned_rop_id),due_at=COALESCE(?,due_at),comment=COALESCE(?,comment),updated=? WHERE id=? AND company_id=?")
+    .run(next,input.ropId??null,input.dueAt??null,input.comment?.slice(0,1000)??null,stamp,id,user.company_id);
+  if(input.managerIds){
+    db.prepare("DELETE FROM problem_managers WHERE problem_id=?").run(id);
+    const ins=db.prepare("INSERT INTO problem_managers(problem_id,manager_id,manager_name) SELECT ?,id,name FROM users WHERE id=? AND company_id=? AND role='mgr'");
+    for(const mid of [...new Set(input.managerIds)].slice(0,100)) ins.run(id,mid,user.company_id);
+  }
+  const who=db.prepare("SELECT name FROM users WHERE id=?").get(user.id) as {name:string}|undefined;
+  db.prepare("INSERT INTO problem_actions(problem_id,actor_id,actor_name,kind,status,note,created) VALUES(?,?,?,?,?,?,?)")
+    .run(id,user.id,who?.name??"Удалённый пользователь",input.action??(input.ropId!==undefined?"assigned":"status"),next,input.comment?.slice(0,1000)??"",stamp);
+  if(input.recheckDays){
+    const assigned=db.prepare("SELECT manager_id FROM problem_managers WHERE problem_id=?").all(id) as {manager_id:number}[];
+    if(!assigned.length) throw new UserError("Сначала назначьте затронутых менеджеров для сравнимого перезамера");
+    const mids=assigned.map(x=>x.manager_id), marks=mids.map(()=>"?").join(",");
+    const baseline=db.prepare(`SELECT findings FROM calls WHERE company_id=? AND manager_id IN (${marks}) AND status='done' AND COALESCE(kind,'talk')='talk' AND mock=0 AND duration>0 AND score IS NOT NULL`).all(user.company_id,...mids) as {findings:string|null}[];
+    const bad=baseline.filter(x=>((safeParse(x.findings)??[]) as {code:string;verdict:string}[]).some(f=>f.code===row.code&&f.verdict==='bad')).length;
+    db.prepare("INSERT INTO problem_rechecks(problem_id,scheduled,baseline_calls,baseline_bad,created) VALUES(?,?,?,?,?)").run(id,stamp+Math.max(1,Math.min(90,input.recheckDays))*86400000,baseline.length,bad,stamp);
+    db.prepare("UPDATE problems SET status='waiting_recheck',updated=? WHERE id=?").run(stamp,id);
+  }
+  return true;
 }
 
 /* ---------- аналитика: радар по этапам, воронка, длительность ---------- */

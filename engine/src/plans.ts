@@ -15,7 +15,7 @@ export const PLANS: Plan[] = [
 ];
 export const planById = (id: unknown): Plan | undefined => PLANS.find((p) => p.id === id);
 
-/** Пробный режим: 30 минут распознанного аудио, 3 звонка в тренажёре за всё время и до 10 сотрудников. */
-export const TRIAL = { minutes: 30, trainerCalls: 3, managers: 10 };
+/** Пробный режим: 30 минут распознанного аудио, 5 завершённых тренировок за всё время и до 10 сотрудников. */
+export const TRIAL = { minutes: 30, trainerCalls: 5, managers: 10 };
 /** Один платёж оплачивает 30 дней. */
 export const PERIOD_MS = 30 * 24 * 3600 * 1000;

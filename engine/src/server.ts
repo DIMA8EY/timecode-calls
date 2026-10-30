@@ -610,6 +610,21 @@ const server = http.createServer(async (req, res) => {
       if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");
       return send(res, 200, store.auditReport(user));
     }
+    if (req.method === "GET" && url === "/api/problems") {
+      if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");
+      return send(res, 200, { problems: store.listProblems(user) });
+    }
+    if (req.method === "GET" && url === "/api/my-problem-tasks") {
+      if(user.role!=="mgr") throw new HttpError(403,"Недостаточно прав");
+      return send(res,200,{tasks:store.listMyProblemTasks(user)});
+    }
+    const myProblemRoute=url.match(/^\/api\/my-problem-tasks\/(\d+)\/complete$/);
+    if(req.method==="POST"&&myProblemRoute){const body=await json<{note?:string}>(req);store.completeMyProblemTask(user,Number(myProblemRoute[1]),String(body.note??""));return send(res,200,{ok:true});}
+    const problemRoute = url.match(/^\/api\/problems\/(\d+)$/);
+    if (req.method === "POST" && problemRoute) {
+      try { store.updateProblem(user, Number(problemRoute[1]), await json<{status?:string;ropId?:number|null;dueAt?:number|null;comment?:string;managerIds?:number[];action?:string;recheckDays?:number}>(req)); return send(res,200,{ok:true}); }
+      catch(e) { if(e instanceof HttpError) throw e; throw new HttpError(400,userMsg(e,"Не удалось обновить проблему")); }
+    }
     if (req.method === "GET" && url === "/api/analytics") {
       const sp = new URL(req.url ?? "", "http://x").searchParams;
       const d = Number(sp.get("days")), mid = Number(sp.get("manager")) || null;
@@ -711,7 +726,22 @@ const server = http.createServer(async (req, res) => {
     }
 
     /* Звонки */
-    if (req.method === "GET" && url === "/api/calls") return send(res, 200, { calls: store.listCalls(user, Number(new URL(req.url || "", "http://x").searchParams.get("offset")) || 0), total: store.countCalls(user) });
+    if (req.method === "GET" && url === "/api/calls") {
+      const p = new URL(req.url || "", "http://x").searchParams;
+      const num = (k: string) => { const v = p.get(k); if (v == null || v === "") return undefined; const n = Number(v); return Number.isFinite(n) ? n : undefined; };
+      const filters: store.CallFilters = {
+        manager: user.role === "mgr" ? undefined : num("manager"), status: p.get("status") || undefined, kind: p.get("kind") || undefined,
+        minScore: num("minScore"), maxScore: num("maxScore"), minDuration: num("minDuration"), maxDuration: num("maxDuration"),
+        from: num("from"), to: num("to"), q: p.get("q")?.trim().slice(0, 100) || undefined,
+      };
+      const offset = Math.max(0, num("offset") || 0), limit = Math.min(100, Math.max(1, num("limit") || 50));
+      return send(res, 200, { calls: store.listCalls(user, offset, limit, filters), total: store.countCalls(user, filters), offset, limit });
+    }
+    if(req.method==="GET"&&url==="/api/calls/summary"){
+      const p=new URL(req.url||"","http://x").searchParams;
+      const num=(k:string)=>{const v=p.get(k);if(v==null||v==="")return undefined;const n=Number(v);return Number.isFinite(n)?n:undefined;};
+      return send(res,200,store.callsSummary(user,{manager:user.role==="mgr"?undefined:num("manager"),status:p.get("status")||undefined,kind:p.get("kind")||undefined,minScore:num("minScore"),maxScore:num("maxScore"),minDuration:num("minDuration"),maxDuration:num("maxDuration"),from:num("from"),to:num("to"),q:p.get("q")||undefined}));
+    }
     const callAudio = url.match(/^\/api\/calls\/(\d+)\/audio$/);
     if (callAudio && req.method === "GET") {
       const a = store.audioOf(user, Number(callAudio[1]));

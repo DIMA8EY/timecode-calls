@@ -274,4 +274,27 @@ describe("статика", () => {
     expect((await call("GET", "/api/nope")).status).toBe(401);
     expect((await call("POST", "/nope")).status).toBe(404);
   });
+  it("проблемы и менеджерские задачи ограничены компанией и назначением", async () => {
+    const owner=await signup("problem-owner@h.ru"),rop=await addStaff(owner,"rop","problem-rop@h.ru"),mgr=await addStaff(owner,"mgr","problem-mgr@h.ru"),otherOwner=await signup("problem-other@h.ru"),other=await addStaff(otherOwner,"mgr","problem-other-mgr@h.ru");
+    const problem=Number(store.db.prepare("INSERT INTO problems(company_id,code,created,updated,assigned_rop_id) VALUES(?,?,?,?,?)").run(store.userBySession(owner.cookie.split("=")[1]!)!.company_id,"B1",Date.now(),Date.now(),rop.id).lastInsertRowid);
+    store.db.prepare("INSERT INTO problem_managers(problem_id,manager_id,manager_name) VALUES(?,?,?)").run(problem,mgr.id,"Менеджер");
+    expect((await call("GET","/api/problems",{cookie:owner.cookie})).status).toBe(200);
+    expect((await call("GET","/api/problems",{cookie:rop.cookie})).status).toBe(200);
+    expect((await call("GET","/api/problems",{cookie:mgr.cookie})).status).toBe(403);
+    expect((await call("GET","/api/my-problem-tasks",{cookie:mgr.cookie})).json.tasks).toHaveLength(1);
+    const foreignTasks=await call("GET","/api/my-problem-tasks",{cookie:other.cookie}); expect(foreignTasks.status).toBe(200); expect(foreignTasks.json.tasks).toHaveLength(0);
+    expect((await call("POST",`/api/my-problem-tasks/${problem}/complete`,{cookie:mgr.cookie,body:{note:"Отработал вопрос"}})).status).toBe(200);
+    expect((await call("POST",`/api/problems/${problem}`,{cookie:rop.cookie,body:{status:"closed"}})).status).toBe(200);
+  });
+  it("тренажёр принимает запросы до пяти сохранённых разборов и блокирует прямой API на лимите", async () => {
+    const u0=await signup("trainer-zero@h.ru"),user0=store.userBySession(u0.cookie.split("=")[1]!)!;
+    expect((await call("POST","/api/trainer/reply",{cookie:u0.cookie,body:{history:[]}})).status).toBe(503);
+    const u4=await signup("trainer-four@h.ru"),user4=store.userBySession(u4.cookie.split("=")[1]!)!;
+    for(let i=0;i<4;i++) store.saveTraining(user4,{score:70,model:"test",transcript:[],findings:[]});
+    expect((await call("POST","/api/trainer/reply",{cookie:u4.cookie,body:{history:[]}})).status).toBe(503);
+    const u5=await signup("trainer-five@h.ru"),user5=store.userBySession(u5.cookie.split("=")[1]!)!;
+    for(let i=0;i<5;i++) store.saveTraining(user5,{score:70,model:"test",transcript:[],findings:[]});
+    const blocked=await call("POST","/api/trainer/reply",{cookie:u5.cookie,body:{history:[]}});
+    expect(blocked.status).toBe(403); expect(blocked.text).toContain("Пробных звонков");
+  });
 });
