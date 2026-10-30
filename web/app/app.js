@@ -270,10 +270,19 @@
     "Каждый звонок — тренировка. Даже тот, что закончился отказом."
   ];
   function thoughtOfDay() { return THOUGHTS[Math.floor(Date.now() / 86400000) % THOUGHTS.length]; }
+  function firstName(name) {
+    var parts = (name || "").trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 3) {
+      var patronymic = /(?:ович|евич|ич|овна|евна|ична)$/i;
+      if (patronymic.test(parts[2])) return parts[1]; // Фамилия Имя Отчество
+      if (patronymic.test(parts[1])) return parts[0]; // Имя Отчество Фамилия
+    }
+    return parts[0] || "";
+  }
   function greeting(name) {
     var hr = new Date().getHours();
     var part = hr < 5 ? "Доброй ночи" : hr < 12 ? "Доброе утро" : hr < 18 ? "Добрый день" : "Добрый вечер";
-    var first = (name || "").split(/\s+/)[0] || "";
+    var first = firstName(name);
     return part + (first ? ", " + first : "") + "!";
   }
   function greetingCard() {
