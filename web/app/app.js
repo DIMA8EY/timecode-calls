@@ -299,8 +299,8 @@
     if (!worstMgr || !worstCode) return null;
     return h("p", { class: "fcast" }, [
       h("b", {}, ["Главное сейчас: "]),
-      worstMgr.name + " чаще других не закрывает пункт «" + ruTitle(worstCode.code) + "»" + (worstCode.share ? " — так в " + worstCode.share + "% звонков" : "") + ". ",
-      h("span", {}, ["Средняя оценка " + worstMgr.name + " — " + worstMgr.score + " из 100 по " + worstMgr.calls + " звонкам."])
+      "В отделе чаще всего не выполняют пункт «" + ruTitle(worstCode.code) + "»" + (worstCode.share ? " — так в " + worstCode.share + "% звонков" : "") + ". ",
+      h("span", {}, ["Самая низкая средняя оценка у " + worstMgr.name + " — " + worstMgr.score + " из 100 по " + worstMgr.calls + " звонкам."])
     ]);
   }
   function forecastLine(weeks) {
@@ -485,7 +485,29 @@
     if (c.status === "processing") return h("span", { class: "tag warn" }, [h("span", { class: "spin" }), "обрабатывается"]);
     if (c.status === "error") return h("span", { class: "tag bad" }, ["ошибка"]);
     if (c.kind === "no_contact") return h("span", { class: "tag mute", title: NC_REASON[c.reason] || "" }, ["не дозвонился до ЛПР"]);
-    return c.score != null ? scoreTag(c.score) : null;
+    return c.status === "done" ? h("span", { class: "tag good" }, ["разобран"]) : null;
+  }
+  var STAGE_LABELS = { "Начало": "Установление контакта", "Потребность": "Потребность", "Презентация": "Решение", "Возражения": "Возражения", "Закрытие": "Следующий шаг" };
+  function stageSummary(criteria) {
+    var blocks = [];
+    (RUBRIC || []).forEach(function (criterion) { if (!blocks.some(function (x) { return x.key === criterion.block; })) blocks.push({ key: criterion.block, items: [] }); });
+    blocks.forEach(function (block) {
+      block.items = criteria.filter(function (finding) { var item = RUBRIC.filter(function (x) { return x.code === finding.code; })[0]; return item && item.block === block.key && finding.verdict !== "na"; });
+    });
+    return blocks.filter(function (block) { return block.items.length; }).map(function (block) {
+      var bad = block.items.filter(function (x) { return x.verdict === "bad"; }).length;
+      var warn = block.items.filter(function (x) { return x.verdict === "warn"; }).length;
+      var ok = block.items.filter(function (x) { return x.verdict === "ok"; }).length;
+      var names = block.items.map(function (x) { return ruTitle(x.code) + ": " + (x.verdict === "ok" ? "выполнено" : x.verdict === "warn" ? "частично" : "не выполнено"); }).join("; ");
+      return h("span", { class: "criterion " + (bad ? "bad" : warn ? "warn" : "ok"), title: names }, [STAGE_LABELS[block.key] || block.key, " ", ok + warn, "/", block.items.length]);
+    });
+  }
+  function callOutcome(c) {
+    if (c.kind === "no_contact") return "Не дозвонились до ЛПР";
+    if (c.status === "error") return "Разбор не выполнен";
+    if (c.status === "processing") return "Обрабатывается";
+    if (c.status === "done") return "Разговор состоялся";
+    return "—";
   }
   function scrCalls(r) {
     var periodBar = h("div", { class: "card" }), bar = h("div", { class: "toolbar" }), box = h("div", {}, [loading()]);
@@ -519,12 +541,12 @@
       var list = all;
       if (!list.length) { box.appendChild(h("div", { class: "card" }, [h("div", { class: "empty" }, ["По этим фильтрам звонков нет."])])); return; }
       var rows = list.map(function (c) {
-        var crit=(c.criteria||[]).map(function(f){return h("span",{class:"criterion "+(f.verdict==="ok"?"ok":f.verdict==="warn"?"warn":f.verdict==="bad"?"bad":"na"),title:ruTitle(f.code)},[f.code]);});
+        var crit=stageSummary(c.criteria||[]);
         var next=(c.criteria||[]).filter(function(f){return f.code==="E1";})[0];
         return h("tr", { onclick: function () { state.call = c.id; go("call"); }, style: c.kind === "no_contact" ? "opacity:.75" : "" }, [
           h("td", { class: "mono" }, [when(c.created)]),
           h("td", {}, [c.manager_name || "—"]),
-          h("td", {}, [c.filename, c.status === "error" && c.error ? h("div", { class: "sub2", style: "color:var(--bad)" }, [c.error]) : null, c.kind === "no_contact" ? h("div", { class: "sub2" }, [NC_REASON[c.reason] || ""]) : null]),
+          h("td", {}, [callOutcome(c), c.status === "error" && c.error ? h("div", { class: "sub2", style: "color:var(--bad)" }, [c.error]) : null, c.kind === "no_contact" ? h("div", { class: "sub2" }, [NC_REASON[c.reason] || ""]) : null]),
           h("td", { class: "mono" }, [c.duration != null ? mmss(c.duration) : "—"]),
           h("td", {}, [c.score!=null?scoreTag(c.score):"—"]),
           h("td", {class:"criteria-cell"}, crit.length?crit:"—"),
@@ -535,11 +557,11 @@
       });
       var mobileRows=list.map(function(c){return h("button",{class:"mobile-call",type:"button",onclick:function(){state.call=c.id;go("call");}},[
         h("b",{},[c.manager_name||"Менеджер не указан"]),h("span",{},[when(c.created)+" · "+(c.duration!=null?mmss(c.duration):"—")]),
-        h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{},[c.loss_at!=null?"Момент потери "+mmss(c.loss_at):"Момент потери не отмечен"]),h("span",{},[c.filename])
+        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{},[c.loss_at!=null?"Момент потери "+mmss(c.loss_at):"Момент потери не отмечен"])
       ]);});
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [
         h("table", { style: "min-width:1080px" }, [
-          h("thead", {}, [h("tr", {}, ["Когда", "Менеджер", "Запись", "Длит.", "Оценка", "Этапы карты", "Момент потери", "Следующий шаг", "Результат"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("thead", {}, [h("tr", {}, ["Когда", "Менеджер", "Исход звонка", "Длительность", "Оценка", "Этапы разговора", "Момент потери", "Следующий шаг", "Статус разбора"].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, rows)
         ])
       ]),h("div",{class:"mobile-calls"},mobileRows)]));
@@ -663,7 +685,7 @@
       var c = d.call; box.innerHTML = "";
       box.appendChild(h("div", { style: "display:flex;gap:9px;align-items:center;flex-wrap:wrap" }, [
         h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("calls"); } }, ["← К списку"]),
-        h("b", { style: "font-size:16px" }, [c.filename]),
+        h("b", { style: "font-size:16px" }, ["Звонок от " + when(c.created)]),
         h("span", { class: "tag mute" }, [c.manager_name || "менеджер не указан"]),
         h("span", { class: "tag mute mono" }, [when(c.created)]),
         c.mock ? h("span", { class: "tag warn" }, ["расшифровка тестовая (mock)"]) : null,

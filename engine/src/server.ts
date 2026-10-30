@@ -771,7 +771,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/api/calls") {
       let name = "call.mp3";
       try { name = decodeURIComponent(String(req.headers["x-filename"] || "call.mp3")).slice(0, 200) || "call.mp3"; } catch { /* битое имя файла — берём запасное */ }
-      let managerId: number | null = user.role === "mgr" ? user.id : null;
+      let managerId: number | null = user.role === "mgr" || user.role === "owner" ? user.id : null;
       const wanted = Number(req.headers["x-manager-id"] || 0);
       if (canManage && wanted) {
         if (!Number.isInteger(wanted) || wanted < 1 || !store.managerBelongs(user.company_id, wanted)) throw new HttpError(400, "Менеджер не найден");

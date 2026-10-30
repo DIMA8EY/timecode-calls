@@ -104,6 +104,17 @@ describe("момент потери", () => {
   it("нет тяжёлых провалов — нет момента", () => {
     expect(lossMoment([{ code: "A1", verdict: "bad", quote: "", at: 0, why: "" }], t)).toBeNull();
   });
+
+  it("не ставит момент на нулевой секунде", () => {
+    expect(lossMoment([{ code: "B1", verdict: "bad", quote: "", at: 0, why: "" }], t)).toBeNull();
+  });
+
+  it("не помечает потерей разговор с назначенным следующим шагом", () => {
+    expect(lossMoment([
+      { code: "B1", verdict: "bad", quote: "", at: 8, why: "" },
+      { code: "E1", verdict: "ok", quote: "созвонимся завтра", at: 37, why: "" },
+    ], t)).toBeNull();
+  });
 });
 
 describe("отчёт", () => {

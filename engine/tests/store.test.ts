@@ -46,6 +46,18 @@ describe("счётчик пробных разборов", () => {
   });
 });
 
+describe("привязка звонков к загрузившему владельцу", () => {
+  it("показывает владельца для старых звонков без manager_id и учитывает его в сводке", async () => {
+    const owner = await s.registerCompany("Владелец без менеджера", "Дмитрий", "owner-fallback@example.ru", "password123");
+    const id = s.createCall(owner.company_id, owner.id, null, "legacy.mp3");
+    s.finishCall(id, { duration: 60, score: 73, lossAt: null, rejected: 0, model: "test", mock: false, transcript: {}, findings: [] });
+    expect(s.listCalls(owner)[0]?.manager_name).toBe("Дмитрий");
+    expect(s.listCalls(owner, 0, 50, { manager: owner.id })).toHaveLength(1);
+    expect(s.countCalls(owner, { manager: owner.id })).toBe(1);
+    expect(s.stats(owner).managers).toEqual([{ id: owner.id, name: "Дмитрий", calls: 1, score: 73 }]);
+  });
+});
+
 describe("изоляция данных", () => {
   it("менеджер видит только свои звонки, чужая компания — ничего", async () => {
     const owner = (await s.login("anna@alfa.ru", "password123"))!;

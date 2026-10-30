@@ -468,6 +468,9 @@ export const MIGRATIONS: string[][] = [
   [ // 5: возможность продолжить незавершённый платёж
     "ALTER TABLE payments ADD COLUMN confirmation_url TEXT",
   ],
+  [ // 6: удалить ложные отметки потери на нулевой секунде
+    "UPDATE calls SET loss_at = NULL WHERE loss_at <= 0",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -517,14 +520,14 @@ export function purgeAudio(days = AUDIO_DAYS): number {
   return rows.length;
 }
 
-const CALL_SELECT =`SELECT c.*, u.name AS manager_name FROM calls c LEFT JOIN users u ON u.id = c.manager_id`;
+const CALL_SELECT =`SELECT c.*, COALESCE(u.name, CASE WHEN uploader.role = 'owner' THEN uploader.name END) AS manager_name FROM calls c LEFT JOIN users u ON u.id = c.manager_id LEFT JOIN users uploader ON uploader.id = c.uploaded_by`;
 
 /** Менеджер видит только свои звонки, руководитель и владелец — все в компании. */
 export type CallFilters = { manager?: number; status?: string; kind?: string; excludeNoContact?: boolean; minScore?: number; maxScore?: number; minDuration?: number; maxDuration?: number; from?: number; to?: number; q?: string };
 function callWhere(user: User, f: CallFilters) {
   const terms = ["c.company_id = ?"], args: (number | string)[] = [user.company_id];
   if (user.role === "mgr") { terms.push("c.manager_id = ?"); args.push(user.id); }
-  else if (f.manager) { terms.push("c.manager_id = ?"); args.push(f.manager); }
+  else if (f.manager) { terms.push("COALESCE(c.manager_id, CASE WHEN uploader.role='owner' THEN c.uploaded_by END) = ?"); args.push(f.manager); }
   if (f.status) { terms.push("c.status = ?"); args.push(f.status); }
   if (f.kind) { terms.push("c.kind = ?"); args.push(f.kind); }
   if (f.excludeNoContact) terms.push("COALESCE(c.kind,'talk') != 'no_contact'");
@@ -534,7 +537,7 @@ function callWhere(user: User, f: CallFilters) {
   if (f.maxDuration != null) { terms.push("c.duration <= ?"); args.push(f.maxDuration); }
   if (f.from != null) { terms.push("c.created >= ?"); args.push(f.from); }
   if (f.to != null) { terms.push("c.created < ?"); args.push(f.to); }
-  if (f.q) { terms.push("(c.filename LIKE ? OR u.name LIKE ? OR c.transcript LIKE ?)"); const q = `%${f.q.slice(0, 100)}%`; args.push(q, q, q); }
+  if (f.q) { terms.push("(c.filename LIKE ? OR u.name LIKE ? OR uploader.name LIKE ? OR c.transcript LIKE ?)"); const q = `%${f.q.slice(0, 100)}%`; args.push(q, q, q, q); }
   return { where: terms.join(" AND "), args };
 }
 export function listCalls(user: User, offset = 0, limit = 50, filters: CallFilters = {}): (Omit<CallRow, "transcript" | "findings"> & {criteria:{code:string;verdict:string}[]})[] {
@@ -544,7 +547,7 @@ export function listCalls(user: User, offset = 0, limit = 50, filters: CallFilte
 }
 export function countCalls(user: User, filters: CallFilters = {}): number {
   const { where, args } = callWhere(user, filters);
-  return Number((db.prepare(`SELECT COUNT(*) AS n FROM calls c LEFT JOIN users u ON u.id = c.manager_id WHERE ${where}`).get(...args) as { n: number }).n);
+  return Number((db.prepare(`SELECT COUNT(*) AS n FROM calls c LEFT JOIN users u ON u.id = c.manager_id LEFT JOIN users uploader ON uploader.id = c.uploaded_by WHERE ${where}`).get(...args) as { n: number }).n);
 }
 export function completedRealCallCount(companyId: number): number {
   return Number((db.prepare("SELECT COUNT(*) n FROM calls WHERE company_id=? AND status='done' AND COALESCE(kind,'talk')='talk' AND mock=0 AND score IS NOT NULL").get(companyId) as { n: number }).n);
@@ -695,7 +698,9 @@ export function stats(user: User) {
   const mine = user.role === "mgr" ? " AND manager_id = ?" : "";
   const args: number[] = user.role === "mgr" ? [user.company_id, user.id] : [user.company_id];
   const done = db.prepare(
-    `SELECT id, manager_id, created, score, loss_at, findings FROM calls WHERE company_id = ?${mine} AND status='done' AND COALESCE(kind,'talk') = 'talk' ORDER BY created DESC LIMIT 5000`
+    `SELECT c.id, COALESCE(c.manager_id, CASE WHEN uploader.role='owner' THEN c.uploaded_by END) AS manager_id,
+      c.created, c.score, c.loss_at, c.findings FROM calls c LEFT JOIN users uploader ON uploader.id=c.uploaded_by
+      WHERE c.company_id = ?${mine} AND c.status='done' AND COALESCE(c.kind,'talk') = 'talk' ORDER BY c.created DESC LIMIT 5000`
   ).all(...args) as { id: number; manager_id: number | null; created: number; score: number; loss_at: number | null; findings: string }[];
 
   const total = done.length;

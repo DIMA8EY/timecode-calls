@@ -56,8 +56,11 @@ export function assertComplete(s: Scored): void {
  * Это эвристика по весу, а не вывод модели: её легко объяснить клиенту.
  */
 export function lossMoment(findings: Finding[], t: Transcript): number | null {
+  // A confirmed next step means this call did not end in a loss. Timestamp 0
+  // on a missing-item finding is a model placeholder, not a located event.
+  if (findings.some((f) => f.code === "E1" && f.verdict === "ok")) return null;
   const heavy = findings
-    .filter((f) => f.verdict === "bad" && f.at != null && (byCode.get(f.code)?.weight ?? 0) >= 8)
+    .filter((f) => f.verdict === "bad" && f.at != null && f.at > 0 && (byCode.get(f.code)?.weight ?? 0) >= 8)
     .sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
   const first = heavy[0];
   if (!first || first.at == null) return null;
