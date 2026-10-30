@@ -321,6 +321,16 @@ function notifyRegistration(company: string, name: string, email: string) {
   const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
   const f = (v: string) => esc(String(v).slice(0, 120));
   notifyTelegram(`<b>Новая регистрация</b>\nКомпания: ${f(company)}\nИмя: ${f(name)}\nEmail: ${f(email)}\nВремя: ${time}`);
+  void notifyOwner("Новая регистрация в Таймкоде", `Компания: ${company}\nОснователь: ${name}\nEmail: ${email}\nВремя: ${time}`);
+}
+async function notifyOwner(subject: string, body: string) {
+  const to = operator().email || "dimasu2008@mail.ru";
+  try { await sendMail(to, subject, body); }
+  catch (e) { console.error("owner notification mail error:", e instanceof Error ? e.message : e); }
+}
+function notifyLead(lead: { name: string; contact: string; company: string; teamSize: string; note: string }) {
+  const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
+  void notifyOwner("Новая заявка на Таймкод", `Имя: ${lead.name}\nКонтакт: ${lead.contact}\nКомпания: ${lead.company || "—"}\nМенеджеров: ${lead.teamSize || "—"}\nКомментарий: ${lead.note || "—"}\nВремя: ${time}`);
 }
 
 let fontCss = "";
@@ -536,8 +546,10 @@ const server = http.createServer(async (req, res) => {
       const b = await json<{ name: string; contact: string; company: string; teamSize: string; note: string; consent: boolean; website?: string }>(req);
       if (b.website) return send(res, 200, { ok: true }); // скрытое поле для ботов: люди его не видят
       if (!b.consent) throw new HttpError(400, "Нужно согласие на обработку персональных данных");
-      try { store.addLead({ name: String(b.name || ""), contact: String(b.contact || ""), company: String(b.company || ""), teamSize: String(b.teamSize || ""), note: String(b.note || "") }); }
+      const lead = { name: String(b.name || ""), contact: String(b.contact || ""), company: String(b.company || ""), teamSize: String(b.teamSize || ""), note: String(b.note || "") };
+      try { store.addLead(lead); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить")); }
+      notifyLead(lead);
       return send(res, 200, { ok: true });
     }
 
