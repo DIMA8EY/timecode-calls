@@ -490,6 +490,7 @@ textarea.inp { resize: vertical; font: inherit; }
 .trial-notice, .payment-notice { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:0 0 14px; padding:13px 16px; border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); }
 .trial-notice { border-color:var(--nav-line); }
 .payment-notice { border-color:var(--acc); background:color-mix(in srgb, var(--acc) 8%, var(--card)); }
+.payment-notice > span { margin-right:auto; }
 .payment-notice .btn { text-decoration:none; white-space:nowrap; }
 .payment-notice-close { flex:0 0 auto; display:grid; place-items:center; width:32px; height:32px; padding:0; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--ink2); font:inherit; font-size:22px; line-height:1; cursor:pointer; }
 .payment-notice-close:hover { border-color:var(--acc); color:var(--ink); }
