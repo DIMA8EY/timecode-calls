@@ -60,7 +60,9 @@ export async function createCheckout(user: User, planId: string, returnUrl: stri
   const p = await yk("POST", "/payments", body);
   const url = p.confirmation?.confirmation_url;
   if (!p.id || !url) throw new Error("ЮKassa не вернула ссылку на оплату");
-  store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created) VALUES (?, ?, ?, ?, 'pending', ?)").run(p.id, user.company_id, plan.id, plan.price, Date.now());
+  try { if (new URL(url).protocol !== "https:") throw new Error(); }
+  catch { throw new Error("ЮKassa вернула некорректную ссылку на оплату"); }
+  store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created, confirmation_url) VALUES (?, ?, ?, ?, 'pending', ?, ?)").run(p.id, user.company_id, plan.id, plan.price, Date.now(), url);
   return { id: p.id, url };
 }
 
@@ -72,6 +74,9 @@ export async function syncPayment(id: string): Promise<string> {
   if (!row) return "unknown";
   if (row.status === "paid" || row.status === "canceled") return row.status;
   const p = await yk("GET", "/payments/" + encodeURIComponent(id));
+  const confirmationUrl = p.confirmation?.confirmation_url;
+  if (p.status === "pending" && confirmationUrl && /^https:\/\//i.test(confirmationUrl))
+    store.db.prepare("UPDATE payments SET confirmation_url=? WHERE id=? AND status='pending'").run(confirmationUrl, id);
   if (p.status === "succeeded" && p.paid) {
     const sum = Math.round(Number(p.amount?.value) * 100), want = row.amount * 100;
     if (p.amount?.currency !== "RUB" || sum !== want) {
@@ -110,4 +115,13 @@ export async function handleWebhook(body: unknown): Promise<void> {
 
 export function listPayments(companyId: number) {
   return store.db.prepare("SELECT id, plan, amount, status, created, paid_at FROM payments WHERE company_id = ? ORDER BY created DESC LIMIT 20").all(companyId);
+}
+
+/** Текущий незавершённый платёж для уведомления владельца компании. */
+export function pendingPayment(companyId: number) {
+  const row = store.db.prepare("SELECT id, plan, amount, created, confirmation_url AS confirmationUrl FROM payments WHERE company_id=? AND status='pending' ORDER BY created DESC LIMIT 1")
+    .get(companyId) as {id:string;plan:string;amount:number;created:number;confirmationUrl:string|null}|undefined;
+  if (!row) return null;
+  const confirmationUrl = row.confirmationUrl && /^https:\/\//i.test(row.confirmationUrl) ? row.confirmationUrl : null;
+  return { ...row, planName: planById(row.plan)?.name ?? row.plan, confirmationUrl };
 }

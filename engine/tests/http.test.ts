@@ -72,6 +72,17 @@ describe("вход и CSRF", () => {
     expect((await call("GET", "/api/me", { cookie: u.cookie })).status).toBe(200);
     expect((await call("POST", "/api/auth/login", { body: { email: "login@h.ru", password: "wrong-pass" } })).status).toBe(401);
   });
+  it("показывает владельцу незавершённый платёж, не раскрывая его РОПу и менеджеру", async () => {
+    const owner = await signup("pending-notice@h.ru"), rop = await addStaff(owner,"rop","pending-notice-rop@h.ru"), mgr = await addStaff(owner,"mgr","pending-notice-mgr@h.ru");
+    const companyId = (store.db.prepare("SELECT company_id FROM users WHERE id=?").get(owner.id) as {company_id:number}).company_id;
+    store.db.prepare("INSERT INTO payments (id,company_id,plan,amount,status,created,confirmation_url) VALUES (?,?,?,?,?,?,?)")
+      .run("pending-notice-payment",companyId,"start",30000,"pending",Date.now(),"https://yoomoney.ru/checkout/test");
+    const ownerMe = await call("GET","/api/me",{cookie:owner.cookie}), ropMe = await call("GET","/api/me",{cookie:rop.cookie}), mgrMe = await call("GET","/api/me",{cookie:mgr.cookie});
+    expect(ownerMe.json.pendingPayment).toMatchObject({id:"pending-notice-payment",planName:"Старт",confirmationUrl:"https://yoomoney.ru/checkout/test"});
+    expect(ropMe.json.pendingPayment).toBeNull(); expect(mgrMe.json.pendingPayment).toBeNull();
+    expect(typeof ownerMe.json.trialCallCount).toBe("number"); expect(typeof ropMe.json.trialCallCount).toBe("number");
+    expect(mgrMe.json.trialCallCount).toBeNull();
+  });
   it("выход гасит сессию", async () => {
     const u = await signup("logout@h.ru");
     await call("POST", "/api/auth/logout", { cookie: u.cookie });

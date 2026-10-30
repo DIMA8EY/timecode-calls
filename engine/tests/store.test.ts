@@ -33,6 +33,19 @@ describe("регистрация и вход", () => {
   });
 });
 
+describe("счётчик пробных разборов", () => {
+  it("считает только сохранённые реальные звонки с оценкой", async () => {
+    const owner=await s.registerCompany("Лимит звонков","Тест","trial-calls-count@example.ru","password123");
+    const real=s.createCall(owner.company_id,owner.id,null,"real.mp3");
+    s.finishCall(real,{duration:60,score:75,lossAt:null,rejected:0,model:"test",mock:false,transcript:{},findings:[]});
+    const mock=s.createCall(owner.company_id,owner.id,null,"mock.mp3");
+    s.finishCall(mock,{duration:60,score:90,lossAt:null,rejected:0,model:"test",mock:true,transcript:{},findings:[]});
+    const noContact=s.createCall(owner.company_id,owner.id,null,"no-contact.mp3");
+    s.finishCall(noContact,{duration:60,score:0,lossAt:null,rejected:0,model:"test",mock:false,transcript:{},findings:[],kind:"no_contact"});
+    expect(s.completedRealCallCount(owner.company_id)).toBe(1);
+  });
+});
+
 describe("изоляция данных", () => {
   it("менеджер видит только свои звонки, чужая компания — ничего", async () => {
     const owner = (await s.login("anna@alfa.ru", "password123"))!;

@@ -11,7 +11,7 @@
       else if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), attrs[k]);
       else if (attrs[k] != null && attrs[k] !== false) e.setAttribute(k, attrs[k]);
     }
-    (kids || []).forEach(function (c) { if (c != null && c !== false) e.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c); });
+    (Array.isArray(kids) ? kids : kids == null ? [] : [kids]).forEach(function (c) { if (c != null && c !== false) e.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c); });
     return e;
   }
   function mmss(s) { s = Math.round(s || 0); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
@@ -145,6 +145,9 @@
     rub: "M5 4h14M5 10h14M5 16h9",
     train: "M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z",
     ana: "M4 20V10M10 20V4M16 20v-7M22 20V8",
+    report: "M6 3h9l4 4v14H6a2 2 0 01-2-2V5a2 2 0 012-2zm8 1v4h4M8 12h8M8 16h8",
+    problem: "M12 3 2.8 20h18.4L12 3zm0 6v5m0 3h.01",
+    tasks: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
     rank: "M8 21h8M12 17v4M7 4h10v5a5 5 0 01-10 0V4zM17 5h3v2a3 3 0 01-3 3M7 5H4v2a3 3 0 003 3",
     link: "M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3A4 4 0 0010 18.7l1-1",
     pay: "M3 7h18v10H3zM3 11h18M7 15h3",
@@ -157,10 +160,10 @@
     { k: "calls", t: "Мои звонки", i: "calls", r: ["mgr"] },
     { k: "upload", t: "Загрузить", i: "up", r: ["rop", "mgr"] },
     { k: "train", t: "Тренажёр", i: "train", r: ["rop", "mgr"] },
-    { k: "mytasks", t: "Мои задачи", i: "ana", r: ["mgr"] },
+    { k: "mytasks", t: "Мои задачи", i: "tasks", r: ["mgr"] },
     { k: "analytics", t: "Аналитика", i: "ana", r: ["owner", "rop", "mgr"] },
-    { k: "audit", t: "Аудит 30 минут", i: "ana", r: ["owner", "rop"] },
-    { k: "problems", t: "Проблемы", i: "ana", r: ["owner", "rop"] },
+    { k: "audit", t: "Отчёт по звонкам", i: "report", r: ["owner", "rop"] },
+    { k: "problems", t: "Проблемы", i: "problem", r: ["owner", "rop"] },
     { k: "rank", t: "Рейтинг", i: "rank", r: ["owner", "rop", "mgr"] },
     { k: "team", t: "Команда", i: "team", r: ["owner", "rop"] },
     { k: "rubric", t: "Оценочная карта", i: "rub", r: ["owner", "rop"] },
@@ -168,7 +171,7 @@
     { k: "plans", t: "Тарифы", i: "pay", r: ["owner"] },
     { k: "settings", t: "Настройки", i: "set", r: ["owner", "rop", "mgr"] }
   ];
-  var TITLES = { dash: "Дашборд", calls: "Звонки", call: "Разбор звонка", upload: "Загрузить записи", train: "Тренажёр", mytasks: "Мои задачи", rank: "Рейтинг менеджеров", analytics: "Аналитика", audit: "Аудит 30 минут", problems: "Проблемы", team: "Команда", rubric: "Оценочная карта", settings: "Настройки", plans: "Тарифы", integr: "Интеграции", admin: "Админ-панель" };
+  var TITLES = { dash: "Дашборд", calls: "Звонки", call: "Разбор звонка", upload: "Загрузить записи", train: "Тренажёр", mytasks: "Мои задачи", rank: "Рейтинг менеджеров", analytics: "Аналитика", audit: "Отчёт по звонкам", problems: "Проблемы", team: "Команда", rubric: "Оценочная карта", settings: "Настройки", plans: "Тарифы", integr: "Интеграции", admin: "Админ-панель" };
   var pollTimer = null;
   var leaveHook = null; // уход с экрана тренажёра: гасим микрофон, голос и запросы звонка
   function buildNav() {
@@ -190,17 +193,27 @@
     var p = info.plan;
     var expired = !!(p.until && p.until <= Date.now());
     var usedPct = p.limit > 0 ? Math.max(0, Math.min(100, p.used / p.limit * 100)) : 0;
-    var low = p.left < p.limit * 0.1;
+    var low = p.left <= p.limit * 0.1;
     var card = h("div", { class: "quota-card" + (low ? " low" : "") }, [
       h("b", {}, [expired ? "Тариф закончился" : (p.trial ? "Пробный период" : "Тариф «" + p.name + "»")]),
       !p.trial && p.until ? h("span", { class: "quota-date" }, ["до " + new Date(p.until).toLocaleDateString("ru-RU", { day: "numeric", month: "long" })]) : null,
       h("div", { class: "quota-track" }, [h("i", { style: "width:" + usedPct + "%" })]),
       h("span", { class: "quota-caption" }, ["Осталось " + p.left + " из " + p.limit + " минут"]),
       p.trial ? h("span", { class: "quota-caption" }, ["Тренажёр: осталось " + info.trainerQuota.left + " из " + info.trainerQuota.limit + " звонков"]) : null,
-      low && !expired ? h("span", { class: "quota-warning" }, ["Осталось менее 10% минут"]) : null,
+      low && !expired ? h("span", { class: "quota-warning" }, ["Осталось не более 10% минут"]) : null,
       me.role === "owner" ? h("button", { class: "quota-manage", type: "button", onclick: function () { go("plans"); } }, ["Управление тарифом"]) : null
     ]);
     quota.appendChild(card);
+  }
+  function trialNotice() {
+    if (!info || !info.plan || !info.plan.trial || (info.trialCallCount || 0) < 10 || me.role === "mgr") return null;
+    return h("div", { class: "trial-notice" }, [h("span", {}, ["Вы разобрали " + info.trialCallCount + " звонков. В пробном периоде осталось " + info.plan.left + " минут."]), h("button", { type: "button", class: "lnk", onclick: function () { go("plans"); } }, ["Тарифы"])]);
+  }
+  function paymentNotice() {
+    var p = info && info.pendingPayment;
+    if (!p || me.role !== "owner") return null;
+    var resume = p.confirmationUrl && /^https:\/\//i.test(p.confirmationUrl);
+    return h("div", { class: "payment-notice" }, [h("span", {}, ["Платёж за тариф «" + p.planName + "» ожидает оплаты. Завершите оплату, чтобы подключить тариф."]), resume ? h("a", { class: "btn sm", href: p.confirmationUrl, target: "_blank", rel: "noopener noreferrer" }, ["Продолжить оплату"]) : h("button", { class: "btn sm", type: "button", onclick: function () { go("plans"); } }, ["Тарифы"])]);
   }
   function verifyBanner() {
     var msg = h("span", { class: "sub2" }, ["Мы отправили письмо со ссылкой на " + me.email + ". Пока почта не подтверждена, загрузка звонков недоступна."]);
@@ -219,6 +232,8 @@
     $("#ttl").textContent = k === "calls" && me.role === "mgr" ? "Мои звонки" : TITLES[k];
     var r = $("#screens"); r.innerHTML = "";
     if (info && info.verified === false) r.appendChild(verifyBanner());
+    var notice = paymentNotice() || (k === "dash" || k === "plans" ? trialNotice() : null);
+    if (notice) r.appendChild(notice);
     ({ dash: scrDash, calls: scrCalls, call: scrCall, upload: scrUpload, train: scrTrain, mytasks: scrMyTasks, rank: scrRank, analytics: scrAnalytics, audit: scrAudit, problems: scrProblems, team: scrTeam, rubric: scrRubric, settings: scrSettings, plans: scrPlans, integr: scrIntegr, admin: scrAdmin }[k])(r);
     window.scrollTo({ top: 0 });
   }
@@ -311,7 +326,7 @@
       box.appendChild(greetingCard());
       box.appendChild(quickActions());
       if (me.role !== "mgr") {
-        box.appendChild(h("button", { class: "btn", type: "button", style: "width:100%;font-size:17px;padding:16px", onclick: function () { go("audit"); } }, ["Открыть управленческий отчёт · Аудит 30 минут"]));
+        box.appendChild(h("button", { class: "btn", type: "button", style: "width:100%;font-size:17px;padding:16px", onclick: function () { go("audit"); } }, ["Открыть отчёт по звонкам"]));
         var problemSummary=h("div",{class:"card p"},[loading()]);box.appendChild(problemSummary);
         api("/api/problems").then(function(d){if(state.screen!=="dash")return;var ps=(d.problems||[]).filter(function(x){return x.status!=="closed";});problemSummary.innerHTML="";
           problemSummary.appendChild(h("div",{class:"ch"},[h("h2",{},["Проблемы отдела"]),h("span",{class:"tag "+(ps.length?"warn":"mute")},[ps.length+" активных"])]));
@@ -349,7 +364,7 @@
     api("/api/audit").then(function(a){
       box.innerHTML="";
       box.appendChild(h("div",{style:"display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"},[
-        h("div",{},[h("h2",{},["Аудит 30 минут"]),h("p",{class:"sub2"},["Завершённые реальные разговоры компании с разбором. Тренировки, демо, ошибки и недозвоны исключены."])]),
+        h("div",{},[h("h2",{},["Отчёт по звонкам"]),h("p",{class:"sub2"},["Завершённые реальные разговоры компании с разбором. Тренировки, демо, ошибки и недозвоны исключены."])]),
         h("button",{class:"btn",type:"button",onclick:function(){window.print();}},["Сохранить в PDF"])
       ]));
       if(a.periodFrom!=null&&a.periodTo!=null) box.appendChild(h("p",{class:"sub2"},["Период выбранных звонков: "+new Date(a.periodFrom).toLocaleDateString("ru-RU")+" — "+new Date(a.periodTo).toLocaleDateString("ru-RU")+". Объём выборки: "+mmss(a.duration)+" из 30:00." ]));
@@ -1649,7 +1664,7 @@
 
       // текущий план
       var planName = q.id ? ("«" + (q.name || q.id) + "»") : "пробный";
-      var hint = q.trial ? (q.left <= 30 ? "Пробные минуты почти закончились. Выберите тариф, чтобы продолжить." : "Тренажёр и рейтинг работают без ограничений, пробный лимит считает только минуты загруженных звонков.")
+      var hint = q.trial ? (q.left <= q.limit * 0.1 ? "Пробные минуты почти закончились. Выберите тариф, чтобы продолжить." : (info.trialCallCount || 0) >= 10 ? "Вы разобрали " + info.trialCallCount + " звонков. Осталось " + q.left + " пробных минут." : "Тренажёр и рейтинг работают без ограничений, пробный лимит считает только минуты загруженных звонков.")
         : ("Тариф " + planName + (q.until ? (", действует до " + when(q.until)) : "") + ". Лимит — " + q.limit + " минут распознавания в 30 дней.");
       box.appendChild(h("div", { class: "card p" }, [
         h("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap" }, [h("b", {}, ["Ваш тариф: " + planName]), h("span", { class: "mono" }, ["осталось " + q.left + " из " + q.limit + " мин"])]),

@@ -487,6 +487,11 @@ textarea.inp { resize: vertical; font: inherit; }
 .quota-card { margin-top: 10px; padding: 10px; background: var(--nav-act); border: 1px solid var(--nav-line); border-radius: 10px; color: var(--nav-ink2); display: grid; gap: 6px; font-size: 12px; }
 .quota-card b { color: var(--nav-ink); font-size: 12.5px; }
 .quota-card.low { border-color: var(--acc); }
+.trial-notice, .payment-notice { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:0 0 14px; padding:13px 16px; border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); }
+.trial-notice { border-color:var(--nav-line); }
+.payment-notice { border-color:var(--acc); background:color-mix(in srgb, var(--acc) 8%, var(--card)); }
+.payment-notice .btn { text-decoration:none; white-space:nowrap; }
+@media(max-width:560px){.trial-notice,.payment-notice{align-items:flex-start}.trial-notice .lnk,.payment-notice .btn{margin-left:auto}}
 
 /* На узком экране горизонтальная прокрутка меню не должна растягивать кнопки
    на высоту основной строки grid. Блок аккаунта остаётся читаемым отдельно. */

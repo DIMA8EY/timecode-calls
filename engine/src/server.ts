@@ -21,7 +21,7 @@ import { PERSONAS } from "./personas.js";
 import { classifyOutcome } from "./outcome.js";
 import * as blog from "./blog.js";
 import type { Transcript } from "./types.js";
-import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, listPayments } from "./billing.js";
+import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, listPayments, pendingPayment } from "./billing.js";
 import * as integ from "./integrations.js";
 import { PLANS } from "./plans.js";
 
@@ -567,7 +567,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/me") {
       const company = (store.db.prepare("SELECT name FROM companies WHERE id = ?").get(user.company_id) as { name: string } | undefined)?.name ?? "";
       const op = operator();
-      return send(res, 200, { user, company, stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), audioDays: store.AUDIO_DAYS, recovery: store.hasRecoveryCode(user.id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, support: { email: op.email || null, telegram: op.telegram || null } });
+      return send(res, 200, { user, company, stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), audioDays: store.AUDIO_DAYS, recovery: store.hasRecoveryCode(user.id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
     }
     if (req.method === "POST" && url === "/api/settings") {
       const b = await json<{ name?: unknown; company?: unknown; product?: unknown; avgCheck?: unknown; voice?: unknown; role?: unknown; speed?: unknown }>(req);

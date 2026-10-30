@@ -465,6 +465,9 @@ export const MIGRATIONS: string[][] = [
       company_id INTEGER NOT NULL REFERENCES companies(id), client_id TEXT NOT NULL, PRIMARY KEY (company_id, client_id)
     )`,
   ],
+  [ // 5: возможность продолжить незавершённый платёж
+    "ALTER TABLE payments ADD COLUMN confirmation_url TEXT",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -542,6 +545,9 @@ export function listCalls(user: User, offset = 0, limit = 50, filters: CallFilte
 export function countCalls(user: User, filters: CallFilters = {}): number {
   const { where, args } = callWhere(user, filters);
   return Number((db.prepare(`SELECT COUNT(*) AS n FROM calls c LEFT JOIN users u ON u.id = c.manager_id WHERE ${where}`).get(...args) as { n: number }).n);
+}
+export function completedRealCallCount(companyId: number): number {
+  return Number((db.prepare("SELECT COUNT(*) n FROM calls WHERE company_id=? AND status='done' AND COALESCE(kind,'talk')='talk' AND mock=0 AND score IS NOT NULL").get(companyId) as { n: number }).n);
 }
 export function callsSummary(user:User,filters:CallFilters={}){
   const {where,args}=callWhere(user,filters);

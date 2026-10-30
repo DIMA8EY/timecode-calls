@@ -17,6 +17,26 @@ beforeAll(async () => {
 afterEach(() => { globalThis.fetch = oldFetch; });
 
 describe("платёж ЮKassa", () => {
+  it("сохраняет URL checkout для продолжения оплаты", async () => {
+    const user = await store.registerCompany("Checkout", "Тест", "checkout@test.ru", "password123");
+    const url = "https://yoomoney.ru/checkout/payments/v2/contract?orderId=test-payment-resume";
+    globalThis.fetch = (async () => new Response(JSON.stringify({ id: "test-payment-resume", status: "pending", confirmation: { confirmation_url: url } }), { status: 200 })) as typeof fetch;
+    const result = await billing.createCheckout(user, "start", "https://timecode.example/app/?paid=1");
+    expect(result.url).toBe(url);
+    expect(store.db.prepare("SELECT confirmation_url FROM payments WHERE id=?").get(result.id)).toEqual({ confirmation_url: url });
+    expect(billing.pendingPayment(user.company_id)).toMatchObject({ id: result.id, planName: "Старт", confirmationUrl: url });
+  });
+
+  it("сохраняет URL из повторно полученного pending-платежа", async () => {
+    const user = await store.registerCompany("Ссылка pending", "Тест", "pending-url@test.ru", "password123");
+    store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created) VALUES (?, ?, ?, ?, 'pending', ?)")
+      .run("test-payment-pending-url", user.company_id, "start", 30000, Date.now());
+    const url = "https://yoomoney.ru/checkout/payments/v2/contract?orderId=test-payment-pending-url";
+    globalThis.fetch = (async () => new Response(JSON.stringify({ id: "test-payment-pending-url", status: "pending", confirmation: { confirmation_url: url } }), { status: 200 })) as typeof fetch;
+    expect(await billing.syncPayment("test-payment-pending-url")).toBe("pending");
+    expect(billing.pendingPayment(user.company_id)?.confirmationUrl).toBe(url);
+  });
+
   it("вебхук перепроверяет платёж у API и повторная доставка активирует тариф один раз", async () => {
     const user = await store.registerCompany("Оплата", "Тест", "billing@test.ru", "password123");
     store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created) VALUES (?, ?, ?, ?, 'pending', ?)")
