@@ -491,6 +491,8 @@ textarea.inp { resize: vertical; font: inherit; }
 .trial-notice { border-color:var(--nav-line); }
 .payment-notice { border-color:var(--acc); background:color-mix(in srgb, var(--acc) 8%, var(--card)); }
 .payment-notice .btn { text-decoration:none; white-space:nowrap; }
+.payment-notice-close { flex:0 0 auto; display:grid; place-items:center; width:32px; height:32px; padding:0; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--ink2); font:inherit; font-size:22px; line-height:1; cursor:pointer; }
+.payment-notice-close:hover { border-color:var(--acc); color:var(--ink); }
 @media(max-width:560px){.trial-notice,.payment-notice{align-items:flex-start}.trial-notice .lnk,.payment-notice .btn{margin-left:auto}}
 
 /* На узком экране горизонтальная прокрутка меню не должна растягивать кнопки

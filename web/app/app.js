@@ -212,8 +212,14 @@
   function paymentNotice() {
     var p = info && info.pendingPayment;
     if (!p || me.role !== "owner") return null;
+    // Закрытие действует для конкретного платежа и сохраняется при переходах по кабинету.
+    try { if (window.localStorage.getItem("dismissedPendingPayment") === String(p.id)) return null; } catch (e) {}
     var resume = p.confirmationUrl && /^https:\/\//i.test(p.confirmationUrl);
-    return h("div", { class: "payment-notice" }, [h("span", {}, ["Платёж за тариф «" + p.planName + "» ожидает оплаты. Завершите оплату, чтобы подключить тариф."]), resume ? h("a", { class: "btn sm", href: p.confirmationUrl, target: "_blank", rel: "noopener noreferrer" }, ["Продолжить оплату"]) : h("button", { class: "btn sm", type: "button", onclick: function () { go("plans"); } }, ["Тарифы"])]);
+    var close = h("button", { class: "payment-notice-close", type: "button", "aria-label": "Скрыть уведомление о незавершённой оплате", title: "Скрыть", onclick: function () {
+      try { window.localStorage.setItem("dismissedPendingPayment", String(p.id)); } catch (e) {}
+      var notice = document.querySelector(".payment-notice"); if (notice) notice.remove();
+    } }, ["×"]);
+    return h("div", { class: "payment-notice" }, [h("span", {}, ["Платёж за тариф «" + p.planName + "» ожидает оплаты. Завершите оплату, чтобы подключить тариф."]), resume ? h("a", { class: "btn sm", href: p.confirmationUrl, target: "_blank", rel: "noopener noreferrer" }, ["Продолжить оплату"]) : h("button", { class: "btn sm", type: "button", onclick: function () { go("plans"); } }, ["Тарифы"]), close]);
   }
   function verifyBanner() {
     var msg = h("span", { class: "sub2" }, ["Мы отправили письмо со ссылкой на " + me.email + ". Пока почта не подтверждена, загрузка звонков недоступна."]);
