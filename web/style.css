@@ -475,3 +475,10 @@ textarea.inp { resize: vertical; font: inherit; }
 .acct-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 .acct-row .btn { width: 100%; text-align: center; text-decoration: none; white-space: nowrap; padding-left: 10px; padding-right: 10px; }
 @media (max-width: 900px) { .acct-row { display: flex; margin-top: 0; } }
+@media print {
+  aside, #nav, .acct, #toSettings, #out, button, .btn { display:none !important; }
+  body, #app, main, #screens, .card { background:#fff !important; color:#111 !important; box-shadow:none !important; }
+  main { margin:0 !important; padding:0 !important; }
+  .card { break-inside:avoid; border:1px solid #bbb !important; }
+  a { color:#111 !important; }
+}

@@ -594,6 +594,10 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { rubric: RUBRIC.map(({ code, block, title, weight, looksFor }) => ({ code, block, title, weight, looksFor })) });
     }
     if (req.method === "GET" && url === "/api/stats") return send(res, 200, store.stats(user));
+    if (req.method === "GET" && url === "/api/audit") {
+      if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");
+      return send(res, 200, store.auditReport(user));
+    }
     if (req.method === "GET" && url === "/api/analytics") {
       const sp = new URL(req.url ?? "", "http://x").searchParams;
       const d = Number(sp.get("days")), mid = Number(sp.get("manager")) || null;

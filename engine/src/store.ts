@@ -702,6 +702,45 @@ export function stats(user: User) {
   return { total, avg, managers, weeks, weakest, processing, callLimit, callsUsed: allCalls, noContact, attempts: total + noContact, money };
 }
 
+/** Управленческий аудит строится только на завершённых реальных разговорах с подтверждённым разбором. */
+export function auditReport(user: User) {
+  if (user.role === "mgr") throw new UserError("Нет доступа");
+  const candidates = db.prepare(`SELECT id, created, duration, score, loss_at, findings, transcript FROM calls
+    WHERE company_id = ? AND status='done' AND COALESCE(kind,'talk')='talk' AND COALESCE(mock,0)=0 AND score IS NOT NULL
+    ORDER BY created DESC LIMIT 5000`).all(user.company_id) as { id:number; created:number; duration:number|null; score:number; loss_at:number|null; findings:string|null; transcript:string|null }[];
+  // Берём новейшие звонки целиком, пока их суммарная длительность не превысит пробные 30 минут.
+  const rows: typeof candidates = [];
+  let selectedSeconds = 0;
+  for (const c of candidates) {
+    const seconds = c.duration ?? 0;
+    if (seconds > 1800) continue;
+    if (selectedSeconds + seconds > 1800) continue;
+    rows.push(c); selectedSeconds += seconds;
+  }
+  const counts = new Map<string, {title:string; bad:number; seen:number; cites:{callId:number; at:number|null; quote:string; created:number}[]}>();
+  let withoutStep = 0, duration = 0;
+  for (const c of rows) {
+    duration += c.duration ?? 0;
+    const fs = (safeParse(c.findings) ?? []) as {code:string; verdict:string; quote?:string; at?:number|null; demoted?:string}[];
+    const nextStep = fs.find(f => f.code === "E1");
+    if (nextStep?.verdict === "bad") withoutStep++;
+    for (const f of fs) {
+      if (f.verdict !== "bad" || !f.quote?.trim() || f.demoted) continue;
+      const rubric = byCode.get(f.code); if (!rubric) continue;
+      const e = counts.get(f.code) ?? {title:rubric.title,bad:0,seen:0,cites:[]};
+      e.bad++; e.cites.push({callId:c.id, at:f.at ?? null, quote:f.quote, created:c.created}); counts.set(f.code,e);
+    }
+    for (const f of fs) if (byCode.has(f.code) && f.verdict !== "na") { const e=counts.get(f.code) ?? {title:byCode.get(f.code)!.title,bad:0,seen:0,cites:[]}; e.seen++; counts.set(f.code,e); }
+  }
+  const top = [...counts.entries()].map(([code,e])=>({code,title:e.title,count:e.bad,share:rows.length?Math.round(e.bad/rows.length*100):0,citations:e.cites.slice(0,8)})).filter(e=>e.count).sort((a,b)=>b.count-a.count).slice(0,3);
+  const ready = rows.length >= 3;
+  const recommendations = ready ? top.map(e=>`На следующей неделе разберите критерий «${e.title}» на планёрке; затем проверьте его на следующих звонках по цитате и таймкоду.`) : [];
+  const avgCheck = getAvgCheck(user.company_id);
+  return {ready, minimumCalls:3, calls:rows.length, duration, volumeLimitSeconds:1800, averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,
+    topErrors:top, withoutNextStep:rows.length?Math.round(withoutStep/rows.length*100):null, withoutNextStepCalls:withoutStep,
+    potentialLoss:rows.filter(c=>c.loss_at!==null).length*avgCheck, avgCheck, recommendations};
+}
+
 /* ---------- аналитика: радар по этапам, воронка, длительность ---------- */
 const VERDICT_WEIGHT: Record<string, number> = { ok: 1, warn: 0.5, bad: 0 };
 

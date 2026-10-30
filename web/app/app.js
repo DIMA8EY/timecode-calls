@@ -158,6 +158,7 @@
     { k: "upload", t: "Загрузить", i: "up", r: ["rop", "mgr"] },
     { k: "train", t: "Тренажёр", i: "train", r: ["rop", "mgr"] },
     { k: "analytics", t: "Аналитика", i: "ana", r: ["owner", "rop", "mgr"] },
+    { k: "audit", t: "Аудит 30 минут", i: "ana", r: ["owner", "rop"] },
     { k: "rank", t: "Рейтинг", i: "rank", r: ["owner", "rop", "mgr"] },
     { k: "team", t: "Команда", i: "team", r: ["owner", "rop"] },
     { k: "rubric", t: "Оценочная карта", i: "rub", r: ["owner", "rop"] },
@@ -165,7 +166,7 @@
     { k: "plans", t: "Тарифы", i: "pay", r: ["owner"] },
     { k: "settings", t: "Настройки", i: "set", r: ["owner", "rop", "mgr"] }
   ];
-  var TITLES = { dash: "Дашборд", calls: "Звонки", call: "Разбор звонка", upload: "Загрузить записи", train: "Тренажёр", rank: "Рейтинг менеджеров", analytics: "Аналитика", team: "Команда", rubric: "Оценочная карта", settings: "Настройки", plans: "Тарифы", integr: "Интеграции", admin: "Админ-панель" };
+  var TITLES = { dash: "Дашборд", calls: "Звонки", call: "Разбор звонка", upload: "Загрузить записи", train: "Тренажёр", rank: "Рейтинг менеджеров", analytics: "Аналитика", audit: "Аудит 30 минут", team: "Команда", rubric: "Оценочная карта", settings: "Настройки", plans: "Тарифы", integr: "Интеграции", admin: "Админ-панель" };
   var pollTimer = null;
   var leaveHook = null; // уход с экрана тренажёра: гасим микрофон, голос и запросы звонка
   function buildNav() {
@@ -205,7 +206,7 @@
     $("#ttl").textContent = k === "calls" && me.role === "mgr" ? "Мои звонки" : TITLES[k];
     var r = $("#screens"); r.innerHTML = "";
     if (info && info.verified === false) r.appendChild(verifyBanner());
-    ({ dash: scrDash, calls: scrCalls, call: scrCall, upload: scrUpload, train: scrTrain, rank: scrRank, analytics: scrAnalytics, team: scrTeam, rubric: scrRubric, settings: scrSettings, plans: scrPlans, integr: scrIntegr, admin: scrAdmin }[k])(r);
+    ({ dash: scrDash, calls: scrCalls, call: scrCall, upload: scrUpload, train: scrTrain, rank: scrRank, analytics: scrAnalytics, audit: scrAudit, team: scrTeam, rubric: scrRubric, settings: scrSettings, plans: scrPlans, integr: scrIntegr, admin: scrAdmin }[k])(r);
     window.scrollTo({ top: 0 });
   }
   function ruTitle(code) { var c = (RUBRIC || []).filter(function (x) { return x.code === code; })[0]; return c ? c.title : code; }
@@ -296,6 +297,7 @@
       box.innerHTML = "";
       box.appendChild(greetingCard());
       box.appendChild(quickActions());
+      if (me.role !== "mgr") box.appendChild(h("button", { class: "btn", type: "button", style: "width:100%;font-size:17px;padding:16px", onclick: function () { go("audit"); } }, ["Открыть управленческий отчёт · Аудит 30 минут"]));
       if (!s.total && !s.processing) {
         box.appendChild(h("div", { class: "card p" }, [
           h("b", { style: "font-size:16px" }, ["Здесь появится картина по вашим звонкам"]),
@@ -321,6 +323,24 @@
       g.appendChild(weakCard(s.weakest));
       box.appendChild(g);
     }).catch(function (e) { fail(box, e); });
+  }
+  function scrAudit(r) {
+    var box=h("div",{class:"card p"},[loading()]); r.appendChild(box);
+    api("/api/audit").then(function(a){
+      box.innerHTML="";
+      box.appendChild(h("div",{style:"display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"},[
+        h("div",{},[h("h2",{},["Аудит 30 минут"]),h("p",{class:"sub2"},["Завершённые реальные разговоры компании с разбором. Тренировки, демо, ошибки и недозвоны исключены."])]),
+        h("button",{class:"btn",type:"button",onclick:function(){window.print();}},["Сохранить в PDF"])
+      ]));
+      if(!a.ready){box.appendChild(h("div",{class:"empty"},["Для содержательного отчёта нужны минимум 3 разобранных реальных звонка. Сейчас: "+a.calls+"."]));return;}
+      var grid=h("div",{class:"kpis"},[
+        kpi("Звонков",a.calls,"завершённые реальные"),kpi("Длительность",mmss(a.duration),"суммарно"),kpi("Средняя оценка",a.averageScore+" из 100",""),kpi("Без следующего шага",a.withoutNextStep+"%",a.withoutNextStepCalls+" звонков")]); box.appendChild(grid);
+      box.appendChild(h("p",{class:"sub2"},["Потенциальные потери: "+money(a.potentialLoss)+" при среднем чеке "+money(a.avgCheck)+". Это оценка по звонкам с отмеченным моментом потери, а не доказанный убыток."]));
+      box.appendChild(h("h3",{},["Три частые системные ошибки"]));
+      a.topErrors.forEach(function(e){var items=e.citations.map(function(c){return h("p",{},["«"+c.quote+"» — "+(c.at==null?"секунда не указана":Math.floor(c.at)+" сек.")," ",h("a",{href:"#",onclick:function(ev){ev.preventDefault();state.call=c.callId;go("call");}},["Открыть звонок #"+c.callId])]);});box.appendChild(h("section",{class:"card p"},[h("b",{},[e.title+" · "+e.count+" случаев"]),items]));});
+      box.appendChild(h("h3",{},["Рекомендации на следующую неделю"]));
+      box.appendChild(h("ol",{},a.recommendations.map(function(x){return h("li",{},[x]);})));
+    }).catch(function(e){fail(box,e);});
   }
   function money(n) { return Number(n).toLocaleString("ru-RU") + " ₽"; }
   function moneyCard(m) {

@@ -59,6 +59,32 @@ describe("изоляция данных", () => {
   });
 });
 
+describe("управленческий аудит", () => {
+  it("фильтрует недозвоны, ошибки и демо; агрегирует реальные звонки и закрытие", async () => {
+    const o = await s.registerCompany("Аудит", "Оля", "audit@a.ru", "password123");
+    const f = (code:string, verdict:string, quote:string) => ({code,verdict,quote,at:12,why:"test"});
+    const done=(mock:boolean,kind:"talk"|"no_contact",score:number|null,findings:unknown[])=>{
+      const id=s.createCall(o.company_id,o.id,null,"audit.mp3");
+      s.finishCall(id,{duration:90,score,lossAt:12,rejected:0,model:"test",mock,transcript:{lines:[]},findings,kind});
+    };
+    done(false,"talk",60,[f("B1","bad","цитата подтверждена"),f("E1","bad","шаг не назначен")]);
+    done(false,"talk",80,[f("B1","bad","вторая цитата"),f("E1","ok","завтра в десять")]);
+    done(true,"talk",20,[f("B1","bad","демо")]);
+    done(false,"no_contact",null,[]);
+    const a=s.auditReport(o);
+    expect(a.calls).toBe(2); expect(a.duration).toBe(180); expect(a.averageScore).toBe(70);
+    expect(a.withoutNextStep).toBe(50); expect(a.topErrors[0]!.code).toBe("B1");
+    expect(a.topErrors[0]!.citations[0]!.at).toBe(12);
+    const long=s.createCall(o.company_id,o.id,null,"long.mp3");
+    s.finishCall(long,{duration:1900,score:99,lossAt:null,rejected:0,model:"test",mock:false,transcript:{},findings:[]});
+    const volume=s.auditReport(o);
+    expect(volume.duration).toBeLessThanOrEqual(1800);
+    expect(volume.calls).toBe(2);
+    const m=await s.addUser(o.company_id,"Менеджер","audit-m@a.ru","mgr","password123");
+    expect(()=>s.auditReport(m)).toThrow(/Нет доступа/);
+  });
+});
+
 describe("рейтинг менеджеров", () => {
   it("ставит места по среднему баллу, без звонков места нет, уровни по порогам", async () => {
     const o = await s.registerCompany("Рейтинг", "Олег", "oleg@rank.ru", "password123");

@@ -86,6 +86,14 @@ describe("вход и CSRF", () => {
 });
 
 describe("роли", () => {
+  it("управленческий аудит доступен владельцу и РОПу, менеджеру запрещён", async () => {
+    const owner = await signup("audit-http@h.ru");
+    const rop = await addStaff(owner, "rop", "audit-rop@h.ru");
+    const mgr = await addStaff(owner, "mgr", "audit-mgr@h.ru");
+    expect((await call("GET", "/api/audit", { cookie: owner.cookie })).status).toBe(200);
+    expect((await call("GET", "/api/audit", { cookie: rop.cookie })).status).toBe(200);
+    expect((await call("GET", "/api/audit", { cookie: mgr.cookie })).status).toBe(403);
+  });
   it("менеджер не видит команду и не добавляет сотрудников", async () => {
     const owner = await signup("own1@h.ru");
     const mgr = await addStaff(owner, "mgr", "mgr1@h.ru");
