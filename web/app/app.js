@@ -184,7 +184,8 @@
     });
   }
   function addQuota() {
-    var old = document.querySelector("#nav .quota-card"); if (old) old.remove();
+    var quota = $("#quota"); if (!quota) return;
+    quota.innerHTML = "";
     if (!info || !info.plan || me.role === "mgr") return;
     var p = info.plan;
     var expired = !!(p.until && p.until <= Date.now());
@@ -199,7 +200,7 @@
       low && !expired ? h("span", { class: "quota-warning" }, ["Осталось менее 10% минут"]) : null,
       me.role === "owner" ? h("button", { class: "quota-manage", type: "button", onclick: function () { go("plans"); } }, ["Управление тарифом"]) : null
     ]);
-    $("#nav").appendChild(card);
+    quota.appendChild(card);
   }
   function verifyBanner() {
     var msg = h("span", { class: "sub2" }, ["Мы отправили письмо со ссылкой на " + me.email + ". Пока почта не подтверждена, загрузка звонков недоступна."]);

@@ -487,6 +487,26 @@ textarea.inp { resize: vertical; font: inherit; }
 .quota-card { margin-top: 10px; padding: 10px; background: var(--nav-act); border: 1px solid var(--nav-line); border-radius: 10px; color: var(--nav-ink2); display: grid; gap: 6px; font-size: 12px; }
 .quota-card b { color: var(--nav-ink); font-size: 12.5px; }
 .quota-card.low { border-color: var(--acc); }
+
+/* На узком экране горизонтальная прокрутка меню не должна растягивать кнопки
+   на высоту основной строки grid. Блок аккаунта остаётся читаемым отдельно. */
+@media (max-width: 900px) {
+  aside { display: block; overflow: visible; }
+  #nav { align-items: flex-start; height: auto; }
+  #nav .nv { align-self: flex-start; flex: 0 0 auto; height: 40px; }
+  .acct {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 4px 8px;
+    margin-top: 10px;
+  }
+  .acct > b { grid-column: 1; grid-row: 1; min-width: 0; overflow-wrap: anywhere; }
+  .acct > span { grid-column: 1; grid-row: 2; min-width: 0; overflow-wrap: anywhere; }
+  .acct > .acct-row { grid-column: 2; grid-row: 1 / 3; display: flex; gap: 6px; }
+  .acct > #out { grid-column: 3; grid-row: 1 / 3; }
+  .quota-card { width: 100%; margin-top: 12px; }
+}
 .quota-date,.quota-caption { color: var(--nav-ink2); }
 .quota-track { height: 5px; border-radius: 8px; overflow: hidden; background: var(--nav-line); }
 .quota-track i { display: block; height: 100%; background: var(--acc); }
