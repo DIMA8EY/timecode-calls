@@ -141,6 +141,18 @@ describe("трекер проблем", () => {
     expect(()=>s.listMyProblemTasks(owner)).toThrow();
     expect(s.listMyProblemTasks(mgr)).toHaveLength(1);
   });
+  it("не сравнивает перезамер с недостаточной исходной выборкой", async () => {
+    const owner=await s.registerCompany("Мало данных","Оля","few-problems@a.ru","password123");
+    const rop=await s.addUser(owner.company_id,"РОП","few-rop@a.ru","rop","password123");
+    const mgr=await s.addUser(owner.company_id,"Менеджер","few-mgr@a.ru","mgr","password123");
+    for(let i=0;i<2;i++){const id=s.createCall(owner.company_id,owner.id,mgr.id,"sample.mp3");s.finishCall(id,{duration:60,score:40,lossAt:null,rejected:0,model:"test",mock:false,transcript:{duration:60,lines:[]},findings:[{code:"A1",verdict:"bad",quote:"имя",at:1,why:"нет представления"}]});}
+    const issue=s.listProblems(owner)[0]!;
+    s.updateProblem(owner,issue.id,{ropId:rop.id,managerIds:[mgr.id]});
+    s.updateProblem(rop,issue.id,{status:"waiting_recheck",recheckDays:14});
+    expect(s.listProblems(owner)[0]!.status).toBe("insufficient_data");
+    const saved=s.db.prepare("SELECT baseline_calls,verdict FROM problem_rechecks WHERE problem_id=?").get(issue.id) as {baseline_calls:number;verdict:string};
+    expect(saved).toEqual({baseline_calls:2,verdict:"insufficient_data"});
+  });
 });
 
 describe("рейтинг менеджеров", () => {
