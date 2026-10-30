@@ -746,11 +746,12 @@ export function auditReport(user: User) {
   ] : [];
   const avgCheck = getAvgCheck(user.company_id);
   const selectedDates = rows.map(c=>c.created).sort((a,b)=>a-b);
+  const lostCalls = rows.filter(c=>c.loss_at!==null).length;
   return {ready, minimumCalls:3, calls:rows.length, duration, volumeLimitSeconds:1800,
     periodFrom:selectedDates[0] ?? null, periodTo:selectedDates[selectedDates.length-1] ?? null,
     averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,
     topErrors:top, withoutNextStep:rows.length?Math.round(withoutStep/rows.length*100):null, withoutNextStepCalls:withoutStep,
-    potentialLoss:rows.filter(c=>c.loss_at!==null).length*avgCheck, avgCheck, recommendations};
+    potentialLoss:avgCheck>0?lostCalls*avgCheck:null, lostCalls, avgCheck, recommendations};
 }
 
 /* ---------- аналитика: радар по этапам, воронка, длительность ---------- */

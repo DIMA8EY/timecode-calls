@@ -337,7 +337,7 @@
       if(!a.ready){box.appendChild(h("div",{class:"empty"},["Для содержательного отчёта нужны минимум 3 разобранных реальных звонка. Сейчас: "+a.calls+"."]));return;}
       var grid=h("div",{class:"kpis"},[
         kpi("Звонков",a.calls,"завершённые реальные"),kpi("Длительность",mmss(a.duration),"суммарно"),kpi("Средняя оценка",a.averageScore+" из 100",""),kpi("Без следующего шага",a.withoutNextStep+"%",a.withoutNextStepCalls+" звонков")]); box.appendChild(grid);
-      box.appendChild(h("p",{class:"sub2"},["Потенциальные потери: "+money(a.potentialLoss)+" при среднем чеке "+money(a.avgCheck)+". Это оценка по звонкам с отмеченным моментом потери, а не доказанный убыток."]));
+      box.appendChild(h("p",{class:"sub2"},[a.avgCheck>0?"Потенциальные потери: "+money(a.potentialLoss)+" при среднем чеке "+money(a.avgCheck)+". Это оценка по звонкам с отмеченным моментом потери, а не доказанный убыток.":"Потенциальные потери не рассчитаны: средний чек не указан. Звонков с отмеченным моментом потери: "+a.lostCalls+"."]));
       box.appendChild(h("h3",{},["Частые системные ошибки"]));
       if(!a.topErrors.length) box.appendChild(h("p",{class:"empty"},["В этой выборке нет системных ошибок с подтверждёнными цитатами."]));
       a.topErrors.forEach(function(e){var items=e.citations.map(function(c){return h("p",{},["«"+c.quote+"» — "+(c.at==null?"секунда не указана":Math.floor(c.at)+" сек.")," ",h("a",{href:"#",onclick:function(ev){ev.preventDefault();state.call=c.callId;go("call");}},["Открыть звонок #"+c.callId])]);});box.appendChild(h("section",{class:"card p"},[h("b",{},[e.title+" · "+e.count+" случаев"])].concat(items)));});

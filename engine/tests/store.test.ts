@@ -84,7 +84,7 @@ describe("управленческий аудит", () => {
     expect(a.withoutNextStep).toBe(33); expect(a.topErrors[0]!.code).toBe("B1");
     expect(a.topErrors[0]!.count).toBe(2); expect(a.topErrors[0]!.citations).toHaveLength(2);
     expect(a.topErrors[0]!.citations[0]!.at).toBe(12);
-    expect(a.avgCheck).toBe(100000); expect(a.potentialLoss).toBe(100000);
+    expect(a.avgCheck).toBe(100000); expect(a.lostCalls).toBe(1); expect(a.potentialLoss).toBe(100000);
     expect(a.recommendations).toHaveLength(3);
     const long=s.createCall(o.company_id,o.id,null,"long.mp3");
     s.finishCall(long,{duration:1900,score:99,lossAt:null,rejected:0,model:"test",mock:false,transcript:{},findings:[]});
@@ -99,7 +99,7 @@ describe("управленческий аудит", () => {
     const a=s.auditReport(o);
     expect(a.ready).toBe(false); expect(a.calls).toBe(0); expect(a.duration).toBe(0);
     expect(a.averageScore).toBeNull(); expect(a.withoutNextStep).toBeNull();
-    expect(a.recommendations).toEqual([]);
+    expect(a.potentialLoss).toBeNull(); expect(a.recommendations).toEqual([]);
   });
 });
 
