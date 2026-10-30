@@ -730,7 +730,7 @@ const server = http.createServer(async (req, res) => {
       const p = new URL(req.url || "", "http://x").searchParams;
       const num = (k: string) => { const v = p.get(k); if (v == null || v === "") return undefined; const n = Number(v); return Number.isFinite(n) ? n : undefined; };
       const filters: store.CallFilters = {
-        manager: user.role === "mgr" ? undefined : num("manager"), status: p.get("status") || undefined, kind: p.get("kind") || undefined,
+        manager: user.role === "mgr" ? undefined : num("manager"), status: p.get("status") || undefined, kind: p.get("kind") || undefined, excludeNoContact:p.get("excludeNoContact")==="1",
         minScore: num("minScore"), maxScore: num("maxScore"), minDuration: num("minDuration"), maxDuration: num("maxDuration"),
         from: num("from"), to: num("to"), q: p.get("q")?.trim().slice(0, 100) || undefined,
       };
@@ -740,7 +740,7 @@ const server = http.createServer(async (req, res) => {
     if(req.method==="GET"&&url==="/api/calls/summary"){
       const p=new URL(req.url||"","http://x").searchParams;
       const num=(k:string)=>{const v=p.get(k);if(v==null||v==="")return undefined;const n=Number(v);return Number.isFinite(n)?n:undefined;};
-      return send(res,200,store.callsSummary(user,{manager:user.role==="mgr"?undefined:num("manager"),status:p.get("status")||undefined,kind:p.get("kind")||undefined,minScore:num("minScore"),maxScore:num("maxScore"),minDuration:num("minDuration"),maxDuration:num("maxDuration"),from:num("from"),to:num("to"),q:p.get("q")||undefined}));
+      return send(res,200,store.callsSummary(user,{manager:user.role==="mgr"?undefined:num("manager"),status:p.get("status")||undefined,kind:p.get("kind")||undefined,excludeNoContact:p.get("excludeNoContact")==="1",minScore:num("minScore"),maxScore:num("maxScore"),minDuration:num("minDuration"),maxDuration:num("maxDuration"),from:num("from"),to:num("to"),q:p.get("q")||undefined}));
     }
     const callAudio = url.match(/^\/api\/calls\/(\d+)\/audio$/);
     if (callAudio && req.method === "GET") {

@@ -517,13 +517,14 @@ export function purgeAudio(days = AUDIO_DAYS): number {
 const CALL_SELECT =`SELECT c.*, u.name AS manager_name FROM calls c LEFT JOIN users u ON u.id = c.manager_id`;
 
 /** Менеджер видит только свои звонки, руководитель и владелец — все в компании. */
-export type CallFilters = { manager?: number; status?: string; kind?: string; minScore?: number; maxScore?: number; minDuration?: number; maxDuration?: number; from?: number; to?: number; q?: string };
+export type CallFilters = { manager?: number; status?: string; kind?: string; excludeNoContact?: boolean; minScore?: number; maxScore?: number; minDuration?: number; maxDuration?: number; from?: number; to?: number; q?: string };
 function callWhere(user: User, f: CallFilters) {
   const terms = ["c.company_id = ?"], args: (number | string)[] = [user.company_id];
   if (user.role === "mgr") { terms.push("c.manager_id = ?"); args.push(user.id); }
   else if (f.manager) { terms.push("c.manager_id = ?"); args.push(f.manager); }
   if (f.status) { terms.push("c.status = ?"); args.push(f.status); }
   if (f.kind) { terms.push("c.kind = ?"); args.push(f.kind); }
+  if (f.excludeNoContact) terms.push("COALESCE(c.kind,'talk') != 'no_contact'");
   if (f.minScore != null) { terms.push("c.score >= ?"); args.push(f.minScore); }
   if (f.maxScore != null) { terms.push("c.score <= ?"); args.push(f.maxScore); }
   if (f.minDuration != null) { terms.push("c.duration >= ?"); args.push(f.minDuration); }
@@ -533,10 +534,10 @@ function callWhere(user: User, f: CallFilters) {
   if (f.q) { terms.push("(c.filename LIKE ? OR u.name LIKE ? OR c.transcript LIKE ?)"); const q = `%${f.q.slice(0, 100)}%`; args.push(q, q, q); }
   return { where: terms.join(" AND "), args };
 }
-export function listCalls(user: User, offset = 0, limit = 50, filters: CallFilters = {}): Omit<CallRow, "transcript" | "findings">[] {
+export function listCalls(user: User, offset = 0, limit = 50, filters: CallFilters = {}): (Omit<CallRow, "transcript" | "findings"> & {criteria:{code:string;verdict:string}[]})[] {
   const { where, args } = callWhere(user, filters);
   const rows = db.prepare(`${CALL_SELECT} WHERE ${where} ORDER BY c.created DESC LIMIT ? OFFSET ?`).all(...args, Math.min(Math.max(1, limit | 0), 100), Math.max(0, offset | 0)) as CallRow[];
-  return rows.map(({ transcript: _t, findings: _f, ...rest }) => rest);
+  return rows.map(({ transcript: _t, findings, ...rest }) => ({ ...rest, criteria: ((safeParse(findings) ?? []) as {code:string;verdict:string}[]).map((f)=>({code:f.code,verdict:f.verdict})) }));
 }
 export function countCalls(user: User, filters: CallFilters = {}): number {
   const { where, args } = callWhere(user, filters);

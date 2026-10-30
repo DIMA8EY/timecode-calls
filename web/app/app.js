@@ -464,9 +464,8 @@
 
   /* ===================== список звонков ===================== */
   var NC_REASON = { secretary: "Секретарь не пропустил к ЛПР", voicemail: "Автоответчик или голосовая почта", wrong_number: "Ошибся номером или не тот человек", no_answer: "Не взяли трубку или сразу сбросили" };
-  var callF = { mgr: "", res: "", q: "", period: "all", minScore: "", maxScore: "", minDuration: "", maxDuration: "", offset: 0, total: 0, limit: 50 };
-  var PERIODS = [["all", "Всё время"], ["today", "Сегодня"], ["week", "7 дней"], ["month", "30 дней"]];
-  var PERIOD_MS = { today: 86400000, week: 7 * 86400000, month: 30 * 86400000 };
+  var callF = { mgr: "", res: "", q: "", period: "thisWeek", fromDate:"", toDate:"", minScore: "", maxScore: "", minDuration: "", maxDuration: "", offset: 0, total: 0, limit: 50 };
+  var PERIODS = [["thisWeek", "Эта неделя"], ["lastWeek", "Прошлая неделя"], ["month", "30 дней"], ["custom", "Произвольный период"]];
   function statusTag(c) {
     if (c.status === "processing") return h("span", { class: "tag warn" }, [h("span", { class: "spin" }), "обрабатывается"]);
     if (c.status === "error") return h("span", { class: "tag bad" }, ["ошибка"]);
@@ -483,7 +482,12 @@
       var tabs = h("div", { class: "chipbar" }, PERIODS.map(function (p) {
         return h("button", { type: "button", "aria-pressed": String(callF.period === p[0]), onclick: function () { callF.period = p[0]; callF.offset = 0; buildPeriodBar(); load(); } }, [p[1]]);
       }));
-      periodBar.appendChild(h("div", { class: "filters" }, [h("span", { class: "flab" }, ["Период"]), tabs]));
+      var periodChildren=[h("span", { class: "flab" }, ["Период"]),tabs];
+      if(callF.period==="custom"){
+        var from=h("input",{class:"inp",type:"date",value:callF.fromDate,"aria-label":"Начало периода"}),to=h("input",{class:"inp",type:"date",value:callF.toDate,"aria-label":"Конец периода"});
+        [from,to].forEach(function(el){el.addEventListener("change",function(){callF.fromDate=from.value;callF.toDate=to.value;callF.offset=0;load();});}); periodChildren.push(from,to);
+      }
+      periodBar.appendChild(h("div", { class: "filters" }, periodChildren));
     }
     function render() {
       box.innerHTML = "";
@@ -500,21 +504,30 @@
       var list = all;
       if (!list.length) { box.appendChild(h("div", { class: "card" }, [h("div", { class: "empty" }, ["По этим фильтрам звонков нет."])])); return; }
       var rows = list.map(function (c) {
+        var crit=(c.criteria||[]).map(function(f){return h("span",{class:"criterion "+(f.verdict==="ok"?"ok":f.verdict==="warn"?"warn":f.verdict==="bad"?"bad":"na"),title:ruTitle(f.code)},[f.code]);});
+        var next=(c.criteria||[]).filter(function(f){return f.code==="E1";})[0];
         return h("tr", { onclick: function () { state.call = c.id; go("call"); }, style: c.kind === "no_contact" ? "opacity:.75" : "" }, [
           h("td", { class: "mono" }, [when(c.created)]),
           h("td", {}, [c.manager_name || "—"]),
           h("td", {}, [c.filename, c.status === "error" && c.error ? h("div", { class: "sub2", style: "color:var(--bad)" }, [c.error]) : null, c.kind === "no_contact" ? h("div", { class: "sub2" }, [NC_REASON[c.reason] || ""]) : null]),
           h("td", { class: "mono" }, [c.duration != null ? mmss(c.duration) : "—"]),
+          h("td", {}, [c.score!=null?scoreTag(c.score):"—"]),
+          h("td", {class:"criteria-cell"}, crit.length?crit:"—"),
           h("td", {}, [c.loss_at != null ? h("span", { class: "tag bad mono" }, [mmss(c.loss_at)]) : h("span", { style: "color:var(--ink3)" }, ["—"])]),
+          h("td", {}, [next?(next.verdict==="ok"?"Назначен следующий шаг":next.verdict==="warn"?"Частично":"Нет следующего шага"):"—"]),
           h("td", {}, [statusTag(c)])
         ]);
       });
+      var mobileRows=list.map(function(c){return h("button",{class:"mobile-call",type:"button",onclick:function(){state.call=c.id;go("call");}},[
+        h("b",{},[c.manager_name||"Менеджер не указан"]),h("span",{},[when(c.created)+" · "+(c.duration!=null?mmss(c.duration):"—")]),
+        h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{},[c.loss_at!=null?"Момент потери "+mmss(c.loss_at):"Момент потери не отмечен"]),h("span",{},[c.filename])
+      ]);});
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [
-        h("table", { style: "min-width:700px" }, [
-          h("thead", {}, [h("tr", {}, ["Когда", "Менеджер", "Запись", "Длит.", "Момент потери", "Результат"].map(function (t) { return h("th", {}, [t]); }))]),
+        h("table", { style: "min-width:1080px" }, [
+          h("thead", {}, [h("tr", {}, ["Когда", "Менеджер", "Запись", "Длит.", "Оценка", "Этапы карты", "Момент потери", "Следующий шаг", "Результат"].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, rows)
         ])
-      ])]));
+      ]),h("div",{class:"mobile-calls"},mobileRows)]));
       var scored = list.filter(function (c) { return c.score != null; });
       var avgScore = scored.length ? Math.round(scored.reduce(function (s, c) { return s + c.score; }, 0) / scored.length) : null;
       var lostN = list.filter(function (c) { return c.loss_at != null; }).length;
@@ -530,10 +543,19 @@
     function load() {
       var params = new URLSearchParams(); params.set("offset", callF.offset); params.set("limit", callF.limit);
       if (callF.mgr) params.set("manager", callF.mgr);
-      if (callF.res === "no_contact") params.set("kind", "no_contact"); else if (callF.res) params.set("status", callF.res);
+      if (callF.res === "no_contact") params.set("kind", "no_contact"); else if (callF.res === "done") { params.set("status","done"); params.set("excludeNoContact","1"); } else if (callF.res) params.set("status", callF.res);
       if (callF.q.trim()) params.set("q", callF.q.trim());
       ["minScore", "maxScore", "minDuration", "maxDuration"].forEach(function (k) { if (callF[k] !== "") params.set(k, callF[k]); });
-      if (callF.period !== "all") params.set("from", Date.now() - PERIOD_MS[callF.period]);
+      if(callF.period!=="all"){
+        var nowDate=new Date(),start=new Date(nowDate); start.setHours(0,0,0,0);
+        var mondayOffset=(start.getDay()+6)%7; start.setDate(start.getDate()-mondayOffset);
+        var fromMs,toMs;
+        if(callF.period==="thisWeek"){fromMs=start.getTime();toMs=Date.now()+1;}
+        else if(callF.period==="lastWeek"){toMs=start.getTime();fromMs=toMs-7*86400000;}
+        else if(callF.period==="month"){fromMs=Date.now()-30*86400000;toMs=Date.now()+1;}
+        else if(callF.fromDate){fromMs=new Date(callF.fromDate+"T00:00:00").getTime();toMs=callF.toDate?new Date(callF.toDate+"T23:59:59").getTime()+1:Date.now()+1;}
+        if(fromMs!=null)params.set("from",fromMs);if(toMs!=null)params.set("to",toMs);
+      }
       Promise.all([api("/api/calls?" + params.toString()),api("/api/calls/summary?"+params.toString())]).then(function (data) { var d=data[0]; summaryData=data[1];
         if (state.screen !== "calls") return;
         all = d.calls; callF.total = d.total;
@@ -553,7 +575,7 @@
         var inp = h("input", { class: "inp", type: "number", min: "0", placeholder: x[1], "aria-label": x[1], value: callF[x[0]] });
         inp.addEventListener("change", function () { callF[x[0]] = inp.value; callF.offset = 0; load(); }); bar.appendChild(inp);
       });
-      bar.appendChild(h("button", { class: "btn ghost sm", type: "button", onclick: function () { callF = { mgr: "", res: "", q: "", period: "all", minScore: "", maxScore: "", minDuration: "", maxDuration: "", offset: 0, total: 0, limit: 50 }; go("calls"); } }, ["Сбросить фильтры"]));
+      bar.appendChild(h("button", { class: "btn ghost sm", type: "button", onclick: function () { callF = { mgr: "", res: "", q: "", period: "thisWeek", fromDate:"", toDate:"", minScore: "", maxScore: "", minDuration: "", maxDuration: "", offset: 0, total: 0, limit: 50 }; go("calls"); } }, ["Сбросить фильтры"]));
       if (me.role !== "mgr") {
         var seen = {}, opts = [h("option", { value: "" }, ["Все менеджеры"])];
         all.forEach(function (c) { var k = String(c.manager_id || 0); if (!seen[k]) { seen[k] = 1; opts.push(h("option", { value: k }, [c.manager_name || "Не назначен"])); } });

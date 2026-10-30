@@ -492,3 +492,13 @@ textarea.inp { resize: vertical; font: inherit; }
 .quota-track i { display: block; height: 100%; background: var(--acc); }
 .quota-warning { color: var(--acc); }
 .quota-manage { padding: 5px 0 0; border: 0; border-top: 1px solid var(--nav-line); background: transparent; color: var(--nav-ink); text-align: left; font: inherit; cursor: pointer; }
+.criterion { display:inline-block; margin:1px 2px; padding:2px 4px; border-radius:4px; font:11px var(--m); }
+.criterion.ok { background:#d9f2e2; color:#14532d; }
+.criterion.warn { background:#fff0c2; color:#713f12; }
+.criterion.bad { background:#fee2e2; color:#7f1d1d; }
+.criterion.na { background:#e5e7eb; color:#4b5563; }
+.criteria-cell { min-width:170px; max-width:240px; }
+.pager { display:flex; align-items:center; justify-content:center; gap:14px; padding:12px; }
+.mobile-calls { display:none; }
+.mobile-call { width:100%; display:flex; flex-direction:column; align-items:flex-start; gap:5px; padding:12px; background:var(--card); border:0; border-bottom:1px solid var(--line); color:var(--ink); text-align:left; }
+@media(max-width:700px){.mobile-calls{display:block}.tw{display:none}.mobile-call span{font-size:12px;color:var(--ink2)}}
