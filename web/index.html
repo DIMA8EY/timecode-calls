@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Контроль качества звонков с ИИ: анализ звонков менеджеров | Таймкод</title>
-<meta name="description" content="Сервис контроля качества звонков: расшифровка, проверка по чек-листу, дословная цитата и секунда, где ушла сделка. Голосовой тренажёр для менеджеров. Данные в России.">
+<meta name="description" content="Сервис контроля качества звонков: расшифровка, проверка по чек-листу, дословная цитата и секунда, где ушла сделка. Голосовой тренажёр для менеджеров.">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <link rel="canonical" href="{{SITE_URL}}/">
 {{YANDEX_VERIFICATION}}
@@ -79,7 +79,7 @@
         "Поиск момента, на котором ушла сделка",
         "Голосовой тренажёр для менеджеров по продажам",
         "Статистика по менеджерам и неделям",
-        "Обработка данных в России"
+        "Условия обработки данных — в договоре и политике"
       ],
       "provider": { "@id": "{{SITE_URL}}/#org" }
     },
@@ -87,14 +87,14 @@
       "@type": "FAQPage",
       "@id": "{{SITE_URL}}/#faq",
       "mainEntity": [
-        { "@type": "Question", "name": "Как подключить звонки?", "acceptedAnswer": { "@type": "Answer", "text": "Сейчас записи загружаются в кабинет файлами mp3, wav или ogg. Интеграции с телефонией и CRM делаем под первых клиентов: скажите на демо, какая у вас АТС и CRM." } },
+        { "@type": "Question", "name": "Как подключить звонки?", "acceptedAnswer": { "@type": "Answer", "text": "Сейчас записи загружаются в кабинет файлами mp3, wav, ogg, amr или m4a. Интеграции с телефонией и CRM делаем под первых клиентов: скажите на демо, какая у вас АТС и CRM." } },
         { "@type": "Question", "name": "Насколько точна оценка звонков?", "acceptedAnswer": { "@type": "Answer", "text": "Точность расшифровки зависит от качества записи: на шумной линии она ниже. Оценку ставит не нейросеть, а программа по вашей карте, а каждый вывод подкреплён цитатой, которую можно проверить. Неподтверждённые выводы система снимает и показывает это в отчёте." } },
         { "@type": "Question", "name": "Чем Таймкод отличается от речевой аналитики по ключевым словам?", "acceptedAnswer": { "@type": "Answer", "text": "Поиск по ключевым словам отвечает, прозвучало ли слово. Таймкод оценивает разговор по пунктам карты продаж, приводит дословную цитату к каждому выводу, находит секунду, на которой разговор перестал идти к сделке, и даёт менеджеру голосовой тренажёр." } },
         { "@type": "Question", "name": "Работает ли анализ с моно-записями звонков?", "acceptedAnswer": { "@type": "Answer", "text": "Да. Система делит речь на двух говорящих и определяет по смыслу, кто менеджер. На стереозаписи, где каналы раздельны, разделение точнее." } },
         { "@type": "Question", "name": "Можно ли настроить чек-лист под наш скрипт продаж?", "acceptedAnswer": { "@type": "Answer", "text": "Да, оценочную карту подстраиваем под ваш скрипт до начала замеров. Менять её по ходу замеров нельзя, иначе результаты разных недель перестанут быть сравнимы." } },
         { "@type": "Question", "name": "Сколько стоит контроль качества звонков?", "acceptedAnswer": { "@type": "Answer", "text": "Цена зависит от объёма минут разговора. Назовём её на демо-звонке после того, как увидим ваш поток звонков." } },
         { "@type": "Question", "name": "Можно попробовать на наших звонках?", "acceptedAnswer": { "@type": "Answer", "text": "Да. Оставьте заявку, и мы разберём ваши записи, чтобы вы увидели, что система находит в ваших разговорах." } },
-        { "@type": "Question", "name": "Как Таймкод соблюдает 152-ФЗ?", "acceptedAnswer": { "@type": "Answer", "text": "Расшифровка и разбор идут в российском облаке, записи хранятся ограниченное время и доступны только вашей компании, доступ разграничен по ролям. Предупреждать собеседников о записи и иметь основания для обработки обязана компания, загрузившая запись." } }
+        { "@type": "Question", "name": "Как обрабатываются данные звонков?", "acceptedAnswer": { "@type": "Answer", "text": "Компания-клиент определяет цели и правовые основания обработки записей и поручает обработку Таймкоду по договору и поручению. Состав обработчиков, регионы и сроки обработки раскрываются в документах после проверки конфигурации." } }
       ]
     }
   ]
@@ -378,6 +378,12 @@ form.lead textarea { min-height: 76px; resize: vertical; }
 .fmsg.err { background: rgba(255, 106, 43, .14); color: #ffb08a; }
 .fmsg.ok { background: rgba(123, 214, 168, .14); color: var(--green); }
 .lead .btn { width: 100%; }
+.price-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:28px; }
+.price-card { border:1px solid var(--line2); border-radius:18px; padding:24px; background:var(--panel); }
+.price-card h3 { margin:0 0 12px; font-family:var(--serif); font-size:32px; font-weight:500; }
+.price-card .price { font-family:var(--mono); font-size:28px; margin-bottom:14px; }
+.price-card ul { margin:0; padding-left:20px; color:var(--smoke); line-height:1.7; }
+@media(max-width:760px){.price-grid{grid-template-columns:1fr}.price-card{padding:20px}}
 
 /* плавающая кнопка на телефоне */
 .dock { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 50; display: none; transform: translateY(140%); transition: transform .4s ease; }
@@ -407,6 +413,15 @@ footer a:hover { color: var(--ash); }
   .btn, .play, .dock, .card { transition: none; } .btn:hover, .play:hover, .card:hover { transform: none; }
 }
 </style>
+<script>
+(function () {
+  try {
+    var q = new URLSearchParams(location.search), out = JSON.parse(localStorage.getItem("timecode_utm") || "null") || {};
+    ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "ref", "referral"].forEach(function (k) { if (q.get(k)) out[k] = q.get(k); });
+    localStorage.setItem("timecode_utm", JSON.stringify(out));
+  } catch (e) {}
+})();
+</script>
 {{METRIKA}}
 </head>
 <body>
@@ -435,10 +450,10 @@ footer a:hover { color: var(--ash); }
   <div class="wrap">
     <h1 id="hero-title">
       <span class="eyebrow">Контроль качества звонков</span>
-      <span class="h1t">Находите, где менеджеры <em>теряют сделки</em></span>
+      <span class="h1t">100 минут анализа звонков <em>бесплатно</em></span>
     </h1>
-    <p class="lead">Таймкод проверяет каждый звонок по чек-листу и показывает секунду, на которой ушёл клиент: дословная цитата и что нужно было сказать иначе.</p>
-    <a class="btn main" href="#demo">Записаться на демо-звонок</a>
+    <p class="lead">Узнайте, где ваши менеджеры теряют сделки.</p>
+    <a class="btn main" id="heroTrial" href="/app/#register">Получить 100 минут бесплатно</a>
     <a class="alt-link" href="/app/#register">или загрузите свой звонок →</a>
   </div>
 
@@ -473,7 +488,7 @@ footer a:hover { color: var(--ash); }
             <div class="col-h">Разбор по карте</div>
             <ul class="fl" id="findings">
               <li data-at="6.68" class="loss"><span class="v bad">✕</span><div><b>Цена до выяснения задачи</b><small>B1 · 0:06</small></div></li>
-              <li data-at="20.1"><span class="v bad">✕</span><div><b>Согласился на «я подумаю»</b><small>D1 · 0:20</small></div></li>
+  <li data-at="20.1"><span class="v bad">✕</span><div><b>Согласился на «я подумаю»</b><small>D1 · 0:20</small></div></li>
               <li data-at="26.65"><span class="v bad">✕</span><div><b>Нет следующего шага с датой</b><small>E1 · 0:26</small></div></li>
               <li><span class="v bad">✕</span><div><b>Не представился</b><small>A1</small></div></li>
               <li data-at="17"><span class="v ok">✓</span><div><b>Не обещал невыполнимого</b><small>C2 · 0:17</small></div></li>
@@ -492,7 +507,7 @@ footer a:hover { color: var(--ash); }
   <div class="wrap">
     <div class="fact rv"><h2>Каждый звонок, а не выборка</h2><p>Система проверяет все загруженные записи по одной карте.</p></div>
     <div class="fact rv"><h2>Цитата к каждому выводу</h2><p>Нет слов в разговоре — нет и вывода, система его снимает.</p></div>
-    <div class="fact rv"><h2>Данные в России</h2><p>Распознавание и разбор делает Яндекс. Записи хранятся на сервере в России ограниченное время.</p></div>
+    <div class="fact rv"><h2>Понятные условия обработки</h2><p>Обработчики, сроки хранения и порядок удаления фиксируются в политике, договоре и поручении на обработку данных.</p></div>
   </div>
 </div>
 
@@ -506,7 +521,7 @@ footer a:hover { color: var(--ash); }
       <a class="more" href="/primer-otcheta" rel="nofollow">Посмотреть пример отчёта →</a>
     </div>
     <ol class="steps">
-      <li class="step rv"><span class="n" aria-hidden="true">01</span><div><h3>Загружаете запись</h3><p>mp3, wav или ogg. Можно сразу указать менеджера.</p></div></li>
+      <li class="step rv"><span class="n" aria-hidden="true">01</span><div><h3>Загружаете запись</h3><p>mp3, wav, ogg, amr или m4a. Можно сразу указать менеджера.</p></div></li>
       <li class="step rv"><span class="n" aria-hidden="true">02</span><div><h3>Расшифровываем</h3><p>Делим речь на менеджера и клиента, даже на моно-записи.</p></div></li>
       <li class="step rv"><span class="n" aria-hidden="true">03</span><div><h3>Проверяем по чек-листу</h3><p>12 пунктов с весами. Оценку считает программа, а не нейросеть.</p></div></li>
       <li class="step rv"><span class="n" aria-hidden="true">04</span><div><h3>Показываем момент потери</h3><p>Секунда, где разговор перестал идти к сделке, и слова менеджера.</p></div></li>
@@ -554,6 +569,18 @@ footer a:hover { color: var(--ash); }
         <q>Значит, в четверг в одиннадцать я вам наберу</q>
         <div class="mt">Такой фразы в расшифровке нет — вывод снят</div>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ ТАРИФЫ ============ -->
+<section id="pricing" class="lined" aria-labelledby="pricing-title">
+  <div class="wrap">
+    <div class="rv"><div class="kick">Услуги и тарифы</div><h2 id="pricing-title">Контроль качества звонков <em>по понятной цене</em></h2><p class="lead">Таймкод расшифровывает записи, проверяет их по оценочной карте и показывает, где менеджер потерял сделку.</p></div>
+    <div class="price-grid rv">
+      <article class="price-card"><h3>Старт</h3><div class="price">30 000 ₽ <small>в месяц</small></div><ul><li>6 000 минут анализа</li><li>до 10 менеджеров</li><li>оценка звонков по чек-листу</li><li>аналитика и рейтинг</li></ul></article>
+      <article class="price-card"><h3>Рост</h3><div class="price">60 000 ₽ <small>в месяц</small></div><ul><li>15 000 минут анализа</li><li>до 25 менеджеров</li><li>оценка звонков по чек-листу</li><li>аналитика и рейтинг</li></ul></article>
+      <article class="price-card"><h3>Команда</h3><div class="price">100 000 ₽ <small>в месяц</small></div><ul><li>30 000 минут анализа</li><li>до 50 менеджеров</li><li>оценка звонков по чек-листу</li><li>аналитика и рейтинг</li></ul></article>
     </div>
   </div>
 </section>
@@ -629,7 +656,7 @@ footer a:hover { color: var(--ash); }
       <div class="rv"><h3>Записи под контролем</h3><p>Запись можно прослушать и скачать в разборе, по сроку хранения она удаляется, текст и оценка остаются.</p></div>
       <div class="rv"><h3>Доступ по ролям</h3><p>Менеджер видит свои звонки, руководитель — весь отдел.</p></div>
     </div>
-    <p class="warn rv">Предупреждать клиентов о записи и оформлять согласие должна ваша компания. Перед запуском покажите договор юристу.</p>
+    <p class="warn rv">Обработка записей разговоров осуществляется в соответствии с условиями договора и поручения на обработку персональных данных. Компания-клиент обеспечивает наличие законных оснований для записи и передачи разговоров на обработку</p>
   </div>
 </section>
 
@@ -651,14 +678,14 @@ footer a:hover { color: var(--ash); }
   <div class="wrap">
     <div class="rv"><div class="kick">Вопросы</div><h2 id="faq-title">Что обычно <em>спрашивают</em></h2></div>
     <div class="faq rv">
-      <details><summary><h3>Как подключить звонки?</h3></summary><p>Сейчас записи загружаются в кабинет файлами mp3, wav или ogg. Интеграции с телефонией и CRM делаем под первых клиентов: скажите на демо, какая у вас АТС и CRM.</p></details>
+      <details><summary><h3>Как подключить звонки?</h3></summary><p>Сейчас записи загружаются в кабинет файлами mp3, wav, ogg, amr или m4a. Интеграции с телефонией и CRM делаем под первых клиентов: скажите на демо, какая у вас АТС и CRM.</p></details>
       <details><summary><h3>Насколько точна оценка звонков?</h3></summary><p>Точность расшифровки зависит от качества записи: на шумной линии она ниже. Оценку ставит не нейросеть, а программа по вашей карте, а каждый вывод подкреплён цитатой, которую можно проверить. Неподтверждённые выводы система снимает и показывает это в отчёте.</p></details>
       <details><summary><h3>Чем Таймкод отличается от речевой аналитики по ключевым словам?</h3></summary><p>Поиск по ключевым словам отвечает, прозвучало ли слово. Таймкод оценивает разговор по пунктам карты продаж, приводит дословную цитату к каждому выводу, находит секунду, на которой разговор перестал идти к сделке, и даёт менеджеру голосовой тренажёр.</p></details>
       <details><summary><h3>Работает ли анализ с моно-записями звонков?</h3></summary><p>Да. Система делит речь на двух говорящих и определяет по смыслу, кто менеджер. На стереозаписи, где каналы раздельны, разделение точнее.</p></details>
       <details><summary><h3>Можно ли настроить чек-лист под наш скрипт продаж?</h3></summary><p>Да, оценочную карту подстраиваем под ваш скрипт до начала замеров. Менять её по ходу замеров нельзя, иначе результаты разных недель перестанут быть сравнимы.</p></details>
       <details><summary><h3>Сколько стоит контроль качества звонков?</h3></summary><p>Цена зависит от объёма минут разговора. Назовём её на демо-звонке после того, как увидим ваш поток звонков.</p></details>
       <details><summary><h3>Можно попробовать на наших звонках?</h3></summary><p>Да. Оставьте заявку, и мы разберём ваши записи, чтобы вы увидели, что система находит в ваших разговорах.</p></details>
-      <details><summary><h3>Как Таймкод соблюдает 152-ФЗ?</h3></summary><p>Расшифровка и разбор идут в российском облаке, записи хранятся ограниченное время и доступны только вашей компании, доступ разграничен по ролям. Предупреждать собеседников о записи и иметь основания для обработки обязана компания, загрузившая запись. Подробности в <a href="/privacy">политике обработки персональных данных</a>.</p></details>
+      <details><summary><h3>Как обрабатываются данные звонков?</h3></summary><p>Компания-клиент определяет цели и правовые основания обработки записей и поручает обработку Таймкоду на условиях договора и поручения. Аудио хранится 30 дней по умолчанию, а транскрипция и результаты анализа хранятся отдельно. Состав привлечённых обработчиков, регионы обработки и сроки удаления указываются в документах после подтверждения конфигурации. <a href="/privacy">Политика обработки персональных данных</a>.</p></details>
     </div>
   </div>
 </section>
@@ -687,7 +714,7 @@ footer a:hover { color: var(--ash); }
       </div>
       <label class="f">Что хотите проверить <span style="color:var(--smoke2)">(необязательно)</span><textarea name="note" maxlength="1000"></textarea></label>
       <input class="hp" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
-      <label class="cons"><input type="checkbox" name="consent"><span>Даю <a href="/consent" target="_blank" rel="noopener">согласие на обработку персональных данных</a> и принимаю <a href="/privacy" target="_blank" rel="noopener">политику обработки</a>.</span></label>
+      <label class="cons"><input type="checkbox" name="consent"><span>Даю отдельное <a href="/consent" target="_blank" rel="noopener">согласие на обработку персональных данных</a>. С <a href="/privacy" target="_blank" rel="noopener">политикой обработки</a> ознакомлен.</span></label>
       <div class="fmsg" id="leadMsg" role="status" hidden></div>
       <button class="btn main" type="submit">Записаться на демо-звонок</button>
     </form>
@@ -705,8 +732,8 @@ footer a:hover { color: var(--ash); }
         <p>Контроль качества звонков отдела продаж: секунда, цитата и что сделать иначе.</p>
       </div>
       <nav class="ft-col" aria-label="Продукт"><b>Продукт</b><a href="#how">Как работает</a><a href="#trainer">Тренажёр</a><a href="#map">Оценочная карта</a><a href="/app/">Войти в кабинет</a></nav>
-      <nav class="ft-col" aria-label="Материалы"><b>Материалы</b><a href="/blog">Блог</a><a href="/blog/chek-list-ocenki-zvonkov">Чек-лист оценки звонков</a><a href="/blog/rechevaya-analitika">Речевая аналитика</a></nav>
-      <nav class="ft-col" aria-label="Документы"><b>Документы</b><a href="/privacy">Политика обработки персональных данных</a><a href="/consent">Согласие на обработку данных</a><a href="mailto:{{OP_EMAIL}}">{{OP_EMAIL}}</a></nav>
+      <nav class="ft-col" aria-label="Материалы"><b>Материалы</b><a href="/blog">Блог</a><a href="/partners">Партнёрам</a><a href="/blog/chek-list-ocenki-zvonkov">Чек-лист оценки звонков</a><a href="/blog/rechevaya-analitika">Речевая аналитика</a></nav>
+      <nav class="ft-col" aria-label="Документы"><b>Документы</b><a href="/privacy">Политика обработки персональных данных</a><a href="/consent">Согласие на обработку персональных данных</a><a href="/partner-terms">Условия партнёрской программы</a><a href="mailto:{{OP_EMAIL}}">{{OP_EMAIL}}</a></nav>
     </div>
     <div class="ft-legal">
       <span>© 2026 Таймкод</span>
@@ -837,6 +864,14 @@ footer a:hover { color: var(--ash); }
 
   /* ---------- плавающая кнопка на телефоне ---------- */
   var dock = $("dock"), heroBtn = document.querySelector(".hero .btn"), demo = $("demo");
+  var heroTrial = $("heroTrial");
+  if (heroTrial) heroTrial.addEventListener("click", function (e) {
+    e.preventDefault();
+    var target = "/app/?" + (location.search ? location.search.slice(1) : "") + "#register";
+    fetch("/api/me", { credentials: "same-origin" }).then(function (r) {
+      if (r.ok) target = "/app/?" + (location.search ? location.search.slice(1) : "") + "#upload";
+    }).catch(function () {}).then(function () { location.href = target; });
+  });
   if (dock && "IntersectionObserver" in window) {
     var heroVisible = true, demoVisible = false;
     var sync = function () { dock.classList.toggle("on", !heroVisible && !demoVisible); };
@@ -857,7 +892,7 @@ footer a:hover { color: var(--ash); }
     btn.disabled = true;
     fetch("/api/leads", {
       method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "moment" },
-      body: JSON.stringify({ name: f.name.value, contact: f.contact.value, company: f.company.value, teamSize: f.teamSize.value, note: f.note.value, consent: true, website: f.website.value })
+      body: JSON.stringify({ name: f.name.value, contact: f.contact.value, company: f.company.value, teamSize: f.teamSize.value, note: f.note.value, consent: true, consentVersion: "2.0", website: f.website.value })
     }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "Не удалось отправить"); return d; }); })
       .then(function () { form.reset(); say("ok", "Заявка принята. Мы свяжемся с вами по указанному контакту."); })
       .catch(function (err) { say("err", err.message + ". Попробуйте ещё раз."); })

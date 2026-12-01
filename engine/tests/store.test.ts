@@ -10,6 +10,20 @@ beforeAll(async () => {
   s = await import("../src/store.js");
 });
 
+describe("партнёрская заявка", () => {
+  it("повторное одобрение возвращает доступ по прежнему коду", () => {
+    s.addPartnerApplication({ name: "Пётр Партнёр", email: "partner-audit@example.ru", telegram: "@partner_audit", company: "", partnerType: "Физическое лицо", note: "", agreementVersion: "1.0", consentVersion: "2.0" });
+    const application = s.listPartnerApplications().find((x) => x.email === "partner-audit@example.ru")!;
+    expect(s.setPartnerApplicationStatus(Number(application.id), "approved")).toBe(true);
+    const code = String(s.listPartnerApplications().find((x) => x.id === application.id)!.code);
+    expect(s.partnerDashboard(code)?.partner.name).toBe("Пётр Партнёр");
+    expect(s.setPartnerApplicationStatus(Number(application.id), "rejected")).toBe(true);
+    expect(s.partnerDashboard(code)).toBeNull();
+    expect(s.setPartnerApplicationStatus(Number(application.id), "approved")).toBe(true);
+    expect(s.partnerDashboard(code)?.partner.code).toBe(code);
+  });
+});
+
 describe("регистрация и вход", () => {
   it("создаёт компанию и владельца, вход работает", async () => {
     const u = await s.registerCompany("Альфа", "Анна", "anna@alfa.ru", "password123");
@@ -30,6 +44,46 @@ describe("регистрация и вход", () => {
     expect(s.userBySession(t)?.id).toBe(u.id);
     s.endSession(t);
     expect(s.userBySession(t)).toBeNull();
+  });
+});
+
+describe("передача кабинета по письму", () => {
+  it("сохраняет роли до подтверждения и принимает ссылку один раз", async () => {
+    const owner = await s.registerCompany("Передача", "Иван", "owner-transfer@example.ru", "password123");
+    const target = await s.addUser(owner.company_id,"Евгений","evgeny-transfer@example.ru","mgr","password123");
+    const invite = s.requestOwnership(owner,target.email);
+    expect((await s.login(owner.email,"password123"))?.role).toBe("owner");
+    expect((await s.login(target.email,"password123"))?.role).toBe("mgr");
+    expect(s.acceptOwnership(invite.token)).toBe(true);
+    expect(s.acceptOwnership(invite.token)).toBe(false);
+    expect((await s.login(owner.email,"password123"))?.role).toBe("owner");
+    expect((await s.login(target.email,"password123"))?.role).toBe("owner");
+  });
+  it("совладельцы могут приглашать следующих, руководитель не может", async () => {
+    const original = await s.registerCompany("Возврат", "Дмитрий", "dmitry-return@example.ru", "password123");
+    const evgeny = await s.addUser(original.company_id,"Евгений","evgeny-return@example.ru","mgr","password123");
+    const rop = await s.addUser(original.company_id,"РОП","rop-return@example.ru","rop","password123");
+    s.acceptOwnership(s.requestOwnership(original,evgeny.email).token);
+    expect(() => s.requestOwnership(rop,evgeny.email)).toThrow();
+    const currentOwner = (await s.login(evgeny.email,"password123"))!;
+    expect(s.acceptOwnership(s.requestOwnership(currentOwner,rop.email).token)).toBe(true);
+    expect((await s.login(rop.email,"password123"))?.role).toBe("owner");
+    expect((await s.login(original.email,"password123"))?.role).toBe("owner");
+  });
+  it("владелец возвращает другого совладельца в РОПа, сохраняя свой доступ", async () => {
+    const owner = await s.registerCompany("Роли", "Дмитрий", "roles-owner@example.ru", "password123");
+    const target = await s.addUser(owner.company_id, "Евгений", "roles-coowner@example.ru", "rop", "password123");
+    expect(s.acceptOwnership(s.requestOwnership(owner, target.email).token)).toBe(true);
+    const targetSession = s.startSession(target.id);
+    expect(s.userBySession(targetSession)?.role).toBe("owner");
+    expect(() => s.changeRole(owner, owner.id, "rop")).toThrow();
+    expect(() => s.changeRole(owner, target.id, "mgr")).toThrow();
+    s.changeRole(owner, target.id, "rop");
+    expect(s.userBySession(targetSession)).toBeNull();
+    expect((await s.login(target.email, "password123"))?.role).toBe("rop");
+    expect((await s.login(owner.email, "password123"))?.role).toBe("owner");
+    const manager = (await s.login(target.email, "password123"))!;
+    expect(() => s.changeRole(manager, owner.id, "rop")).toThrow();
   });
 });
 
@@ -55,6 +109,55 @@ describe("привязка звонков к загрузившему владе
     expect(s.listCalls(owner, 0, 50, { manager: owner.id })).toHaveLength(1);
     expect(s.countCalls(owner, { manager: owner.id })).toBe(1);
     expect(s.stats(owner).managers).toEqual([{ id: owner.id, name: "Дмитрий", calls: 1, score: 73 }]);
+  });
+});
+
+describe("исправление владельца звонка и имени сотрудника", () => {
+  it("позволяет руководителю привязать старые звонки к менеджеру, отражает это в проблемах и не принимает чужого менеджера", async () => {
+    const owner = await s.registerCompany("Привязка", "Владелец", "assign-owner@example.ru", "password123");
+    const rop = await s.addUser(owner.company_id, "suchkovinvest", "assign-rop@example.ru", "rop", "password123");
+    const mgr = await s.addUser(owner.company_id, "Олег", "assign-mgr@example.ru", "mgr", "password123");
+    const foreign = await s.registerCompany("Другая", "Директор", "assign-foreign@example.ru", "password123");
+    const foreignMgr = await s.addUser(foreign.company_id, "Чужой", "assign-foreign-mgr@example.ru", "mgr", "password123");
+    const ids = ["one.mp3", "two.mp3"].map((name) => {
+      const id = s.createCall(owner.company_id, rop.id, null, name);
+      s.finishCall(id, { duration: 60, score: 30, lossAt: null, rejected: 0, model: "test", mock: false, transcript: {}, findings: [{ code: "B1", verdict: "bad", quote: "Не выяснил задачу", at: 10 }] });
+      return id;
+    });
+    expect(s.listCalls(owner)[0]?.manager_name).toBeNull();
+    expect(s.problemCandidates(owner).find((p) => p.code === "B1")?.managers).toEqual([]);
+    expect(() => s.assignCallManager(mgr, ids[0]!, mgr.id)).toThrow();
+    expect(() => s.assignCallManager(rop, ids[0]!, foreignMgr.id)).toThrow();
+    expect(() => s.assignCallManager(foreign, ids[0]!, foreignMgr.id)).toThrow();
+    ids.forEach((id) => s.assignCallManager(rop, id, mgr.id));
+    expect(s.listCalls(owner)[0]?.manager_name).toBe("Олег");
+    expect(s.problemCandidates(owner).find((p) => p.code === "B1")?.managers).toEqual(["Олег"]);
+    expect(s.listProblems(owner).find((p) => p.code === "B1")?.detectedManagers).toEqual(["Олег"]);
+    s.renameManagedUser(owner, rop.id, "Олег Руководитель");
+    expect(s.listUsers(owner.company_id).find((u: any) => u.id === rop.id)?.name).toBe("Олег Руководитель");
+    expect(() => s.renameManagedUser(rop, owner.id, "Подмена")).toThrow();
+  });
+});
+
+describe("ID сотрудника CRM", () => {
+  it("показывает неизвестный ID, связывает старые звонки и изолирует компании и дубли", async () => {
+    const i = await import("../src/integrations.js");
+    const owner = await s.registerCompany("CRM", "Владелец", "crm-owner@example.ru", "password123");
+    const manager = await s.addUser(owner.company_id, "Олег", "crm-oleg@example.ru", "mgr", "password123");
+    const other = await s.registerCompany("CRM чужая", "Владелец", "crm-other@example.ru", "password123");
+    const crm = { source: "amocrm", employeeId: "48217", callId: "call-100" };
+    const id = s.createCall(owner.company_id, owner.id, null, "crm.mp3", 0, crm);
+    expect(i.crmLinks(owner.company_id).unknown).toMatchObject([{ source: "amocrm", employeeId: "48217", calls: 1 }]);
+    expect(i.managerByCrmId(owner.company_id, "amocrm", "48217")).toBeNull();
+    expect(() => i.linkCrmManager(other, "amocrm", "48217", manager.id)).toThrow();
+    i.linkCrmManager(owner, "amocrm", "48217", manager.id);
+    expect(s.getCall(owner, id)?.manager_id).toBe(manager.id);
+    expect(i.managerByCrmId(owner.company_id, "amocrm", "48217")).toBe(manager.id);
+    expect(i.crmLinks(owner.company_id).unknown).toEqual([]);
+    expect(i.existingCrmCall(owner.company_id, "amocrm", "call-100")).toBe(id);
+    expect(i.existingCrmCall(other.company_id, "amocrm", "call-100")).toBeNull();
+    expect(() => s.createCall(owner.company_id, owner.id, manager.id, "duplicate.mp3", 0, crm)).toThrow();
+    expect(() => i.crmSource("../other")).toThrow();
   });
 });
 
@@ -341,10 +444,10 @@ describe("подтверждение почты и деньги", () => {
   it("резервирует длительность незавершённой загрузки и отклоняет превышение квоты", async () => {
     const u = await s.registerCompany("Квота", "Тест", "quota@test.ru", "password123");
     const id = s.createCall(u.company_id, u.id, null, "long.mp3", 29 * 60);
-    expect(s.quota(u.company_id).left).toBe(1);
-    expect(() => s.createCall(u.company_id, u.id, null, "another.mp3", 2 * 60)).toThrow(/недостаточно/);
+     expect(s.quota(u.company_id).left).toBe(71);
+     expect(() => s.createCall(u.company_id, u.id, null, "another.mp3", 72 * 60)).toThrow(/недостаточно/);
     s.failCall(id, "test");
-    expect(s.quota(u.company_id).left).toBe(30);
+     expect(s.quota(u.company_id).left).toBe(100);
   });
   it("новый владелец не подтверждён, токен подтверждает один раз", async () => {
     const u = await s.registerCompany("Вега", "Вера", "vera@vega.ru", "password123");

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кабинет партнёра — Таймкод</title>
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="wrap" style="max-width:900px;padding:50px 20px">
+  <a class="alt-link" href="/">← Таймкод</a>
+  <h1 style="font-family:var(--serif);font-size:clamp(36px,8vw,56px)">Кабинет партнёра</h1>
+  <div id="app" class="card p">Загрузка…</div>
+</main>
+<script>
+(function () {
+  var code = new URLSearchParams(location.search).get("code");
+  var app = document.getElementById("app");
+  function el(tag, value) { var node = document.createElement(tag); node.textContent = String(value == null ? "" : value); return node; }
+  function money(value) { var n = Number(value); return (Number.isFinite(n) ? n : 0) + " ₽"; }
+  function row(table, cells, tag) {
+    var tr = document.createElement("tr");
+    cells.forEach(function (value) { tr.appendChild(el(tag, value)); });
+    table.appendChild(tr);
+  }
+  if (!code) { app.textContent = "Откройте партнёрскую ссылку из письма администратора."; return; }
+  fetch("/api/partner?code=" + encodeURIComponent(code))
+    .then(function (res) { return res.json().then(function (data) { if (!res.ok) throw Error(data.error || "Ошибка"); return data; }); })
+    .then(function (data) {
+      var partner = data.partner || {}, stats = data.stats || {};
+      app.replaceChildren();
+      app.appendChild(el("h2", partner.name));
+      var ref = document.createElement("p"), referral = location.origin + "/?ref=" + encodeURIComponent(partner.code);
+      ref.append("Реферальная ссылка: ", el("a", referral));
+      ref.lastChild.href = referral;
+      app.appendChild(ref);
+      var copy = el("button", "Скопировать ссылку");
+      copy.className = "btn ghost sm";
+      copy.type = "button";
+      copy.addEventListener("click", function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(referral).then(function () { copy.textContent = "Скопировано"; });
+        } else window.prompt("Скопируйте ссылку", referral);
+      });
+      app.appendChild(copy);
+      [
+        ["Привлечено компаний", stats.clients],
+        ["С оплатой", stats.paidClients],
+        ["Начислено", money(stats.accrued)],
+        ["Выплачено", money(stats.paid)],
+        ["Доступно к выплате", money(Number(stats.accrued || 0) - Number(stats.paid || 0))]
+      ].forEach(function (item) { var p = document.createElement("p"); p.append(item[0] + ": ", el("b", item[1])); app.appendChild(p); });
+      app.appendChild(el("h3", "Начисления"));
+      var table = document.createElement("table"), head = document.createElement("thead"), body = document.createElement("tbody");
+      row(head, ["Дата", "Платёж", "Комиссия", "Статус"], "th");
+      (data.commissions || []).forEach(function (item) {
+        row(body, [new Date(item.created).toLocaleDateString("ru-RU"), money(item.payment_amount), money(item.amount), item.status], "td");
+      });
+      table.append(head, body);
+      var tableWrap = document.createElement("div");
+      tableWrap.style.overflowX = "auto";
+      tableWrap.appendChild(table);
+      app.appendChild(tableWrap);
+    })
+    .catch(function (error) { app.textContent = error.message; });
+})();
+</script>
+</body>
+</html>

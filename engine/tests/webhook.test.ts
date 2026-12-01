@@ -46,7 +46,7 @@ describe("вебхук: закреплённый IP, подпись, загол�
     await new Promise<void>((ok) => sink.listen(0, "127.0.0.1", ok));
     const port = (sink.address() as AddressInfo).port;
 
-    const r = await call("POST", "/api/auth/register", { body: { company: "ВебхукКо", name: "Влад", email: "wh@h.ru", password: "password123", consent: true } });
+    const r = await call("POST", "/api/auth/register", { body: { company: "ВебхукКо", name: "Влад", email: "wh@h.ru", password: "password123", consent: true, consentVersion: "2.0" } });
     expect(r.status).toBe(200);
     store.confirmEmail(store.createEmailToken(r.json.user.id));
     const cookie = r.cookie!;
@@ -71,7 +71,7 @@ describe("вебхук: закреплённый IP, подпись, загол�
     const prev = process.env.WEBHOOK_ALLOW_PRIVATE;
     delete process.env.WEBHOOK_ALLOW_PRIVATE;
     try {
-      const r = await call("POST", "/api/auth/register", { body: { company: "СсрфКо", name: "Том", email: "ssrf@h.ru", password: "password123", consent: true } });
+      const r = await call("POST", "/api/auth/register", { body: { company: "СсрфКо", name: "Том", email: "ssrf@h.ru", password: "password123", consent: true, consentVersion: "2.0" } });
       store.confirmEmail(store.createEmailToken(r.json.user.id));
       const setR = await call("POST", "/api/integrations/webhook", { cookie: r.cookie!, body: { url: "http://127.0.0.1:1/hook", enabled: true } });
       expect(setR.status).toBe(400);

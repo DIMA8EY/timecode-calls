@@ -88,7 +88,11 @@ export async function syncPayment(id: string): Promise<string> {
     try {
       // Повторный вебхук не должен продлить тариф второй раз.
       const r = store.db.prepare("UPDATE payments SET status = 'paid', paid_at = ? WHERE id = ? AND status = 'pending'").run(Date.now(), id);
-      if (Number(r.changes) > 0) store.activatePlan(row.company_id, row.plan);
+      if (Number(r.changes) > 0) {
+        store.activatePlan(row.company_id, row.plan);
+        store.recordPartnerCommission(row.company_id, row.id, row.amount);
+        store.recordAnalyticsEvent(null, "payment", undefined, row.company_id);
+      }
       store.db.exec("COMMIT");
     } catch (e) { store.db.exec("ROLLBACK"); throw e; }
     return "paid";

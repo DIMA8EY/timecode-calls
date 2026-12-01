@@ -62,6 +62,52 @@ export function managerByEmail(companyId: number, email: string): number | null 
   const r = store.db.prepare("SELECT id FROM users WHERE company_id = ? AND lower(email) = ? AND active = 1").get(companyId, email.trim().toLowerCase()) as { id: number } | undefined;
   return r?.id ?? null;
 }
+export function crmSource(value: string): string {
+  const source = value.trim().toLowerCase();
+  if (!/^[a-z0-9_-]{2,40}$/.test(source)) throw new UserError("Укажите CRM: латинские буквы, цифры, _ или -");
+  return source;
+}
+export function crmEmployeeId(value: string): string {
+  const id = value.trim();
+  if (!/^[a-zA-Z0-9._:-]{1,100}$/.test(id)) throw new UserError("Некорректный ID сотрудника CRM");
+  return id;
+}
+export function crmCallId(value: string): string {
+  const id = value.trim();
+  if (!/^[a-zA-Z0-9._:-]{1,200}$/.test(id)) throw new UserError("Некорректный ID звонка CRM");
+  return id;
+}
+export function managerByCrmId(companyId: number, source: string, employeeId: string): number | null {
+  const r = store.db.prepare(`SELECT u.id FROM crm_manager_links l JOIN users u ON u.id=l.manager_id
+    WHERE l.company_id=? AND l.crm_source=? AND l.crm_manager_id=? AND u.company_id=? AND u.role='mgr' AND u.active=1`)
+    .get(companyId, source, employeeId, companyId) as { id: number } | undefined;
+  return r?.id ?? null;
+}
+export function existingCrmCall(companyId: number, source: string, callId: string): number | null {
+  const r = store.db.prepare("SELECT id FROM calls WHERE company_id=? AND crm_source=? AND external_id=?").get(companyId, source, callId) as { id: number } | undefined;
+  return r?.id ?? null;
+}
+export function crmLinks(companyId: number) {
+  const links = store.db.prepare(`SELECT l.crm_source source,l.crm_manager_id employeeId,l.manager_id managerId,u.name managerName
+    FROM crm_manager_links l JOIN users u ON u.id=l.manager_id WHERE l.company_id=? ORDER BY l.crm_source,l.crm_manager_id`).all(companyId);
+  const unknown = store.db.prepare(`SELECT c.crm_source source,c.crm_manager_id employeeId,COUNT(*) calls
+    FROM calls c WHERE c.company_id=? AND c.crm_source IS NOT NULL AND c.crm_manager_id IS NOT NULL AND c.manager_id IS NULL
+    GROUP BY c.crm_source,c.crm_manager_id ORDER BY calls DESC LIMIT 100`).all(companyId);
+  return { links, unknown };
+}
+export function linkCrmManager(user: User, sourceRaw: string, employeeRaw: string, managerId: number) {
+  if (user.role === "mgr") throw new UserError("Недостаточно прав");
+  const source = crmSource(sourceRaw), employeeId = crmEmployeeId(employeeRaw);
+  if (!Number.isInteger(managerId) || !store.db.prepare("SELECT 1 FROM users WHERE id=? AND company_id=? AND role='mgr' AND active=1").get(managerId, user.company_id)) throw new UserError("Выберите активного менеджера вашей компании");
+  store.db.exec("BEGIN IMMEDIATE");
+  try {
+    const old = store.db.prepare("SELECT manager_id id FROM crm_manager_links WHERE company_id=? AND crm_source=? AND crm_manager_id=?").get(user.company_id, source, employeeId) as { id: number } | undefined;
+    store.db.prepare(`INSERT INTO crm_manager_links(company_id,crm_source,crm_manager_id,manager_id,created) VALUES(?,?,?,?,?)
+      ON CONFLICT(company_id,crm_source,crm_manager_id) DO UPDATE SET manager_id=excluded.manager_id`).run(user.company_id, source, employeeId, managerId, Date.now());
+    store.db.prepare("UPDATE calls SET manager_id=? WHERE company_id=? AND crm_source=? AND crm_manager_id=? AND (manager_id IS NULL OR manager_id=?)").run(managerId, user.company_id, source, employeeId, old?.id ?? -1);
+    store.db.exec("COMMIT");
+  } catch (e) { store.db.exec("ROLLBACK"); throw e; }
+}
 
 /* ---------- вебхук: Таймкод сообщает CRM, что разбор готов ---------- */
 export function getWebhook(companyId: number) {

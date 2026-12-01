@@ -173,7 +173,7 @@ function shapeAnalysis(a: Awaited<ReturnType<typeof analyze>>) {
 const runAnalysis = (t: Transcript) => (llmName() === "claude" ? analyze(t) : analyzeYandex(t));
 
 /** Приём записи: проверки, поток в файл, постановка в очередь. Общий для кабинета и для API с ключом. */
-async function acceptUpload(req: http.IncomingMessage, user: store.User, name: string, managerId: number | null, externalId?: string): Promise<number> {
+async function acceptUpload(req: http.IncomingMessage, user: store.User, name: string, managerId: number | null, externalId?: string, crm?: { source: string; employeeId: string; callId: string }): Promise<number> {
   if (!store.isEmailVerified(user.id)) throw new HttpError(403, "Сначала подтвердите почту: ссылка в письме, которое мы отправили при регистрации");
   throttle("upload:" + user.id, 60);
   const fext = path.extname(name).slice(1).toLowerCase();
@@ -187,9 +187,9 @@ async function acceptUpload(req: http.IncomingMessage, user: store.User, name: s
     if (hasStt()) {
       try { duration = await probeDuration(file); } catch (e) { throw new HttpError(400, userMsg(e, "Не удалось определить длительность файла")); }
     }
-    try { id = store.createCall(user.company_id, user.id, managerId, name, duration); }
+    try { id = store.createCall(user.company_id, user.id, managerId, name, duration, crm); }
     catch (e) { throw new HttpError(403, userMsg(e, "Не удалось загрузить")); }
-    if (externalId) integ.setExternalId(id, externalId);
+    if (externalId && !crm) integ.setExternalId(id, externalId);
   } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
   enqueue(() => processCall(id, file, name)).catch((e) => console.error("processCall", e));
   return id;
@@ -201,8 +201,8 @@ async function processCall(id: number, srcFile: string, filename: string) {
   let file = srcFile;
   try {
     let ext = path.extname(filename).replace(/[^.\w]/g, "") || ".mp3";
-    // Телефонные форматы (amr, m4a и др.) переводим в mp3: SpeechKit их не читает, а браузер не проигрывает.
-    if (CONVERTIBLE_EXT.has(ext.slice(1).toLowerCase()) && hasStt()) {
+    // Перед SpeechKit приводим любую запись к mono mp3: его маркировка говорящих не принимает stereo.
+    if (hasStt()) {
       file = path.join(dir, "converted.mp3");
       await toMp3(srcFile, file);
       ext = ".mp3";
@@ -394,6 +394,8 @@ const PUBLIC_PAGES = [
   { loc: "/", priority: "1.0", changefreq: "weekly" },
   { loc: "/privacy", priority: "0.3", changefreq: "yearly" },
   { loc: "/consent", priority: "0.3", changefreq: "yearly" },
+  { loc: "/partners", priority: "0.4", changefreq: "monthly" },
+  { loc: "/partner-terms", priority: "0.2", changefreq: "yearly" },
 ];
 function robotsTxt(req: http.IncomingMessage): string {
   return [
@@ -444,7 +446,9 @@ const server = http.createServer(async (req, res) => {
       if (url.includes("/_")) { if (!serveStatic(req, res, WEB, "/404.html", 404)) send(res, 404, {}); return; }
       if (url === "/demo" || url === "/demo/") { if (serveStatic(req, res, DEMO, "/kabinet.html")) return; }
       else if (url === "/primer-otcheta") { if (serveStatic(req, res, DEMO, "/primer-otcheta.html")) return; }
-      else if (url === "/privacy" || url === "/consent") { if (serveStatic(req, res, WEB, url + ".html")) return; }
+      else if (url === "/privacy" || url === "/consent" || url === "/partner-terms") { if (serveStatic(req, res, WEB, url + ".html")) return; }
+      else if (url === "/partners") { if (serveStatic(req, res, WEB, "/partners.html")) return; }
+      else if (url === "/partner") { if (serveStatic(req, res, WEB, "/partner.html")) return; }
       else if (url === "/app") { res.writeHead(301, { Location: "/app/" }); res.end(); return; }
       else if (url === "/index.html") { res.writeHead(301, { Location: "/" }); res.end(); return; }
       else if (!url.endsWith(".html") || url.startsWith("/app/")) {
@@ -467,11 +471,27 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "POST" && url === "/api/v1/calls") {
         let name = "call.mp3";
         try { name = decodeURIComponent(String(req.headers["x-filename"] || "call.mp3")).slice(0, 200) || "call.mp3"; } catch { /* битое имя */ }
+        const sourceRaw = String(req.headers["x-crm-source"] || "");
+        const employeeRaw = String(req.headers["x-crm-manager-id"] || "");
+        const callRaw = String(req.headers["x-crm-call-id"] || req.headers["x-external-id"] || "");
+        if (!sourceRaw && (employeeRaw || req.headers["x-crm-call-id"])) throw new HttpError(400, "Укажите X-CRM-Source");
+        let crm: { source: string; employeeId: string; callId: string } | undefined;
+        if (sourceRaw) {
+          try { crm = { source: integ.crmSource(sourceRaw), employeeId: employeeRaw ? integ.crmEmployeeId(employeeRaw) : "", callId: integ.crmCallId(callRaw) }; }
+          catch (e) { throw new HttpError(400, userMsg(e, "Некорректные данные CRM")); }
+          const existing = integ.existingCrmCall(ku.company_id, crm.source, crm.callId);
+          if (existing) return send(res, 200, { id: existing, status: "existing", duplicate: true });
+        }
         let managerId: number | null = null;
         const em = String(req.headers["x-manager-email"] || "").trim();
         if (em) { managerId = integ.managerByEmail(ku.company_id, em); if (!managerId) throw new HttpError(400, "Менеджер с такой почтой не найден в компании"); }
+        if (crm?.employeeId) {
+          const linked = integ.managerByCrmId(ku.company_id, crm.source, crm.employeeId);
+          if (linked && managerId && linked !== managerId) throw new HttpError(409, "ID CRM и почта указывают на разных менеджеров. Проверьте привязку.");
+          managerId = linked ?? managerId;
+        }
         const ext = String(req.headers["x-external-id"] || "").trim();
-        const id = await acceptUpload(req, ku, name, managerId, ext || undefined);
+        const id = await acceptUpload(req, ku, name, managerId, ext || undefined, crm);
         return send(res, 202, { id, status: "processing" });
       }
       const one = url.match(/^\/api\/v1\/calls\/(\d+)$/);
@@ -501,10 +521,10 @@ const server = http.createServer(async (req, res) => {
     /* --- без входа --- */
     if (req.method === "POST" && url === "/api/auth/register") {
       throttle(ip);
-      const b = await json<{ company: string; name: string; email: string; password: string; consent: boolean }>(req);
-      if (!b.consent) throw new HttpError(400, "Нужно согласие на обработку персональных данных");
+      const b = await json<{ company: string; name: string; email: string; password: string; consent: boolean; consentVersion?: string; referralCode?: string }>(req);
+      if (!b.consent || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно принять актуальное согласие на обработку персональных данных");
       let u;
-      try { u = await store.registerCompany(String(b.company || ""), String(b.name || ""), String(b.email || ""), String(b.password || "")); }
+      try { u = await store.registerCompany(String(b.company || ""), String(b.name || ""), String(b.email || ""), String(b.password || ""), String(b.referralCode || ""), b.consentVersion); }
       catch (e) { throw new HttpError(400, userMsg(e, "Ошибка регистрации")); }
       notifyRegistration(String(b.company || ""), String(b.name || ""), String(b.email || ""));
       void sendVerification(req, u);
@@ -514,6 +534,12 @@ const server = http.createServer(async (req, res) => {
       throttle("verify:" + ip, 20);
       const ok = store.confirmEmail(new URL(req.url || "", "http://x").searchParams.get("token") || "");
       res.writeHead(302, { Location: "/app/?verified=" + (ok ? "1" : "0") });
+      return void res.end();
+    }
+    if (req.method === "GET" && url === "/api/ownership/accept") {
+      throttle("ownership-accept:" + ip, 20);
+      const ok = store.acceptOwnership(new URL(req.url || "", "http://x").searchParams.get("token") || "");
+      res.writeHead(302, { Location: "/app/?ownership=" + (ok ? "1" : "0") });
       return void res.end();
     }
     if (req.method === "POST" && url === "/api/auth/login") {
@@ -543,18 +569,39 @@ const server = http.createServer(async (req, res) => {
     // Заявка на демо с главной страницы: без входа, с ограничением частоты.
     if (req.method === "POST" && url === "/api/leads") {
       throttle("lead:" + ip);
-      const b = await json<{ name: string; contact: string; company: string; teamSize: string; note: string; consent: boolean; website?: string }>(req);
+      const b = await json<{ name: string; contact: string; company: string; teamSize: string; note: string; consent: boolean; consentVersion?: string; website?: string }>(req);
       if (b.website) return send(res, 200, { ok: true }); // скрытое поле для ботов: люди его не видят
-      if (!b.consent) throw new HttpError(400, "Нужно согласие на обработку персональных данных");
-      const lead = { name: String(b.name || ""), contact: String(b.contact || ""), company: String(b.company || ""), teamSize: String(b.teamSize || ""), note: String(b.note || "") };
+      if (!b.consent || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно принять актуальное согласие на обработку персональных данных");
+      const lead = { name: String(b.name || ""), contact: String(b.contact || ""), company: String(b.company || ""), teamSize: String(b.teamSize || ""), note: String(b.note || ""), consentVersion: b.consentVersion };
       try { store.addLead(lead); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить")); }
       notifyLead(lead);
       return send(res, 200, { ok: true });
     }
+    if (req.method === "POST" && url === "/api/partners/apply") {
+      throttle("partner:" + ip);
+      const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; company?: unknown; partnerType?: unknown; note?: unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
+      if (b.agreement !== true || b.agreementVersion !== "1.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
+      if (b.consent !== true || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
+      const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), agreementVersion: b.agreementVersion, consentVersion: b.consentVersion };
+      try { store.addPartnerApplication(d); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить заявку")); }
+      const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
+      void notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === "GET" && url === "/api/partner") {
+      const d = store.partnerDashboard(new URL(req.url || "", "http://x").searchParams.get("code") || "");
+      if (!d) throw new HttpError(404, "Партнёр не найден");
+      return send(res, 200, d);
+    }
 
     /* --- дальше только после входа --- */
     const user = store.userBySession(cookie(req, "sid"));
+    if (req.method === "GET" && url === "/api/public/support") {
+      const op = operator();
+      return send(res, 200, { support: { email: op.email || null, telegram: op.telegram || null } });
+    }
     if (!user) throw new HttpError(401, "Нужно войти");
     const canManage = user.role !== "mgr";
 
@@ -637,7 +684,38 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url === "/api/admin") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
-      return send(res, 200, store.adminData());
+      return send(res, 200, { ...store.adminData(), partnerApplications: store.listPartnerApplications(), partnerCommissions: store.listPartnerCommissions() });
+    }
+    if (req.method === "POST" && url === "/api/admin/partners/status") {
+      if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
+      const b = await json<{ id?: unknown; status?: unknown }>(req);
+      const status = b.status === "approved" || b.status === "rejected" ? b.status : "";
+      const id = Number(b.id);
+      if (!status || !store.setPartnerApplicationStatus(id, status)) throw new HttpError(400, "Не удалось изменить статус заявки");
+      const application = store.partnerApplication(id);
+      const partnerUrl = application?.code ? `${siteUrl(req)}/partner?code=${encodeURIComponent(application.code)}` : null;
+      const referralUrl = application?.code ? `${siteUrl(req)}/?ref=${encodeURIComponent(application.code)}` : null;
+      let mailed = false;
+      if (status === "approved" && application?.code) {
+        try {
+          mailed = await sendMail(application.email, "Партнёрская заявка Timecode Calls одобрена",
+            `Здравствуйте, ${application.name}!\n\nВаша партнёрская заявка одобрена.\n\nКабинет партнёра:\n${partnerUrl}\n\nРеферальная ссылка для клиентов:\n${referralUrl}\n\nУсловия программы:\n${siteUrl(req)}/partner-terms\n\nСохраните это письмо: ссылка на кабинет содержит ваш персональный код.`);
+        } catch (e) { console.error("partner approval mail error:", e instanceof Error ? e.message : e); }
+      }
+      return send(res, 200, { ok: true, mailed, partnerUrl, referralUrl });
+    }
+    if (req.method === "POST" && url === "/api/admin/partners/payout") {
+      if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
+      const b = await json<{ id?:unknown; payoutRef?:unknown }>(req);
+      if (!store.markPartnerPaid(Number(b.id), String(b.payoutRef || ""))) throw new HttpError(400, "Начисление уже выплачено или не найдено");
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url === "/api/analytics/event") {
+      const b = await json<{ event?: unknown; utm?: unknown }>(req);
+      const event = typeof b.event === "string" ? b.event : "";
+      const utm = b.utm && typeof b.utm === "object" ? b.utm as Record<string, unknown> : undefined;
+      store.recordAnalyticsEvent(user, event, utm);
+      return send(res, 200, { ok: true });
     }
     if (req.method === "GET" && url === "/api/admin/env") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
@@ -710,9 +788,15 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "GET" && url === "/api/integrations") {
         const w = integ.getWebhook(user.company_id);
         return send(res, 200, { keys: integ.listKeys(user.company_id), base: siteUrl(req),
+          crm: integ.crmLinks(user.company_id), managers: store.listUsers(user.company_id).filter((u: any) => u.role === "mgr" && u.active),
           webhook: w ? { url: w.url, enabled: !!w.enabled, secret: user.role === "owner" ? w.secret : null, last_status: w.last_status, last_at: w.last_at } : null });
       }
       try {
+        if (req.method === "POST" && url === "/api/integrations/crm-managers") {
+          const b = await json<{ source?: unknown; employeeId?: unknown; managerId?: unknown }>(req);
+          integ.linkCrmManager(user, String(b.source || ""), String(b.employeeId || ""), Number(b.managerId));
+          return send(res, 200, { ok: true, crm: integ.crmLinks(user.company_id) });
+        }
         if (req.method === "POST" && url === "/api/integrations/keys") { const b = await json<{ name?: unknown }>(req); return send(res, 200, integ.createKey(user, String(b.name || ""))); }
         const kd = url.match(/^\/api\/integrations\/keys\/(\d+)$/);
         if (req.method === "DELETE" && kd) return integ.revokeKey(user, Number(kd[1])) ? send(res, 200, { ok: true }) : send(res, 404, { error: "Ключ не найден" });
@@ -748,6 +832,14 @@ const server = http.createServer(async (req, res) => {
       if (!a) throw new HttpError(404, "Записи нет: срок хранения истёк или файл не сохранялся");
       return serveAudio(req, res, a, new URL(req.url ?? "", "http://x").searchParams.get("download") === "1");
     }
+    const callManager = url.match(/^\/api\/calls\/(\d+)\/manager$/);
+    if (callManager && req.method === "POST") {
+      const b = await json<{ managerId?: unknown }>(req);
+      const managerId = b.managerId === null ? null : Number(b.managerId);
+      if (b.managerId === undefined || (managerId !== null && (!Number.isInteger(managerId) || managerId < 1))) throw new HttpError(400, "Выберите менеджера");
+      try { store.assignCallManager(user, Number(callManager[1]), managerId); return send(res, 200, { ok: true }); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось назначить менеджера")); }
+    }
     const retalk = url.match(/^\/api\/calls\/(\d+)\/talk$/);
     if (retalk && req.method === "POST") {
       const c = store.getCall(user, Number(retalk[1]));
@@ -768,6 +860,13 @@ const server = http.createServer(async (req, res) => {
         return store.deleteCall(user, id) ? send(res, 200, { ok: true }) : send(res, 404, { error: "Звонок не найден" });
       }
     }
+    const retryId = url.match(/^\/api\/calls\/(\d+)\/retry$/);
+    if (retryId && req.method === "POST") {
+      const job = store.retryCall(user, Number(retryId[1]));
+      if (!job) throw new HttpError(400, "Повторная обработка недоступна: сохранённой записи нет или звонок уже обрабатывается");
+      enqueue(() => processCall(Number(retryId[1]), job.file, job.filename)).catch((e) => console.error("retry processCall", e));
+      return send(res, 202, { ok: true, status: "processing" });
+    }
     if (req.method === "POST" && url === "/api/calls") {
       let name = "call.mp3";
       try { name = decodeURIComponent(String(req.headers["x-filename"] || "call.mp3")).slice(0, 200) || "call.mp3"; } catch { /* битое имя файла — берём запасное */ }
@@ -786,6 +885,13 @@ const server = http.createServer(async (req, res) => {
       if (!canManage) throw new HttpError(403, "Недостаточно прав");
       return send(res, 200, { users: store.listUsers(user.company_id) });
     }
+    const renameMember = url.match(/^\/api\/users\/(\d+)\/name$/);
+    if (renameMember && req.method === "POST") {
+      const b = await json<{ name?: unknown }>(req);
+      if (typeof b.name !== "string") throw new HttpError(400, "Укажите имя");
+      try { store.renameManagedUser(user, Number(renameMember[1]), b.name); return send(res, 200, { ok: true }); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось изменить имя")); }
+    }
     if (req.method === "POST" && url === "/api/users") {
       if (!canManage) throw new HttpError(403, "Недостаточно прав");
       const b = await json<{ name: string; email: string; role: store.Role; password: string }>(req);
@@ -793,6 +899,19 @@ const server = http.createServer(async (req, res) => {
       if (b.role === "rop" && user.role !== "owner") throw new HttpError(403, "Руководителя может добавить только владелец");
       try { return send(res, 200, { user: await store.addUser(user.company_id, String(b.name || ""), String(b.email || ""), b.role, String(b.password || "")) }); }
       catch (e) { throw new HttpError(400, userMsg(e, "Ошибка")); }
+    }
+    if (req.method === "POST" && url === "/api/ownership/transfer") {
+      const b = await json<{ email?: unknown }>(req);
+      try {
+        if (!smtpConfigured()) throw new HttpError(503, "Отправка писем не настроена. Обратитесь в поддержку.");
+        const invite = store.requestOwnership(user, String(b.email || ""));
+        try {
+          await sendMail(invite.email, "Приглашение стать совладельцем Таймкода",
+            `Здравствуйте, ${invite.name}!\n\nВас приглашают стать совладельцем кабинета компании. Текущий владелец сохранит доступ. Подтвердите приглашение в течение 48 часов:\n${siteUrl(req)}/api/ownership/accept?token=${invite.token}\n\nЕсли вы не ожидали приглашение, просто проигнорируйте письмо.`);
+        } catch (e) { store.cancelOwnership(invite.token); throw e; }
+        return send(res, 200, { pending: true });
+      }
+      catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, userMsg(e, "Не удалось отправить приглашение. Попробуйте позже.")); }
     }
 
     /* Клиенты для тренировок */

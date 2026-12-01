@@ -46,6 +46,25 @@ CREATE TABLE IF NOT EXISTS leads (
   id INTEGER PRIMARY KEY, created INTEGER NOT NULL, name TEXT NOT NULL, contact TEXT NOT NULL,
   company TEXT, team_size TEXT, note TEXT, consent_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS partner_applications (
+  id INTEGER PRIMARY KEY, created INTEGER NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL,
+  telegram TEXT NOT NULL, company TEXT, partner_type TEXT NOT NULL, note TEXT,
+  agreement_version TEXT NOT NULL, agreement_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
+);
+CREATE INDEX IF NOT EXISTS partner_applications_status ON partner_applications(status, created);
+CREATE TABLE IF NOT EXISTS partners (
+  id INTEGER PRIMARY KEY, application_id INTEGER NOT NULL UNIQUE REFERENCES partner_applications(id),
+  created INTEGER NOT NULL, code TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'active'
+);
+CREATE TABLE IF NOT EXISTS company_referrals (
+  company_id INTEGER PRIMARY KEY REFERENCES companies(id), partner_id INTEGER NOT NULL REFERENCES partners(id), code TEXT NOT NULL, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS partner_commissions (
+  id INTEGER PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id), company_id INTEGER NOT NULL REFERENCES companies(id),
+  payment_id TEXT NOT NULL UNIQUE, payment_amount INTEGER NOT NULL, rate INTEGER NOT NULL, amount INTEGER NOT NULL,
+  created INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'available', note TEXT
+);
+CREATE INDEX IF NOT EXISTS partner_commissions_partner ON partner_commissions(partner_id, created);
 CREATE TABLE IF NOT EXISTS clients (
   id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id), created_by INTEGER NOT NULL REFERENCES users(id),
   created INTEGER NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, company TEXT, industry TEXT, difficulty TEXT NOT NULL,
@@ -101,7 +120,7 @@ export async function checkPassword(pw: string, stored: string): Promise<boolean
 const DUMMY_HASH = (() => { const salt = crypto.randomBytes(16); return `${salt.toString("hex")}:${crypto.scryptSync("x", salt, 64).toString("hex")}`; })();
 
 /* ---------- регистрация и вход ---------- */
-export async function registerCompany(company: string, name: string, email: string, password: string): Promise<User> {
+export async function registerCompany(company: string, name: string, email: string, password: string, referralCode = "", consentVersion = "2.0"): Promise<User> {
   const em = email.trim().toLowerCase();
   if (!company.trim() || !name.trim()) throw new UserError("Укажите название компании и своё имя");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) throw new UserError("Некорректная почта");
@@ -114,8 +133,13 @@ export async function registerCompany(company: string, name: string, email: stri
     if (db.prepare("SELECT 1 FROM users WHERE lower(email) = ?").get(em)) throw new UserError("Эта почта уже зарегистрирована");
     const c = db.prepare("INSERT INTO companies (name, created) VALUES (?, ?)").run(company.trim(), now());
     const u = db.prepare(
-      "INSERT INTO users (company_id, email, name, role, pass_hash, consent_at, created, email_verified) VALUES (?, ?, ?, 'owner', ?, ?, ?, 0)"
-    ).run(Number(c.lastInsertRowid), em, name.trim(), hash, now(), now());
+      "INSERT INTO users (company_id, email, name, role, pass_hash, consent_at, consent_version, created, email_verified) VALUES (?, ?, ?, 'owner', ?, ?, ?, ?, 0)"
+    ).run(Number(c.lastInsertRowid), em, name.trim(), hash, now(), consentVersion, now());
+    const code = referralCode.trim().slice(0, 40);
+    if (code) {
+      const partner = db.prepare("SELECT id FROM partners WHERE code = ? AND status = 'active'").get(code) as { id: number } | undefined;
+      if (partner) db.prepare("INSERT OR IGNORE INTO company_referrals (company_id,partner_id,code,created) VALUES (?,?,?,?)").run(Number(c.lastInsertRowid), partner.id, code, now());
+    }
     db.exec("COMMIT");
     return { id: Number(u.lastInsertRowid), company_id: Number(c.lastInsertRowid), email: em, name: name.trim(), role: "owner" };
   } catch (e) {
@@ -395,15 +419,15 @@ export function activatePlan(companyId: number, planId: string, periods = 1): nu
   db.prepare("UPDATE companies SET plan = ?, plan_until = ? WHERE id = ?").run(plan.id, until, companyId);
   return until;
 }
-export function createCall(companyId: number, uploadedBy: number, managerId: number | null, filename: string, reservedSeconds = 0): number {
+export function createCall(companyId: number, uploadedBy: number, managerId: number | null, filename: string, reservedSeconds = 0, crm?: { source: string; employeeId: string; callId: string }): number {
   db.exec("BEGIN IMMEDIATE"); // проверка лимита и вставка — одним шагом, иначе параллельные загрузки обходят лимит
   try {
     const q = quota(companyId);
     const required = Math.ceil(Math.max(0, reservedSeconds) / 60);
     if (q.left <= 0 || (required > 0 && q.left < required)) throw new UserError(q.trial ? `Пробных минут распознавания недостаточно для этого файла. Выберите тариф в разделе «Тарифы».` : "Оставшихся минут тарифа недостаточно для этого файла. Перейдите на старший тариф в разделе «Тарифы».");
     const r = db.prepare(
-      "INSERT INTO calls (company_id, manager_id, uploaded_by, filename, created, status, duration) VALUES (?, ?, ?, ?, ?, 'processing', ?)"
-    ).run(companyId, managerId, uploadedBy, filename, now(), reservedSeconds || null);
+      "INSERT INTO calls (company_id, manager_id, uploaded_by, filename, created, status, duration, crm_source, crm_manager_id, external_id) VALUES (?, ?, ?, ?, ?, 'processing', ?, ?, ?, ?)"
+    ).run(companyId, managerId, uploadedBy, filename, now(), reservedSeconds || null, crm?.source ?? null, crm?.employeeId || null, crm?.callId ?? null);
     db.exec("COMMIT");
     return Number(r.lastInsertRowid);
   } catch (e) {
@@ -470,6 +494,36 @@ export const MIGRATIONS: string[][] = [
   ],
   [ // 6: удалить ложные отметки потери на нулевой секунде
     "UPDATE calls SET loss_at = NULL WHERE loss_at <= 0",
+  ],
+  [ // 7: обезличенные события воронки
+    `CREATE TABLE IF NOT EXISTS analytics_events (
+      id INTEGER PRIMARY KEY, scope TEXT NOT NULL, event TEXT NOT NULL, created INTEGER NOT NULL,
+      utm_source TEXT, utm_medium TEXT, utm_campaign TEXT, utm_content TEXT, utm_term TEXT,
+      UNIQUE(scope, event)
+    )`,
+    "CREATE INDEX IF NOT EXISTS analytics_events_event ON analytics_events(event, created)",
+  ],
+  [ // 8: ручные выплаты партнёрам
+    "ALTER TABLE partner_commissions ADD COLUMN paid_at INTEGER",
+    "ALTER TABLE partner_commissions ADD COLUMN payout_ref TEXT",
+  ],
+  [ // 9: сотрудники CRM и уникальность импортированных звонков
+    "ALTER TABLE calls ADD COLUMN crm_source TEXT",
+    "ALTER TABLE calls ADD COLUMN crm_manager_id TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS calls_crm_unique ON calls(company_id, crm_source, external_id) WHERE crm_source IS NOT NULL AND external_id IS NOT NULL",
+    `CREATE TABLE IF NOT EXISTS crm_manager_links (
+      company_id INTEGER NOT NULL REFERENCES companies(id), crm_source TEXT NOT NULL, crm_manager_id TEXT NOT NULL,
+      manager_id INTEGER NOT NULL REFERENCES users(id), created INTEGER NOT NULL,
+      PRIMARY KEY(company_id, crm_source, crm_manager_id)
+    )`,
+  ],
+  [ // 10: версия текста согласия для регистрации и заявок
+    "ALTER TABLE users ADD COLUMN consent_version TEXT",
+    "ALTER TABLE leads ADD COLUMN consent_version TEXT",
+  ],
+  [ // 11: отдельное согласие партнёра на обработку персональных данных
+    "ALTER TABLE partner_applications ADD COLUMN consent_version TEXT",
+    "ALTER TABLE partner_applications ADD COLUMN consent_at INTEGER",
   ],
 ];
 export function migrate(): number {
@@ -568,6 +622,22 @@ export function getCall(user: User, id: number) {
   if (user.role === "mgr" && row.manager_id !== user.id) return null;
   return { ...row, transcript: safeParse(row.transcript), findings: safeParse(row.findings) };
 }
+/** Привязка уже загруженного звонка к менеджеру без повторного распознавания. */
+export function assignCallManager(actor: User, callId: number, managerId: number | null) {
+  if (actor.role === "mgr") throw new UserError("Назначать менеджера может только владелец или руководитель");
+  const call = db.prepare("SELECT id FROM calls WHERE id=? AND company_id=?").get(callId, actor.company_id);
+  if (!call) throw new UserError("Звонок не найден");
+  if (managerId !== null && (!Number.isInteger(managerId) || !managerBelongs(actor.company_id, managerId))) throw new UserError("Менеджер не найден в компании");
+  db.prepare("UPDATE calls SET manager_id=? WHERE id=? AND company_id=?").run(managerId, callId, actor.company_id);
+}
+export function retryCall(user: User, id: number): { file: string; filename: string } | null {
+  const row = db.prepare("SELECT audio,filename,manager_id,status FROM calls WHERE id=? AND company_id=?").get(id, user.company_id) as { audio:string|null; filename:string; manager_id:number|null; status:string } | undefined;
+  if (!row || user.role === "mgr" && row.manager_id !== user.id || row.status !== "error" || !row.audio) return null;
+  const file = audioFile(row.audio);
+  if (!fs.existsSync(file)) return null;
+  db.prepare("UPDATE calls SET status='processing',error=NULL,kind=NULL,reason=NULL WHERE id=?").run(id);
+  return { file, filename: row.filename };
+}
 export function deleteCall(user: User, id: number): boolean {
   if (user.role === "mgr") return false;
   const a = db.prepare("SELECT audio FROM calls WHERE id = ? AND company_id = ?").get(id, user.company_id) as { audio: string | null } | undefined;
@@ -576,9 +646,54 @@ export function deleteCall(user: User, id: number): boolean {
   return ok;
 }
 
+db.exec(`CREATE TABLE IF NOT EXISTS ownership_invites (
+ token_hash TEXT PRIMARY KEY, company_id INTEGER NOT NULL, actor_id INTEGER NOT NULL,
+ target_id INTEGER NOT NULL, expires INTEGER NOT NULL
+);`);
+
+/** Приглашение совладельца: существующие владельцы сохраняют доступ. */
+export function requestOwnership(actor: User, email: string): { token: string; email: string; name: string } {
+  if (actor.role !== "owner") throw new UserError("Пригласить совладельца может только владелец");
+  const em = email.trim().toLowerCase();
+  const target = db.prepare("SELECT id, company_id, role, active FROM users WHERE lower(email)=?").get(em) as { id:number; company_id:number; role:Role; active:number } | undefined;
+  if (!target || target.company_id !== actor.company_id) throw new UserError("Пользователь с такой почтой не найден в вашей компании. Сначала добавьте его в команду.");
+  if (target.id === actor.id || target.role === "owner" || target.active === 0) throw new UserError("Нельзя передать кабинет этому пользователю");
+  const token = crypto.randomBytes(32).toString("hex");
+  db.prepare("DELETE FROM ownership_invites WHERE company_id=? AND target_id=?").run(actor.company_id,target.id);
+  db.prepare("INSERT INTO ownership_invites (token_hash,company_id,actor_id,target_id,expires) VALUES (?,?,?,?,?)").run(sha(token),actor.company_id,actor.id,target.id,now()+VERIFY_TTL_MS);
+  const name = (db.prepare("SELECT name FROM users WHERE id=?").get(target.id) as {name:string}).name;
+  return {token,email:em,name};
+}
+export function cancelOwnership(token: string) {
+  db.prepare("DELETE FROM ownership_invites WHERE token_hash=?").run(sha(token));
+}
+export function acceptOwnership(token: string): boolean {
+  const invite = db.prepare("SELECT * FROM ownership_invites WHERE token_hash=?").get(sha(token)) as {token_hash:string;company_id:number;actor_id:number;target_id:number;expires:number}|undefined;
+  if (!invite || invite.expires < now()) return false;
+  db.exec("BEGIN");
+  try {
+    const actor = db.prepare("SELECT role,active FROM users WHERE id=? AND company_id=?").get(invite.actor_id,invite.company_id) as {role:Role;active:number}|undefined;
+    const target = db.prepare("SELECT role,active FROM users WHERE id=? AND company_id=?").get(invite.target_id,invite.company_id) as {role:Role;active:number}|undefined;
+    if (!actor?.active || !target?.active || actor.role !== "owner" || target.role === "owner") {
+      db.exec("ROLLBACK"); return false;
+    }
+    db.prepare("UPDATE users SET role='owner',email_verified=1 WHERE id=?").run(invite.target_id);
+    db.prepare("DELETE FROM ownership_invites WHERE token_hash=?").run(invite.token_hash);
+    db.exec("COMMIT");
+  } catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
+  return true;
+}
+
 /* ---------- команда ---------- */
 export function listUsers(companyId: number) {
   return db.prepare("SELECT id, name, email, role, active, created FROM users WHERE company_id = ? ORDER BY created").all(companyId);
+}
+/** Руководитель может исправить имя менеджера, владелец — любого сотрудника кроме других владельцев. */
+export function renameManagedUser(actor: User, targetId: number, name: string) {
+  const target = member(actor.company_id, targetId);
+  if (!target || target.id === actor.id || target.role === "owner" || actor.role === "mgr" || (actor.role === "rop" && target.role !== "mgr")) throw new UserError("Нет прав изменить имя сотрудника");
+  renameUser(targetId, name);
+  db.prepare("UPDATE problem_managers SET manager_name=? WHERE manager_id=? AND problem_id IN (SELECT id FROM problems WHERE company_id=?)").run(name.trim().slice(0, 80), targetId, actor.company_id);
 }
 /* ---------- управление сотрудниками ---------- */
 type Member = { id: number; role: Role; active: number };
@@ -597,18 +712,30 @@ export function setActive(actor: User, targetId: number, active: boolean) {
 export function changeRole(actor: User, targetId: number, role: string) {
   const t = member(actor.company_id, targetId);
   if (!t || actor.role !== "owner") throw new UserError("Роль меняет только владелец");
-  if (t.id === actor.id || t.role === "owner") throw new UserError("Роль владельца изменить нельзя");
+  if (t.id === actor.id) throw new UserError("Свою роль владельца изменить нельзя");
   if (role !== "rop" && role !== "mgr") throw new UserError("Роль: руководитель или менеджер");
+  if (t.role === "owner" && role !== "rop") throw new UserError("Совладельца можно вернуть только в роль руководителя");
+  if (t.role === "owner") {
+    db.exec("BEGIN");
+    try {
+      db.prepare("UPDATE users SET role = 'rop' WHERE id = ?").run(targetId);
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(targetId);
+      db.prepare("DELETE FROM ownership_invites WHERE actor_id = ?").run(targetId);
+      db.exec("COMMIT");
+    } catch (e) { db.exec("ROLLBACK"); throw e; }
+    return;
+  }
   db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, targetId);
 }
 /** Удаляет сотрудника насовсем: почта освобождается, его звонки остаются в компании без менеджера. */
 export function deleteUser(actor: User, targetId: number) {
   const t = member(actor.company_id, targetId);
-  if (!t || actor.role !== "owner") throw new UserError("Удалять сотрудников может только владелец");
+  if (!t || (actor.role !== "owner" && !(actor.role === "rop" && t.role === "mgr"))) throw new UserError("Удалять менеджера может владелец или руководитель");
   if (t.id === actor.id || t.role === "owner") throw new UserError("Владельца удалить нельзя");
   db.exec("BEGIN");
   try {
     db.prepare("UPDATE calls SET manager_id = NULL WHERE manager_id = ?").run(targetId);
+    db.prepare("DELETE FROM crm_manager_links WHERE manager_id = ?").run(targetId);
     db.prepare("UPDATE calls SET uploaded_by = NULL WHERE uploaded_by = ?").run(targetId);
     db.prepare("UPDATE clients SET created_by = ? WHERE created_by = ?").run(actor.id, targetId);
     db.prepare("DELETE FROM trainings WHERE user_id = ?").run(targetId);
@@ -772,7 +899,7 @@ export function auditReport(user: User) {
   const candidates = db.prepare(`SELECT id, created, duration, score, loss_at, findings, transcript FROM calls
     WHERE company_id = ? AND status='done' AND kind='talk' AND mock=0 AND duration > 0 AND score IS NOT NULL
     ORDER BY created DESC LIMIT 5000`).all(user.company_id) as { id:number; created:number; duration:number|null; score:number; loss_at:number|null; findings:string|null; transcript:string|null }[];
-  // Берём новейшие звонки целиком, пока их суммарная длительность не превысит пробные 30 минут.
+  // Берём новейшие звонки целиком, пока их суммарная длительность не превысит лимит управленческого аудита.
   const rows: typeof candidates = [];
   let selectedSeconds = 0;
   for (const c of candidates) {
@@ -848,7 +975,7 @@ export function listProblems(user: User) {
   for (const p of live) db.prepare("INSERT OR IGNORE INTO problems(company_id,code,created,updated) VALUES(?,?,?,?)").run(user.company_id,p.code,now(),now());
   processDueProblemRechecks(user.company_id);
   const records = db.prepare(`SELECT p.*,u.name assigned_rop_name FROM problems p LEFT JOIN users u ON u.id=p.assigned_rop_id WHERE p.company_id=? ORDER BY p.updated DESC`).all(user.company_id) as any[];
-  return records.map((p) => ({...live.find((x)=>x.code===p.code),...p,managers:db.prepare("SELECT manager_id id,manager_name name FROM problem_managers WHERE problem_id=? ORDER BY manager_name").all(p.id),history:db.prepare("SELECT actor_name,kind,status,note,created FROM problem_actions WHERE problem_id=? ORDER BY created DESC LIMIT 30").all(p.id),rechecks:db.prepare("SELECT * FROM problem_rechecks WHERE problem_id=? ORDER BY scheduled DESC LIMIT 10").all(p.id)}));
+  return records.map((p) => { const detected=live.find((x)=>x.code===p.code); return {...detected,...p,detectedManagers:detected?.managers??[],managers:db.prepare("SELECT manager_id id,manager_name name FROM problem_managers WHERE problem_id=? ORDER BY manager_name").all(p.id),history:db.prepare("SELECT actor_name,kind,status,note,created FROM problem_actions WHERE problem_id=? ORDER BY created DESC LIMIT 30").all(p.id),rechecks:db.prepare("SELECT * FROM problem_rechecks WHERE problem_id=? ORDER BY scheduled DESC LIMIT 10").all(p.id)}; });
 }
 function processDueProblemRechecks(companyId:number){
   const due=db.prepare(`SELECT r.id,r.problem_id,r.baseline_calls,r.baseline_bad,r.created,p.code FROM problem_rechecks r JOIN problems p ON p.id=r.problem_id WHERE p.company_id=? AND r.verdict IS NULL AND r.scheduled<=?`).all(companyId,now()) as {id:number;problem_id:number;baseline_calls:number;baseline_bad:number;created:number;code:string}[];
@@ -995,31 +1122,123 @@ export function analytics(user: User, days: number, managerId: number | null) {
 }
 
 /* ---------- заявки с сайта ---------- */
-export function addLead(d: { name: string; contact: string; company: string; teamSize: string; note: string }) {
+export function addLead(d: { name: string; contact: string; company: string; teamSize: string; note: string; consentVersion: string }) {
   const name = d.name.trim().slice(0, 120), contact = d.contact.trim().slice(0, 160);
   if (!name) throw new UserError("Укажите, как к вам обращаться");
   if (!/[@\d]/.test(contact) || contact.length < 5) throw new UserError("Укажите телефон или почту, чтобы мы могли связаться");
-  db.prepare("INSERT INTO leads (created, name, contact, company, team_size, note, consent_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .run(now(), name, contact, d.company.trim().slice(0, 160), d.teamSize.slice(0, 40), d.note.trim().slice(0, 1000), now());
+  const acceptedAt = now();
+  db.prepare("INSERT INTO leads (created, name, contact, company, team_size, note, consent_at, consent_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(acceptedAt, name, contact, d.company.trim().slice(0, 160), d.teamSize.slice(0, 40), d.note.trim().slice(0, 1000), acceptedAt, d.consentVersion);
 }
 export function listLeads() {
   return db.prepare("SELECT id, created, name, contact, company, team_size, note FROM leads ORDER BY created DESC LIMIT 500").all();
+}
+export function addPartnerApplication(d: { name: string; email: string; telegram: string; company: string; partnerType: string; note: string; agreementVersion: string; consentVersion: string }) {
+  const name = d.name.trim().slice(0, 160), email = d.email.trim().toLowerCase().slice(0, 240), telegram = d.telegram.trim().slice(0, 120);
+  if (name.length < 2) throw new UserError("Укажите имя и фамилию");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new UserError("Укажите корректный email");
+  if (telegram.length < 2) throw new UserError("Укажите Telegram");
+  if (!d.partnerType.trim()) throw new UserError("Выберите тип партнёра");
+  const stamp = now();
+  db.prepare("INSERT INTO partner_applications (created,name,email,telegram,company,partner_type,note,agreement_version,agreement_at,consent_version,consent_at,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending')")
+    .run(stamp, name, email, telegram, d.company.trim().slice(0, 160), d.partnerType.trim().slice(0, 40), d.note.trim().slice(0, 1000), d.agreementVersion, stamp, d.consentVersion, stamp);
+}
+export function listPartnerApplications() {
+  return db.prepare("SELECT a.id,a.created,a.name,a.email,a.telegram,a.company,a.partner_type,a.note,a.agreement_version,a.agreement_at,a.consent_version,a.consent_at,a.status,p.code,p.created AS activated_at FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id ORDER BY a.created DESC LIMIT 500").all();
+}
+export function partnerApplication(id: number) {
+  return db.prepare("SELECT a.id,a.name,a.email,a.status,a.agreement_version,a.consent_version,p.code FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id WHERE a.id=?").get(id) as {id:number;name:string;email:string;status:string;agreement_version:string;consent_version:string|null;code:string|null}|undefined;
+}
+export function setPartnerApplicationStatus(id: number, status: "approved" | "rejected") {
+  const existing = db.prepare("SELECT id FROM partner_applications WHERE id = ?").get(id) as { id: number } | undefined;
+  if (!existing) return false;
+  db.exec("BEGIN");
+  try {
+    db.prepare("UPDATE partner_applications SET status = ? WHERE id = ?").run(status, id);
+    if (status === "approved") {
+      const has = db.prepare("SELECT id FROM partners WHERE application_id = ?").get(id);
+      if (has) db.prepare("UPDATE partners SET status = 'active' WHERE application_id = ?").run(id);
+      else {
+        let code = "";
+        do { code = crypto.randomBytes(5).toString("hex"); } while (db.prepare("SELECT 1 FROM partners WHERE code = ?").get(code));
+        db.prepare("INSERT INTO partners (application_id,created,code,status) VALUES (?,?,?,'active')").run(id, now(), code);
+      }
+    }
+    if (status === "rejected") db.prepare("UPDATE partners SET status = 'disabled' WHERE application_id = ?").run(id);
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return true;
+}
+export function recordPartnerCommission(companyId: number, paymentId: string, paymentAmount: number): boolean {
+  const ref = db.prepare("SELECT partner_id FROM company_referrals WHERE company_id = ?").get(companyId) as { partner_id: number } | undefined;
+  if (!ref || paymentAmount <= 0) return false;
+  const count = Number((db.prepare("SELECT COUNT(*) AS n FROM partner_commissions WHERE company_id = ? AND status <> 'reversed'").get(companyId) as { n: number }).n);
+  if (count >= 3) return false;
+  const amount = Math.round(paymentAmount * 20 / 100);
+  db.prepare("INSERT OR IGNORE INTO partner_commissions (partner_id,company_id,payment_id,payment_amount,rate,amount,created,status) VALUES (?,?,?,?,?,?,?,'available')")
+    .run(ref.partner_id, companyId, paymentId, paymentAmount, 20, amount, now());
+  return true;
+}
+export function listPartnerCommissions() {
+  return db.prepare("SELECT c.*, p.code, a.name, a.email, a.telegram FROM partner_commissions c JOIN partners p ON p.id=c.partner_id JOIN partner_applications a ON a.id=p.application_id ORDER BY c.created DESC LIMIT 500").all();
+}
+export function partnerByCode(code: string) {
+  return db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.code=? AND p.status='active'").get(code) as { id:number; code:string; status:string; name:string; email:string; telegram:string } | undefined;
+}
+export function partnerDashboard(code: string) {
+  const p = partnerByCode(code); if (!p) return null;
+  const rows = db.prepare("SELECT payment_amount,rate,amount,created,status,paid_at,payout_ref FROM partner_commissions WHERE partner_id=? ORDER BY created DESC").all(p.id) as {payment_amount:number;rate:number;amount:number;created:number;status:string;paid_at:number|null;payout_ref:string|null}[];
+  return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), accrued:rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:rows.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0)}, commissions:rows };
+}
+export function markPartnerPaid(id:number, payoutRef:string) {
+  return db.prepare("UPDATE partner_commissions SET status='paid',paid_at=?,payout_ref=? WHERE id=? AND status='available'").run(now(), payoutRef.trim().slice(0,160), id).changes > 0;
 }
 
 const ADMIN_EMAIL = "dimasu2008@mail.ru";
 export function isAdmin(user: User): boolean { return user.email === ADMIN_EMAIL && isEmailVerified(user.id); }
 
+const ANALYTICS_EVENTS = new Set(["registration", "first_call_uploaded", "first_report", "demo_booked", "payment"]);
+export type AnalyticsEvent = typeof ANALYTICS_EVENTS extends Set<infer T> ? T : never;
+export function recordAnalyticsEvent(user: User | null, event: string, utm?: Record<string, unknown>, companyId?: number): boolean {
+  if (!ANALYTICS_EVENTS.has(event)) return false;
+  const cid = companyId ?? user?.company_id;
+  const scope = user ? `u:${user.id}` : cid ? `c:${cid}` : null;
+  if (!scope) return false;
+  const clean = (key: string) => typeof utm?.[key] === "string" ? String(utm[key]).replace(/[^\w .:/-]/g, "").slice(0, 160) || null : null;
+  const r = db.prepare(`INSERT OR IGNORE INTO analytics_events
+    (scope,event,created,utm_source,utm_medium,utm_campaign,utm_content,utm_term) VALUES (?,?,?,?,?,?,?,?)`)
+    .run(scope, event, now(), clean("utm_source"), clean("utm_medium"), clean("utm_campaign"), clean("utm_content"), clean("utm_term"));
+  return Number(r.changes) > 0;
+}
+
 export function adminData() {
   const companies = db.prepare(`
     SELECT c.id, c.name, c.created,
+      c.plan, c.plan_until,
       (SELECT email FROM users WHERE company_id = c.id AND role = 'owner' ORDER BY id LIMIT 1) as owner_email,
       (SELECT COUNT(*) FROM users WHERE company_id = c.id) as users,
       (SELECT COUNT(*) FROM calls WHERE company_id = c.id) as calls,
       (SELECT COUNT(*) FROM calls WHERE company_id = c.id AND status='done') as done
     FROM companies c ORDER BY c.created DESC
-  `).all();
+  `).all() as { id:number; name:string; created:number; plan:string|null; plan_until:number|null; owner_email:string|null; users:number; calls:number; done:number }[];
+  const companiesWithUsage = companies.map((c) => {
+    const current = companyPlan(c.id), q = quota(c.id);
+    return {
+      id: c.id, name: c.name, created: c.created, owner_email: c.owner_email,
+      users: Number(c.users), calls: Number(c.calls), done: Number(c.done),
+      plan: current.plan?.name ?? "Пробный",
+      amount: current.plan?.price ?? 0,
+      minutesLimit: q.limit,
+      minutesUsed: q.used,
+      minutesLeft: Math.max(0, q.left),
+      periodUntil: current.until,
+    };
+  });
   const leads = listLeads();
   const totalCalls = Number((db.prepare("SELECT COUNT(*) as n FROM calls").get() as { n: number }).n);
   const totalUsers = Number((db.prepare("SELECT COUNT(*) as n FROM users").get() as { n: number }).n);
-  return { companies, leads, totalCalls, totalUsers };
+  return { companies: companiesWithUsage, leads, totalCalls, totalUsers };
 }

@@ -1,0 +1,14 @@
+[Unit]
+Description=Timecode application
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/timecode/engine
+ExecStart=/usr/bin/npm run serve
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target

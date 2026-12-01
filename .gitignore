@@ -23,3 +23,6 @@ node_modules/
 dist/
 out/
 .claude/
+*.log
+/tools/test-60min.mp3
+/tools/test-60min.wav

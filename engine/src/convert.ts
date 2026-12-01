@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { UserError } from "./errors.js";
+import fs from "node:fs";
+import path from "node:path";
 
 /** Форматы, которые SpeechKit принимает как есть. */
 export const NATIVE_EXT = new Set(["mp3", "wav", "ogg", "opus"]);
@@ -26,15 +28,19 @@ export function probeDuration(src: string): Promise<number> {
   }));
 }
 
-/** Переводит запись в mp3. Каналы сохраняются: по двум каналам распознавание отделяет менеджера от клиента. */
+/** Переводит запись в mono mp3: SpeechKit с включённой маркировкой говорящих принимает только mono. */
 export function toMp3(src: string, dest: string): Promise<void> {
   const bin = ffmpegPath();
   if (!bin) return Promise.reject(new UserError("Этот формат на сервере не поддерживается. Загрузите mp3, wav или ogg."));
   return new Promise((ok, fail) => {
-    execFile(bin, ["-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn", "-c:a", "libmp3lame", "-b:a", "96k", dest],
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    execFile(bin, ["-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "96k", dest],
       { timeout: 5 * 60000, windowsHide: true }, (err, _out, stderr) => {
         if (err) { console.error("ffmpeg", String(stderr).slice(0, 500)); fail(new UserError("Не удалось прочитать запись: файл повреждён или это не аудио.")); }
-        else ok();
+        else if (!fs.existsSync(dest) || fs.statSync(dest).size < 256) {
+          console.error("ffmpeg: output file was not created", { src, dest, bin });
+          fail(new UserError("Не удалось подготовить аудио для распознавания. Попробуйте загрузить запись ещё раз."));
+        } else ok();
       });
   });
 }

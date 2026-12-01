@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Партнёрская программа — Таймкод</title>
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="stylesheet" href="/style.css">
+<style>
+.partners { max-width: 760px; margin: 0 auto; padding: 72px 20px 100px; }
+.partners h1 { font-family: var(--serif); font-size: clamp(44px, 8vw, 82px); line-height: .98; font-weight: 500; margin: 24px 0; }
+.partners .lead { max-width: 600px; color: var(--smoke); font-size: 20px; line-height: 1.5; }
+.partner-card { margin-top: 36px; padding: 28px; border: 1px solid var(--line2); border-radius: 22px; background: var(--panel); }
+.partner-terms { display: grid; gap: 12px; margin: 24px 0 32px; color: var(--smoke); }
+.partner-form { display: grid; gap: 14px; }
+.partner-form label { display:grid; gap:7px; color:var(--smoke); font-size:14px; }
+.partner-form input,.partner-form select,.partner-form textarea { width:100%; box-sizing:border-box; border:1px solid var(--line2); border-radius:12px; padding:13px 15px; background:rgba(0,0,0,.2); color:var(--ash); font:inherit; }
+.partner-form textarea { min-height:90px; resize:vertical; }
+.partner-form .cons { display:flex; grid-template-columns:none; align-items:flex-start; gap:10px; line-height:1.45; }
+.partner-form .cons input { width:auto; margin-top:4px; }
+.partner-msg { padding:12px 14px; border-radius:12px; margin-bottom:14px; }
+.partner-msg.ok { background:#dff5e8; color:#176b3a; }.partner-msg.err { background:#fee1df; color:#a52d25; }
+@media(max-width:520px){.partners{padding-top:42px}.partner-card{padding:20px}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap"><a class="logo" href="/">Таймкод</a><a class="enter" href="/app/">Войти</a></div></header>
+<main class="partners"><a class="alt-link" href="/">← На главную</a><h1>Станьте партнёром <em>Timecode Calls</em></h1>
+<p class="lead">Рекомендуйте ИИ-сервис для контроля качества продаж и получайте вознаграждение за привлечённых клиентов.</p>
+<div class="partner-terms"><div>• Комиссия — 20% от оплаченной подписки.</div><div>• Начисляется за первые три оплаченных месяца каждого привлечённого клиента.</div><div>• Выплаты — ежемесячно после подтверждения платежей.</div><div>• Демонстрацию и сопровождение клиента выполняет команда Timecode Calls.</div></div>
+<section class="partner-card"><h2>Стать партнёром</h2><p>Оставьте контакты — мы проверим заявку и свяжемся с вами.</p><div id="partnerMsg" hidden></div>
+<form class="partner-form" id="partnerForm">
+<label>Имя и фамилия<input name="name" required maxlength="160" autocomplete="name"></label>
+<label>Email<input name="email" type="email" required maxlength="240" autocomplete="email"></label>
+<label>Telegram<input name="telegram" required maxlength="120" placeholder="@username"></label>
+<label>Тип партнёра<select name="partnerType" required><option value="">Выберите тип</option><option>ИП</option><option>ООО</option><option>Физическое лицо</option><option>Самозанятый</option></select></label>
+<label>Компания, если есть<input name="company" maxlength="160"></label>
+<label>Комментарий<textarea name="note" maxlength="1000"></textarea></label>
+<label class="cons"><input name="agreement" type="checkbox" required><span>Принимаю <a href="/partner-terms" target="_blank" rel="noopener">условия партнёрской программы</a>, редакция <b>1.0</b>.</span></label>
+<label class="cons"><input name="consent" type="checkbox" required><span>Даю отдельное <a href="/consent" target="_blank" rel="noopener">согласие на обработку персональных данных</a>. С <a href="/privacy" target="_blank" rel="noopener">политикой обработки</a> ознакомлен.</span></label>
+<button class="btn main" type="submit">Отправить заявку</button>
+</form></section></main>
+<script>
+(function(){var f=document.getElementById('partnerForm'),m=document.getElementById('partnerMsg');f.addEventListener('submit',function(e){e.preventDefault();var b=f.querySelector('button'),d=new FormData(f);b.disabled=true;m.hidden=true;fetch('/api/partners/apply',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'moment'},body:JSON.stringify({name:d.get('name'),email:d.get('email'),telegram:d.get('telegram'),partnerType:d.get('partnerType'),company:d.get('company'),note:d.get('note'),agreement:d.get('agreement')==='on',agreementVersion:'1.0',consent:d.get('consent')==='on',consentVersion:'2.0'})}).then(function(r){return r.json().then(function(x){if(!r.ok)throw Error(x.error||'Не удалось отправить заявку');return x})}).then(function(){f.reset();m.hidden=false;m.className='partner-msg ok';m.textContent='Заявка отправлена. Мы свяжемся с вами после проверки.'}).catch(function(x){m.hidden=false;m.className='partner-msg err';m.textContent=x.message}).then(function(){b.disabled=false})})})();
+</script>
+</body></html>

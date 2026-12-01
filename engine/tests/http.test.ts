@@ -28,7 +28,7 @@ async function call(method: string, url: string, o: Opts = {}) {
 }
 
 async function signup(email: string, verified = true) {
-  const r = await call("POST", "/api/auth/register", { body: { company: "Ко " + email, name: "Имя", email, password: "password123", consent: true } });
+  const r = await call("POST", "/api/auth/register", { body: { company: "Ко " + email, name: "Имя", email, password: "password123", consent: true, consentVersion: "2.0" } });
   expect(r.status).toBe(200);
   if (verified) store.confirmEmail(store.createEmailToken(r.json.user.id));
   return { id: r.json.user.id as number, cookie: r.cookie! };
@@ -53,6 +53,12 @@ beforeAll(async () => {
 afterAll(async () => { await new Promise((ok) => server.close(ok)); });
 
 describe("вход и CSRF", () => {
+  it("регистрация требует отметку и актуальную версию согласия", async () => {
+    const missing = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "no-consent@h.ru", password: "password123", consent: false, consentVersion: "2.0" } });
+    expect(missing.status).toBe(400);
+    const stale = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "stale-consent@h.ru", password: "password123", consent: true, consentVersion: "1.0" } });
+    expect(stale.status).toBe(400);
+  });
   it("без заголовка x-requested-with изменяющий запрос отклоняется", async () => {
     const r = await call("POST", "/api/auth/login", { csrf: false, body: { email: "a@b.ru", password: "x" } });
     expect(r.status).toBe(403);
@@ -240,7 +246,7 @@ describe("ошибки не раскрывают внутренности", () =
   });
   it("повторная регистрация той же почты даёт понятное сообщение", async () => {
     await signup("dup@h.ru");
-    const r = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "DUP@h.ru", password: "password123", consent: true } });
+    const r = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "DUP@h.ru", password: "password123", consent: true, consentVersion: "2.0" } });
     expect(r.status).toBe(400);
     expect(r.json.error).toBe("Эта почта уже зарегистрирована");
   });
@@ -254,7 +260,23 @@ describe("статика", () => {
     expect(r.headers.get("content-security-policy")).toContain("default-src 'self'");
     expect(r.text).not.toContain("{{");
     expect((await call("GET", "/privacy")).status).toBe(200);
+    expect((await call("GET", "/partners")).status).toBe(200);
+    const terms = await call("GET", "/partner-terms");
+    expect(terms.status).toBe(200);
+    expect(terms.text).toContain("20% от фактически полученной");
     expect((await call("GET", "/net-takoy-stranicy")).status).toBe(404);
+  });
+  it("партнёрская заявка требует актуальные условия и отдельное согласие", async () => {
+    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Физическое лицо", company: "", note: "", agreement: true, agreementVersion: "1.0", consent: true, consentVersion: "2.0" };
+    expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreement: false } })).status).toBe(400);
+    expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreementVersion: "0.9" } })).status).toBe(400);
+    expect((await call("POST", "/api/partners/apply", { body: { ...payload, consent: false } })).status).toBe(400);
+    expect((await call("POST", "/api/partners/apply", { body: { ...payload, consentVersion: "1.0" } })).status).toBe(400);
+    expect((await call("POST", "/api/partners/apply", { body: payload })).status).toBe(200);
+    const saved = store.db.prepare("SELECT agreement_version, consent_version, agreement_at, consent_at FROM partner_applications WHERE email = ?").get(payload.email) as any;
+    expect(saved).toMatchObject({ agreement_version: "1.0", consent_version: "2.0" });
+    expect(saved.agreement_at).toBeGreaterThan(0);
+    expect(saved.consent_at).toBeGreaterThan(0);
   });
   it("обход каталогов не отдаёт файлы вне web", async () => {
     for (const u of ["/../engine/.env", "/..%2fengine%2f.env", "/%2e%2e/engine/package.json", "/app/../../engine/.env", "/%00", "/..\\engine\\.env"]) {
@@ -296,6 +318,40 @@ describe("статика", () => {
     const foreignTasks=await call("GET","/api/my-problem-tasks",{cookie:other.cookie}); expect(foreignTasks.status).toBe(200); expect(foreignTasks.json.tasks).toHaveLength(0);
     expect((await call("POST",`/api/my-problem-tasks/${problem}/complete`,{cookie:mgr.cookie,body:{note:"Отработал вопрос"}})).status).toBe(200);
     expect((await call("POST",`/api/problems/${problem}`,{cookie:rop.cookie,body:{status:"closed"}})).status).toBe(400);
+  });
+  it("исправляет менеджера звонка и имя РОПа только внутри компании", async () => {
+    const owner = await signup("assign-http-owner@h.ru");
+    const rop = await addStaff(owner, "rop", "assign-http-rop@h.ru");
+    const mgr = await addStaff(owner, "mgr", "assign-http-mgr@h.ru");
+    const other = await signup("assign-http-other@h.ru");
+    const user = store.userBySession(owner.cookie.split("=")[1]!)!;
+    const id = store.createCall(user.company_id, rop.id, null, "old.mp3");
+    expect((await call("POST", `/api/calls/${id}/manager`, { cookie: mgr.cookie, body: { managerId: mgr.id } })).status).toBe(400);
+    expect((await call("POST", `/api/calls/${id}/manager`, { cookie: other.cookie, body: { managerId: mgr.id } })).status).toBe(400);
+    expect((await call("POST", `/api/calls/${id}/manager`, { cookie: owner.cookie, body: { managerId: mgr.id } })).status).toBe(200);
+    expect((await call("GET", `/api/calls/${id}`, { cookie: owner.cookie })).json.call.manager_id).toBe(mgr.id);
+    expect((await call("POST", `/api/users/${rop.id}/name`, { cookie: owner.cookie, body: { name: "Олег" } })).status).toBe(200);
+    expect((await call("GET", "/api/users", { cookie: owner.cookie })).json.users.find((u: any) => u.id === rop.id).name).toBe("Олег");
+    expect((await call("POST", `/api/users/${rop.id}/name`, { cookie: mgr.cookie, body: { name: "Чужое имя" } })).status).toBe(400);
+  });
+  it("связывает CRM ID через кабинет и не импортирует повторно тот же звонок", async () => {
+    const integ = await import("../src/integrations.js");
+    const owner = await signup("crm-http-owner@h.ru");
+    const mgr = await addStaff(owner, "mgr", "crm-http-mgr@h.ru");
+    const mgr2 = await addStaff(owner, "mgr", "crm-http-mgr2@h.ru");
+    const actor = store.userBySession(owner.cookie.split("=")[1]!)!;
+    const key = integ.createKey(actor, "CRM").key;
+    const id = store.createCall(actor.company_id, actor.id, null, "first.mp3", 0, {source:"amocrm",employeeId:"42",callId:"abc-1"});
+    expect((await call("GET", "/api/integrations", {cookie:owner.cookie})).json.crm.unknown[0].employeeId).toBe("42");
+    expect((await call("POST", "/api/integrations/crm-managers", {cookie:owner.cookie,body:{source:"amocrm",employeeId:"42",managerId:mgr.id}})).status).toBe(200);
+    expect(store.getCall(actor,id)?.manager_id).toBe(mgr.id);
+    const headers = {authorization:`Bearer ${key}`,"x-crm-source":"amocrm","x-crm-manager-id":"42","x-crm-call-id":"abc-1","x-filename":"first.mp3"};
+    const duplicate = await call("POST","/api/v1/calls",{headers,raw:Buffer.from("audio")});
+    expect(duplicate.status).toBe(200); expect(duplicate.json).toMatchObject({id,duplicate:true});
+    expect((await call("POST","/api/v1/calls",{headers:{...headers,"x-crm-call-id":"abc-2","x-manager-email":"crm-http-mgr2@h.ru"},raw:Buffer.from("audio")})).status).toBe(409);
+    expect(integ.existingCrmCall(actor.company_id,"amocrm","abc-2")).toBeNull();
+    expect((await call("POST","/api/v1/calls",{headers:{...headers,"x-crm-source":"../bad"},raw:Buffer.from("audio")})).status).toBe(400);
+    expect(mgr2.id).not.toBe(mgr.id);
   });
   it("тренажёр принимает запросы до пяти сохранённых разборов и блокирует прямой API на лимите", async () => {
     const u0=await signup("trainer-zero@h.ru"),user0=store.userBySession(u0.cookie.split("=")[1]!)!;

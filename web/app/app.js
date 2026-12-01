@@ -45,6 +45,20 @@
   }
 
   var me = null, info = null, RUBRIC = null, state = { screen: "dash", call: null };
+  utmData();
+
+  function utmData() {
+    var out = {};
+    try {
+      var saved = JSON.parse(localStorage.getItem("timecode_utm") || "null");
+      if (saved && typeof saved === "object") out = saved;
+      var q = new URLSearchParams(location.search);
+      ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"].forEach(function (k) { if (q.get(k)) out[k] = q.get(k); });
+      localStorage.setItem("timecode_utm", JSON.stringify(out));
+    } catch (e) {}
+    return out;
+  }
+  function track(event) { if (window.ym) window.ym(113725045, "reachGoal", event); api("/api/analytics/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: event, utm: utmData() }) }).catch(function () {}); }
 
   /* ===================== вход и регистрация ===================== */
   function showAuth(mode, notice) {
@@ -60,15 +74,19 @@
     var go = h("button", { class: "btn", type: "button" }, [reg ? "Создать компанию" : "Войти"]);
     function fail(m) { err.hidden = false; err.textContent = m; }
     function submit() {
+      if (go.disabled) return;
+      if (!email.value.trim() || !pass.value) { fail("Введите почту и пароль"); return; }
       err.hidden = true; go.disabled = true;
       var p = reg
-        ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, consent: consent.checked })
+        ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, consent: consent.checked, consentVersion: "2.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
         : jpost("/api/auth/login", { email: email.value, password: pass.value });
-      p.then(function () { box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
+      p.then(function () { if (reg) { track("registration"); sessionStorage.setItem("timecode_start_tour", "1"); } box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
     }
     go.addEventListener("click", submit);
     [email, pass].forEach(function (i) { i.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); }); });
 
+    var authSupport = h("button", { class: "btn ghost", type: "button", style: "width:100%;margin-top:12px" }, ["Не получается войти? Написать в поддержку"]);
+    authSupport.addEventListener("click", function () { showSupport(false); });
     box.appendChild(h("div", { class: "auth-box" }, [
       h("div", { class: "brand" }, [
         h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg>' }),
@@ -82,16 +100,26 @@
       err,
       h("div", { class: "fields" }, reg ? [company, name, email, pass] : [email, pass]),
       reg ? h("label", { class: "chk", for: "consent" }, [consent, h("span", {}, [
-        "Я согласен на обработку персональных данных, в том числе записей разговоров и их расшифровок. Расшифровка и разбор выполняются сервисами Яндекса, аудиозаписи хранятся на наших серверах ограниченное время и доступны только вашей компании."
+        "Даю отдельное ", h("a", { href: "/consent", target: "_blank", rel: "noopener" }, ["согласие на обработку персональных данных"]), " и ознакомлен с ", h("a", { href: "/privacy", target: "_blank", rel: "noopener" }, ["политикой обработки данных"]), ". Обработка загруженных компанией записей регулируется договором и поручением."
       ])]) : null,
       go,
       h("div", { class: "switch" }, [
         reg ? "Уже есть аккаунт? " : "Первый раз здесь? ",
         h("button", { type: "button", onclick: function () { showAuth(reg ? "login" : "register"); } }, [reg ? "Войти" : "Зарегистрировать компанию"]),
         reg ? null : h("div", { style: "margin-top:8px" }, [h("button", { type: "button", onclick: showRecover }, ["Забыли пароль?"])])
-      ])
+      ]), authSupport
     ]));
     (reg ? company : email).focus();
+  }
+
+  function showSupport(withAccount) {
+    var sup = withAccount && info ? info.support || {} : {};
+    api("/api/public/support").then(function (d) { sup = d.support || {}; }).catch(function () {}).finally(function () {
+      var items = [];
+      if (sup.telegram) items.push(h("a", { class: "btn", href: "https://t.me/" + String(sup.telegram).replace(/^@/, ""), target: "_blank", rel: "noopener" }, ["Написать в Telegram"]));
+      if (sup.email) items.push(h("a", { class: "btn ghost", href: "mailto:" + sup.email + "?subject=" + encodeURIComponent("Помощь со входом в Таймкод") }, ["Написать на email"]));
+      openModal("Поддержка", [h("p", { class: "sub2" }, ["Не удаётся войти или восстановить доступ? Напишите нам с почты, указанной в аккаунте, и укажите название компании."]), h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px" }, items.length ? items : [h("span", { class: "sub2" }, ["Контакты поддержки временно недоступны."])])]);
+    });
   }
 
   /* ===================== запуск ===================== */
@@ -105,12 +133,66 @@
       $("#acctName").textContent = me.name;
       $("#acctRole").textContent = ROLE_NAME[me.role] + " · " + info.company;
       go("dash");
+      if (sessionStorage.getItem("timecode_start_tour") === "1") {
+        sessionStorage.removeItem("timecode_start_tour");
+        setTimeout(startTour, 400);
+      }
     }).catch(function (e) { if (e.code === 401) showAuth("login"); else showAuth("login", "Сервер недоступен: " + e.message); });
   }
   $("#toSettings").addEventListener("click", function () { if (me) go("settings"); });
   $("#out").addEventListener("click", function () {
     jpost("/api/auth/logout", {}).finally(function () { me = null; showAuth("login"); });
   });
+
+  /* ---- экскурсия по кабинету ---- */
+  var tourCleanup = null;
+  function startTour() {
+    if (!me) return;
+    if (tourCleanup) tourCleanup();
+    var steps = [
+      { screen: "dash", key: "dash", title: "Ваш кабинет", body: "Здесь появятся оценки звонков, повторяющиеся проблемы и динамика команды." },
+      { screen: "upload", key: "upload", title: "Загрузите запись", body: "Подойдут mp3, wav, ogg, amr и m4a. Загружайте только разговоры, о записи которых клиент предупреждён." },
+      { screen: "calls", key: "calls", title: "Смотрите разбор", body: "После обработки здесь появятся расшифровка, оценка и конкретные моменты разговора." },
+      { screen: "team", key: "team", title: "Добавьте команду", body: "Владелец добавляет руководителей и менеджеров. Руководитель может добавлять менеджеров." },
+      { selector: "#support", title: "Мы на связи", body: "Если не получается загрузить запись или разобраться с отчётом, нажмите сюда и напишите нам." }
+    ].filter(function (s) { return !s.key || NAV.some(function (n) { return n.k === s.key && n.r.indexOf(me.role) >= 0; }); });
+    var mask = h("div", { class: "tour-mask" });
+    var spot = h("div", { class: "tour-spot" });
+    var title = h("b", { class: "tour-title" });
+    var body = h("p", { class: "tour-copy" });
+    var count = h("span", { class: "sub2" });
+    var prev = h("button", { class: "btn ghost sm", type: "button" }, ["Назад"]);
+    var next = h("button", { class: "btn sm", type: "button" }, ["Далее"]);
+    var skip = h("button", { class: "lnk", type: "button" }, ["Закрыть"]);
+    var bubble = h("div", { class: "tour-bubble", role: "dialog", "aria-label": "Инструкция по кабинету" }, [title, body, h("div", { class: "tour-actions" }, [count, prev, next, skip])]);
+    document.body.appendChild(mask); document.body.appendChild(spot); document.body.appendChild(bubble);
+    var index = 0;
+    function close() { mask.remove(); spot.remove(); bubble.remove(); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); document.removeEventListener("keydown", keydown); tourCleanup = null; }
+    tourCleanup = close;
+    function place() {
+      var s = steps[index], el = s.selector ? $(s.selector) : Array.from(document.querySelectorAll("#nav .nv")).find(function (n) { return n.textContent.trim() === NAV.find(function (x) { return x.k === s.key && x.r.indexOf(me.role) >= 0; }).t; });
+      if (!el) return;
+      var rect = el.getBoundingClientRect(), pad = 5;
+      spot.style.left = Math.max(0, rect.left - pad) + "px"; spot.style.top = Math.max(0, rect.top - pad) + "px";
+      spot.style.width = rect.width + pad * 2 + "px"; spot.style.height = rect.height + pad * 2 + "px";
+      var below = rect.bottom + 14, bh = bubble.offsetHeight, bw = bubble.offsetWidth;
+      bubble.style.left = Math.max(12, Math.min(rect.left, innerWidth - bw - 12)) + "px";
+      bubble.style.top = (below + bh < innerHeight - 12 ? below : Math.max(12, rect.top - bh - 14)) + "px";
+    }
+    function show() {
+      var s = steps[index]; if (s.screen && state.screen !== s.screen) go(s.screen);
+      title.textContent = s.title; body.textContent = s.body; count.textContent = (index + 1) + " / " + steps.length;
+      prev.disabled = index === 0; next.textContent = index === steps.length - 1 ? "Понятно" : "Далее";
+      setTimeout(place, 60);
+    }
+    function keydown(e) { if (e.key === "Escape") close(); }
+    prev.addEventListener("click", function () { if (index > 0) { index--; show(); } });
+    next.addEventListener("click", function () { if (++index >= steps.length) close(); else show(); });
+    skip.addEventListener("click", close);
+    window.addEventListener("resize", place); window.addEventListener("scroll", place, true); document.addEventListener("keydown", keydown);
+    show();
+  }
+  $("#tourHelp").addEventListener("click", startTour);
 
   /* ---- тема ---- */
   var SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7"/></svg>';
@@ -158,7 +240,7 @@
     { k: "dash", t: "Дашборд", i: "dash", r: ["owner", "rop", "mgr"] },
     { k: "calls", t: "Звонки", i: "calls", r: ["owner", "rop"] },
     { k: "calls", t: "Мои звонки", i: "calls", r: ["mgr"] },
-    { k: "upload", t: "Загрузить", i: "up", r: ["rop", "mgr"] },
+    { k: "upload", t: "Загрузить", i: "up", r: ["owner", "rop", "mgr"] },
     { k: "train", t: "Тренажёр", i: "train", r: ["rop", "mgr"] },
     { k: "mytasks", t: "Мои задачи", i: "tasks", r: ["mgr"] },
     { k: "analytics", t: "Аналитика", i: "ana", r: ["owner", "rop", "mgr"] },
@@ -302,7 +384,7 @@
       ? [["Загрузить звонок", ICONS.up, "upload"], ["Тренажёр", ICONS.train, "train"], ["Мои звонки", ICONS.calls, "calls"], ["Рейтинг", ICONS.rank, "rank"]]
       : me.role === "rop"
         ? [["Загрузить звонок", ICONS.up, "upload"], ["Звонки", ICONS.calls, "calls"], ["Аналитика", ICONS.ana, "analytics"], ["Команда", ICONS.team, "team"]]
-        : [["Звонки", ICONS.calls, "calls"], ["Аналитика", ICONS.ana, "analytics"], ["Команда", ICONS.team, "team"], ["Интеграции", ICONS.link, "integr"]];
+        : [["Загрузить звонок", ICONS.up, "upload"], ["Звонки", ICONS.calls, "calls"], ["Аналитика", ICONS.ana, "analytics"], ["Команда", ICONS.team, "team"]];
     return h("div", { class: "qgrid" }, tiles.map(function (t) {
       return quickTile(t[0], t[1], function () { go(t[2]); });
     }));
@@ -339,6 +421,19 @@
     api("/api/stats").then(function (s) {
       box.innerHTML = "";
       box.appendChild(greetingCard());
+      if (me.role === "owner" && !localStorage.getItem("timecode_owner_intro_" + me.id)) {
+        var intro = h("div", { class: "card p" }, [
+          h("b", { style: "font-size:18px" }, ["Добро пожаловать в кабинет владельца"]),
+          h("p", { class: "sub2" }, ["Начните с записи звонка, добавьте руководителя и посмотрите отчёт. Если нужна помощь, напишите нам."]),
+          h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px" }, [
+            h("button", { class: "btn sm", type: "button", onclick: function () { go("upload"); } }, ["Загрузить звонок"]),
+            h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("team"); } }, ["Добавить команду"]),
+            h("button", { class: "btn ghost sm", type: "button", onclick: function () { $("#support").click(); } }, ["Запросить помощь"]),
+            h("button", { class: "btn ghost sm", type: "button", onclick: function () { localStorage.setItem("timecode_owner_intro_" + me.id, "1"); intro.remove(); } }, ["Понятно"])
+          ])
+        ]);
+        box.appendChild(intro);
+      }
       box.appendChild(quickActions());
       if (me.role !== "mgr") {
         box.appendChild(h("button", { class: "btn", type: "button", style: "width:100%;font-size:17px;padding:16px", onclick: function () { go("audit"); } }, ["Открыть отчёт по звонкам"]));
@@ -352,9 +447,15 @@
       }
       if (!s.total && !s.processing) {
         box.appendChild(h("div", { class: "card p" }, [
-          h("b", { style: "font-size:16px" }, ["Здесь появится картина по вашим звонкам"]),
-          h("p", { class: "sub2", style: "margin:7px 0 14px" }, ["Загрузите первую запись разговора: система расшифрует её, проверит по оценочной карте и покажет, где менеджер теряет сделки."]),
-          h("button", { class: "btn", type: "button", onclick: function () { go(me.role === "owner" ? "integr" : "upload"); } }, [me.role === "owner" ? "Подключить CRM" : "Загрузить звонок"])
+          h("b", { style: "font-size:19px" }, ["Добро пожаловать в Таймкод"]),
+          h("p", { class: "sub2", style: "margin:7px 0 16px" }, ["За несколько минут вы получите первый разбор реального звонка. Дальше система сама покажет слабые места отдела."]),
+          h("div", { class: "onboard-grid" }, [
+            h("div", { class: "onboard-step" }, [h("b", {}, ["1. Загрузите звонок"]), h("span", { class: "sub2" }, ["Подойдут mp3, wav, ogg, amr и m4a."]), h("button", { class: "btn sm", type: "button", onclick: function () { go("upload"); } }, ["Загрузить запись"])]),
+            me.role === "mgr"
+              ? h("div", { class: "onboard-step" }, [h("b", {}, ["2. Посмотрите свои звонки"]), h("span", { class: "sub2" }, ["Здесь будут записи и разборы ваших разговоров."]), h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("calls"); } }, ["Мои звонки"])])
+              : h("div", { class: "onboard-step" }, [h("b", {}, ["2. Пригласите команду"]), h("span", { class: "sub2" }, ["Добавьте руководителя или менеджеров в разделе «Команда»."]), h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("team"); } }, ["Открыть команду"])]),
+            h("div", { class: "onboard-step" }, [h("b", {}, ["3. Нужна помощь?"]), h("span", { class: "sub2" }, ["Напишите в поддержку — пока отвечаем лично."]), h("button", { class: "btn ghost sm", type: "button", onclick: function () { $("#support").click(); } }, ["Запросить помощь"])])
+          ])
         ]));
         return;
       }
@@ -407,15 +508,15 @@
         var status=h("select",{class:"inp"},[["new","Новая"],["assigned","Передана руководителю"],["in_progress","В работе"],["action_done","Действие выполнено"],["waiting_recheck","Ожидает перезамера"],["improved","Улучшилось (перезамер)"],["unchanged","Без изменений (перезамер)"],["worse","Стало хуже (перезамер)"],["insufficient_data","Недостаточно данных (перезамер)"],["closed","Закрыта"]].map(function(x){return h("option",{value:x[0],disabled:["improved","unchanged","worse","insufficient_data"].includes(x[0])||(x[0]==="closed"&&!hasRecheck)},[x[1]]);})); status.value=p.status;
         var note=h("input",{class:"inp",placeholder:"Комментарий / действие руководителя"});
         var controls=[status,note];
-        var selectedManagers=[];
         var mgrSelect=h("select",{class:"inp",multiple:"multiple","aria-label":"Затронутые менеджеры"},[h("option",{value:"",disabled:"disabled"},["Выберите менеджеров"]),...users.filter(function(u){return u.role==="mgr";}).map(function(u){return h("option",{value:u.id},[u.name]);})]); controls.push(mgrSelect);
+        Array.from(mgrSelect.options).forEach(function(o){o.selected=(p.managers||[]).some(function(m){return String(m.id)===o.value;});});
         var recheck=h("input",{class:"inp",type:"number",min:"1",max:"90",placeholder:"Дней до перезамера"}); controls.push(recheck);
         var due=h("input",{class:"inp",type:"date","aria-label":"Срок"}); controls.push(due);
         if(me.role==="owner") { var rop=h("select",{class:"inp"},[h("option",{value:""},["Назначить РОПа"]),...rops.map(function(u){return h("option",{value:u.id},[u.name]);})]); if(p.assigned_rop_id) rop.value=String(p.assigned_rop_id); controls.push(rop); }
         controls.push(h("button",{class:"btn sm",type:"button",onclick:function(){var body={status:status.value,comment:note.value,action:me.role==="owner"?"transfer":"work",managerIds:Array.from(mgrSelect.selectedOptions).map(function(o){return Number(o.value);})}; if(me.role==="owner"&&rop.value) body.ropId=Number(rop.value); if(due.value)body.dueAt=new Date(due.value+"T23:59:59").getTime(); if(recheck.value)body.recheckDays=Number(recheck.value); jpost("/api/problems/"+p.id,body).then(function(){go("problems");}).catch(function(e){alert(e.message);});}},[me.role==="owner"?"Передать / сохранить":"Сохранить действие"]));
         box.appendChild(h("article",{class:"card p problem-card"},[
           h("div",{class:"ch"},[h("h2",{},[p.title]),h("span",{class:p.confidence==="мало данных"?"tag warn":"tag mute"},[p.confidence])]),
-          h("p",{},[p.description]), h("p",{class:"sub2"},[p.calls+" из "+p.sample+" звонков · "+p.frequency+"% · менеджеры: "+(p.managers.length?p.managers.map(function(m){return m.name||m;}).join(", "):"—")]),
+          h("p",{},[p.description]), h("p",{class:"sub2"},[p.calls+" из "+p.sample+" звонков · "+p.frequency+"% · менеджеры в звонках: "+(p.detectedManagers&&p.detectedManagers.length?p.detectedManagers.join(", "):"не указаны")]),
           p.potentialLoss!=null?h("p",{class:"sub2"},["Возможная оценка: "+money(p.potentialLoss)+" (оценка, не доказанные потери)"]):null,
           ...p.examples.map(function(e){return h("p",{class:"quote"},["«"+e.quote+"» · "+e.manager+" · "+new Date(e.created).toLocaleDateString("ru-RU")+" ",h("button",{class:"lnk",type:"button",onclick:function(){state.call=e.callId;go("call");}},["Открыть звонок"])]);}),
           h("div",{class:"toolbar"},controls),
@@ -514,7 +615,9 @@
       var warn = block.items.filter(function (x) { return x.verdict === "warn"; }).length;
       var ok = block.items.filter(function (x) { return x.verdict === "ok"; }).length;
       var names = block.items.map(function (x) { return ruTitle(x.code) + ": " + (x.verdict === "ok" ? "выполнено" : x.verdict === "warn" ? "частично" : "не выполнено"); }).join("; ");
-      return h("span", { class: "criterion " + (bad ? "bad" : warn ? "warn" : "ok"), title: names }, [STAGE_LABELS[block.key] || block.key, " ", ok + warn, "/", block.items.length]);
+      var complete = ok + warn === block.items.length && !bad;
+      var failed = bad === block.items.length;
+      return h("span", { class: "criterion " + (complete ? "ok" : failed ? "bad" : "warn"), title: names }, [STAGE_LABELS[block.key] || block.key, " ", ok + warn, "/", block.items.length]);
     });
   }
   function callOutcome(c) {
@@ -555,6 +658,18 @@
       }
       var list = all;
       if (!list.length) { box.appendChild(h("div", { class: "card" }, [h("div", { class: "empty" }, ["По этим фильтрам звонков нет."])])); return; }
+      function retryFromList(c, e) {
+        e.stopPropagation();
+        var b = e.currentTarget; b.disabled = true; b.textContent = "В очереди…";
+        jpost("/api/calls/" + c.id + "/retry", {}).then(function () { load(); }).catch(function (x) { b.disabled = false; b.textContent = "Повторить"; alert(x.message); });
+      }
+      function deleteFromList(c, e) {
+        e.stopPropagation();
+        if (!confirm("Удалить запись, расшифровку и результат разбора безвозвратно?")) return;
+        var b = e.currentTarget; b.disabled = true;
+        api("/api/calls/" + c.id, { method: "DELETE" }).then(function () { load(); }).catch(function (x) { b.disabled = false; alert(x.message); });
+      }
+      var trashSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-3 6h12l-1 12H7L6 9Zm3 2v8h2v-8H9Zm4 0v8h2v-8h-2Z"/></svg>';
       var rows = list.map(function (c) {
         var crit=stageSummary(c.criteria||[]);
         var next=(c.criteria||[]).filter(function(f){return f.code==="E1";})[0];
@@ -567,12 +682,12 @@
           h("td", {class:"criteria-cell"}, crit.length?crit:"—"),
           h("td", {}, [c.loss_at != null ? h("span", { class: "tag bad mono" }, [mmss(c.loss_at)]) : h("span", { style: "color:var(--ink3)" }, ["—"])]),
           h("td", {}, [next?(next.verdict==="ok"?"Назначен следующий шаг":next.verdict==="warn"?"Частично":"Нет следующего шага"):"—"]),
-          h("td", {}, [statusTag(c)])
+          h("td", {}, [statusTag(c), c.status === "error" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-top:6px", onclick: function (e) { retryFromList(c, e); } }, ["Повторить"]) : null, me.role !== "mgr" ? h("button", { class: "delcall", type: "button", title: "Удалить запись", "aria-label": "Удалить запись", html: trashSvg, onclick: function (e) { deleteFromList(c, e); } }) : null])
         ]);
       });
       var mobileRows=list.map(function(c){return h("button",{class:"mobile-call",type:"button",onclick:function(){state.call=c.id;go("call");}},[
         h("b",{},[c.manager_name||"Менеджер не указан"]),h("span",{},[when(c.created)+" · "+(c.duration!=null?mmss(c.duration):"—")]),
-        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{},[c.loss_at!=null?"Момент потери "+mmss(c.loss_at):"Момент потери не отмечен"])
+        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{},[c.loss_at!=null?"Момент потери "+mmss(c.loss_at):"Момент потери не отмечен"]), c.status === "error" ? h("span", { class: "tag bad", onclick: function (e) { retryFromList(c, e); } }, ["Повторить обработку"]) : null, me.role !== "mgr" ? h("span", { class: "delcall mobile-del", title: "Удалить запись", onclick: function (e) { deleteFromList(c, e); } , html: trashSvg }) : null
       ]);});
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [
         h("table", { style: "min-width:1080px" }, [
@@ -697,7 +812,7 @@
   function scrCall(r) {
     var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]); r.appendChild(box);
     api("/api/calls/" + state.call).then(function (d) {
-      var c = d.call; box.innerHTML = "";
+      var c = d.call; if (c.status === "done") track("first_report"); box.innerHTML = "";
       box.appendChild(h("div", { style: "display:flex;gap:9px;align-items:center;flex-wrap:wrap" }, [
         h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("calls"); } }, ["← К списку"]),
         h("b", { style: "font-size:16px" }, ["Звонок от " + when(c.created)]),
@@ -709,13 +824,30 @@
           api("/api/calls/" + c.id, { method: "DELETE" }).then(function () { go("calls"); }).catch(function (e) { alert(e.message); });
         } }, ["Удалить"]) : null
       ]));
+      if (me.role !== "mgr") {
+        var managerBox = h("div", { class: "card p" }, [h("span", { class: "sub2" }, ["Загружаю сотрудников…"])]);
+        box.appendChild(managerBox);
+        api("/api/users").then(function (d) {
+          var managers = (d.users || []).filter(function (u) { return u.role === "mgr" && u.active; });
+          var sel = h("select", { class: "inp", style: "max-width:300px", "aria-label": "Менеджер звонка" }, [h("option", { value: "" }, ["Менеджер не указан"])].concat(managers.map(function (u) { return h("option", { value: String(u.id) }, [u.name]); })));
+          sel.value = managers.some(function (u) { return u.id === c.manager_id; }) ? String(c.manager_id) : "";
+          var save = h("button", { class: "btn ghost sm", type: "button", onclick: function () {
+            save.disabled = true;
+            jpost("/api/calls/" + c.id + "/manager", { managerId: sel.value ? Number(sel.value) : null }).then(function () { go("call"); }).catch(function (e) { save.disabled = false; alert(e.message); });
+          } }, ["Сохранить менеджера"]);
+          managerBox.replaceChildren(h("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" }, [h("span", { class: "lbl" }, ["Чей это звонок"]), sel, save]), h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Имя сотрудника не определяется по голосу. Выберите его для учёта в отчётах и проблемах."]));
+        }).catch(function () { managerBox.textContent = "Не удалось загрузить список сотрудников."; });
+      }
       if (c.status === "processing") { box.appendChild(h("div", { class: "card p" }, [h("span", { class: "spin" }), "Запись обрабатывается, обычно около минуты."])); pollTimer = setTimeout(function () { go("call"); }, 3000); return; }
-      if (c.status === "error") { box.appendChild(h("div", { class: "err" }, ["Не удалось обработать запись: " + (c.error || "неизвестная ошибка")])); return; }
+      if (c.status === "error") {
+        var retry = h("button", { class: "btn", type: "button" }, ["Повторить обработку"]);
+        retry.addEventListener("click", function () { retry.disabled = true; retry.textContent = "Ставлю в очередь…"; jpost("/api/calls/" + c.id + "/retry", {}).then(function () { go("call"); }).catch(function (e) { retry.disabled = false; retry.textContent = "Повторить обработку"; alert(e.message); }); });
+        box.appendChild(h("div", { class: "card p" }, [h("div", { class: "err" }, ["Не удалось обработать запись: " + (c.error || "неизвестная ошибка")]), h("p", { class: "sub2" }, ["Сама запись сохранена. Можно запустить обработку заново без повторной загрузки."]), retry])); return;
+      }
       if (c.kind !== "no_contact") box.appendChild(h("div", { class: "card p", style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
         h("span", { class: "big-score" }, [c.score + " из 100"]),
-        h("span", { class: "tag mute" }, [c.model]),
         c.loss_at != null ? h("span", { class: "tag bad mono" }, ["момент потери " + mmss(c.loss_at)]) : null,
-        c.rejected ? h("span", { class: "tag warn", title: "Выводы модели, которые не подтвердились цитатой из разговора, система сняла" }, ["выводов снято защитой: " + c.rejected]) : null
+        c.rejected ? h("span", { class: "tag warn", title: "Система убрала выводы, для которых не нашла точного подтверждения в расшифровке" }, ["нуждаются в проверке: " + c.rejected]) : null
       ]));
       if (c.kind === "no_contact") {
         var back = h("button", { class: "btn", type: "button" }, ["Это был разговор: вернуть в статистику"]);
@@ -759,6 +891,7 @@
         d.users.filter(function (u) { return u.role === "mgr"; }).forEach(function (u) { mgrSel.appendChild(h("option", { value: String(u.id) }, [u.name])); });
       }).catch(function () { /* список менеджеров необязателен: загрузка работает и с «Не указан» */ });
       r.appendChild(h("div", { class: "card p" }, [h("span", { class: "lbl" }, ["Чей это звонок"]), mgrSel]));
+      r.appendChild(h("p", { class: "sub2" }, ["Выберите менеджера перед загрузкой. По голосу имя не определяется; если оставить «Не указан», его можно назначить позже в разборе звонка."]));
     }
     var inp = h("input", { type: "file", multiple: "", accept: "audio/*,.mp3,.wav,.ogg,.amr,.m4a,.aac", style: "display:none", onchange: function (e) { add([].slice.call(e.target.files)); e.target.value = ""; } });
     var drop = h("div", { class: "drop" }, [
@@ -778,7 +911,7 @@
         var headers = { "x-filename": encodeURIComponent(f.name) };
         if (mgrSel.value) headers["x-manager-id"] = mgrSel.value;
         api("/api/calls", { method: "POST", headers: headers, body: f }).then(function (d) {
-          tag.className = "tag good"; tag.textContent = "принята, идёт разбор"; addQuota();
+          tag.className = "tag good"; tag.textContent = "принята, идёт разбор"; addQuota(); track("first_call_uploaded");
           row.appendChild(h("button", { class: "lnk", type: "button", onclick: function () { state.call = d.id; go("call"); } }, ["Открыть"]));
         }).catch(function (e) { tag.className = "tag bad"; tag.textContent = e.message; });
       });
@@ -1432,6 +1565,7 @@
         var rows = d.users.map(function (u) {
           var self = u.id === me.id;
           var canManage = !self && u.role !== "owner" && (me.role === "owner" || (me.role === "rop" && u.role === "mgr"));
+          var canDemoteOwner = !self && me.role === "owner" && u.role === "owner";
           var roleCell;
           if (me.role === "owner" && canManage) {
             var sel = h("select", { class: "inp", style: "padding:6px 8px;width:auto", "aria-label": "Роль " + u.name }, [h("option", { value: "rop" }, ["Руководитель"]), h("option", { value: "mgr" }, ["Менеджер"])]);
@@ -1440,12 +1574,28 @@
             roleCell = sel;
           } else roleCell = ROLE_NAME[u.role];
           var acts = [];
+          if (canDemoteOwner) {
+            acts.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () {
+              askModal("Вернуть в руководители?", u.name + " потеряет доступ владельца и войдёт заново как руководитель. Ваш доступ владельца сохранится.", "Вернуть в руководители", function () {
+                act("/api/users/" + u.id + "/role", { role: "rop" }, "POST", "Совладелец теперь руководитель");
+              });
+            } }, ["Сделать руководителем"]));
+          }
           if (canManage) {
+            acts.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () {
+              var input = h("input", { class: "inp", value: u.name, "aria-label": "Имя сотрудника" });
+              var error = h("div", { class: "err", hidden: true });
+              var close, save = h("button", { class: "btn", type: "button", onclick: function () {
+                save.disabled = true;
+                jpost("/api/users/" + u.id + "/name", { name: input.value }).then(function () { close(); note(true, "Имя сотрудника изменено"); load(); }).catch(function (e) { save.disabled = false; error.hidden = false; error.textContent = e.message; });
+              } }, ["Сохранить"]);
+              close = openModal("Имя сотрудника", [input, error, h("div", { class: "row" }, [h("button", { class: "btn ghost", type: "button", onclick: function () { close(); } }, ["Отмена"]), save])]);
+            } }, ["Изменить имя"]));
             acts.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () {
               if (u.active) askModal("Отключить сотрудника?", u.name + " сразу потеряет доступ к кабинету. Его звонки и оценки сохранятся, отключение можно отменить.", "Отключить", function () { act("/api/users/" + u.id + "/active", { active: false }, "POST", "Сотрудник отключён"); });
               else act("/api/users/" + u.id + "/active", { active: true }, "POST", "Доступ возвращён");
             } }, [u.active ? "Отключить" : "Включить"]));
-            if (me.role === "owner") acts.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () {
+            acts.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () {
               askModal("Удалить сотрудника навсегда?", "Почта " + u.email + " освободится, его тренировки удалятся, звонки останутся в компании без менеджера. Это нельзя отменить.", "Удалить", function () { act("/api/users/" + u.id, null, "DELETE", "Сотрудник удалён"); });
             } }, ["Удалить"]));
           }
@@ -1476,6 +1626,26 @@
     });
     r.appendChild(msg);
     r.appendChild(box);
+    r.appendChild(h("div", { class: "card p" }, [
+      h("b", { style: "font-size:15px" }, ["Как добавить совладельца"]),
+      h("ol", { class: "sub2", style: "margin:8px 0 0 18px;line-height:1.7" }, [
+        h("li", {}, ["Добавьте будущего владельца в команду или убедитесь, что он уже добавлен."]),
+        h("li", {}, ["Действующий владелец вводит почту получателя и отправляет приглашение."]),
+        h("li", {}, ["Получатель подтверждает приглашение по ссылке из письма. Оба сохраняют доступ владельца."])
+      ])
+    ]));
+    if (me.role === "owner") {
+      var ownerEmail = h("input", { class: "inp", type: "email", placeholder: "Почта будущего совладельца" });
+      var transfer = h("button", { class: "btn", type: "button" }, ["Пригласить совладельца"]);
+      transfer.addEventListener("click", function () {
+        if (!ownerEmail.value.trim()) return note(false, "Укажите почту сотрудника из этой компании");
+        askModal("Пригласить совладельца?", "Сотрудник получит письмо. После подтверждения он получит полный доступ владельца. Ваш доступ сохранится.", "Отправить", function () {
+          transfer.disabled = true;
+          jpost("/api/ownership/transfer", { email: ownerEmail.value }).then(function () { note(true, "Приглашение отправлено. После подтверждения сотрудник станет совладельцем."); transfer.disabled = false; }).catch(function (e) { transfer.disabled = false; note(false, e.message); });
+        });
+      });
+      r.appendChild(h("div", { class: "card p" }, [h("b", { style: "font-size:15px" }, ["Пригласить совладельца"]), h("p", { class: "sub2", style: "margin:6px 0 10px" }, ["Добавьте человека в команду как руководителя или менеджера, затем укажите его почту. После подтверждения письма у вас обоих будет доступ владельца."]), h("div", { class: "fields" }, [ownerEmail]), transfer]));
+    }
     r.appendChild(h("div", { class: "card p" }, [
       h("b", { style: "font-size:15px" }, ["Добавить сотрудника"]), h("div", { style: "height:10px" }),
       h("div", { class: "fields" }, [f.name, f.email, f.pass, f.role]), add
@@ -1618,6 +1788,33 @@
         h("p", { class: "sub2", style: "margin:12px 0 0" }, ["Базовый URL: ", h("code", { class: "mono" }, [d.base])])
       ]));
 
+      /* --- Сотрудники CRM --- */
+      var crm = d.crm || { links: [], unknown: [] }, managers = d.managers || [];
+      var crmMsg = h("div", { hidden: true });
+      function crmSelect() { return h("select", { class: "inp", style: "min-width:180px" }, [h("option", { value: "" }, ["Выберите менеджера"])].concat(managers.map(function (u) { return h("option", { value: String(u.id) }, [u.name]); }))); }
+      function saveCrm(source, employeeId, sel, button) {
+        if (!sel.value) { crmMsg.hidden = false; crmMsg.className = "err"; crmMsg.textContent = "Выберите менеджера"; return; }
+        button.disabled = true;
+        jpost("/api/integrations/crm-managers", { source: source, employeeId: employeeId, managerId: Number(sel.value) }).then(function () { go("integr"); }).catch(function (e) { crmMsg.hidden = false; crmMsg.className = "err"; crmMsg.textContent = e.message; button.disabled = false; });
+      }
+      var crmRows = (crm.unknown || []).map(function (x) {
+        var sel = crmSelect(), btn = h("button", { class: "btn sm", type: "button", onclick: function () { saveCrm(x.source, x.employeeId, sel, btn); } }, ["Связать"]);
+        return h("div", { class: "row-flex", style: "gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0" }, [h("code", { class: "mono" }, [x.source + " · " + x.employeeId]), h("span", { class: "sub2" }, [x.calls + " звонков"]), sel, btn]);
+      });
+      var sourceI = h("input", { class: "inp", placeholder: "CRM, например amocrm", style: "max-width:190px" });
+      var employeeI = h("input", { class: "inp", placeholder: "ID сотрудника в CRM", style: "max-width:220px" });
+      var manualSel = crmSelect(), manualBtn = h("button", { class: "btn sm", type: "button", onclick: function () { saveCrm(sourceI.value, employeeI.value, manualSel, manualBtn); } }, ["Добавить связь"]);
+      box.appendChild(h("div", { class: "card p" }, [
+        h("b", { style: "font-size:15px" }, ["Сотрудники CRM"]),
+        h("p", { class: "sub2", style: "margin:8px 0" }, ["Свяжите ID сотрудника из CRM с менеджером Таймкода один раз. Новые записи будут назначаться автоматически; уже загруженные без менеджера тоже обновятся."]),
+        crmMsg,
+        h("b", {}, ["Ожидают привязки"]),
+        crmRows.length ? h("div", {}, crmRows) : h("p", { class: "sub2" }, ["Неизвестных ID пока нет."]),
+        h("b", {}, ["Добавить или исправить связь"]),
+        h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap;margin:8px 0" }, [sourceI, employeeI, manualSel, manualBtn]),
+        h("p", { class: "sub2" }, ["Текущие связи: " + ((crm.links || []).map(function (x) { return x.source + " · " + x.employeeId + " → " + x.managerName; }).join("; ") || "нет")])
+      ]));
+
       /* --- Вебхук --- */
       var whMsg = h("div", { hidden: true });
       var whUrl = h("input", { class: "inp", type: "url", placeholder: "https://crm.example.com/webhook/timecode", style: "flex:1" });
@@ -1691,7 +1888,10 @@
     var sp = new URLSearchParams(location.search);
     if (sp.get("paid") === "1") {
       history.replaceState(null, "", location.pathname + "#plans");
-      api("/api/billing/status").then(function (d) { info.plan = d.plan; }).catch(function () {});
+      api("/api/billing/status").then(function (d) {
+        info.plan = d.plan;
+        if ((d.payments || []).some(function (p) { return p.status === "paid"; })) track("payment");
+      }).catch(function () {});
     }
 
     api("/api/billing/status").then(function (d) {
@@ -1801,12 +2001,17 @@
       ]));
       box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Компании"]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
-        h("thead", {}, [h("tr", {}, ["ID", "Название", "Почта владельца", "Дата", "Польз.", "Звонки", "Готовых"].map(function (t) { return h("th", {}, [t]); }))]),
+        h("thead", {}, [h("tr", {}, ["ID", "Название", "Почта владельца", "Тариф", "Сумма", "Лимит минут", "Потрачено минут", "Осталось минут", "Дата", "Польз.", "Звонки", "Готовых"].map(function (t) { return h("th", {}, [t]); }))]),
         h("tbody", {}, d.companies.map(function (c) {
           return h("tr", {}, [
             h("td", { class: "mono" }, [String(c.id)]),
             h("td", {}, [c.name]),
             h("td", {}, [c.owner_email || "—"]),
+             h("td", {}, [c.plan || "—"]),
+             h("td", { class: "mono" }, [c.amount ? String(c.amount) + " ₽" : "—"]),
+             h("td", { class: "mono" }, [String(c.minutesLimit)]),
+             h("td", { class: "mono" }, [String(c.minutesUsed)]),
+             h("td", { class: "mono" }, [String(c.minutesLeft)]),
             h("td", {}, [c.created ? new Date(c.created).toLocaleDateString("ru") : "—"]),
             h("td", { class: "mono" }, [String(c.users)]),
             h("td", { class: "mono" }, [String(c.calls)]),
@@ -1830,6 +2035,44 @@
             ]);
           }))
         ])])]));
+      }
+      if (d.partnerApplications && d.partnerApplications.length) {
+        box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Партнёры"]));
+        var pRows = d.partnerApplications.map(function (p) {
+            var action = p.status === "pending" ? h("div", { style: "display:flex;gap:6px" }, [
+              h("button", { class: "btn sm", type: "button", onclick: function () { partnerStatus(p.id, "approved"); } }, ["Одобрить"]),
+              h("button", { class: "btn ghost sm", type: "button", onclick: function () { partnerStatus(p.id, "rejected"); } }, ["Отклонить"])
+            ]) : h("span", { class: "tag " + (p.status === "approved" ? "good" : "bad") }, [p.status === "approved" ? "одобрена" : "отклонена"]);
+            var refLink = p.code ? location.origin + "/?ref=" + encodeURIComponent(p.code) : "";
+            var refCell = p.code ? h("div", { style: "display:flex;align-items:center;gap:6px" }, [
+              h("a", { href: refLink, target: "_blank", rel: "noopener" }, ["?ref=" + p.code]),
+              h("button", { class: "btn ghost sm", type: "button", onclick: function () { copyPartnerLink(refLink); } }, ["Копировать"])
+            ]) : "—";
+            return h("tr", {}, [h("td", { class: "mono" }, [String(p.id)]), h("td", {}, [new Date(p.created).toLocaleDateString("ru")]), h("td", {}, [p.name]), h("td", {}, [p.email]), h("td", {}, [p.telegram]), h("td", {}, [p.partner_type]), h("td", {}, [p.company || "—"]), h("td", {}, [p.agreement_version + " / согласие " + (p.consent_version || "—")]), h("td", {}, [refCell]), h("td", {}, [p.status]), h("td", {}, [action])]);
+        });
+        var pTable = h("table", { style: "min-width:980px" }, [
+          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Email", "Telegram", "Тип", "Компания", "Договор", "Реферальный код", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("tbody", {}, pRows)
+        ]);
+        box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [pTable])]));
+      }
+      if (d.partnerCommissions && d.partnerCommissions.length) {
+        box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Комиссии партнёров"]));
+        var cRows = d.partnerCommissions.map(function (c) {
+          var act = c.status === "available" ? h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции:"); if (ref) jpost("/api/admin/partners/payout", { id: c.id, payoutRef: ref }).then(function () { go("admin"); }).catch(function (e) { alert(e.message); }); } }, ["Зафиксировать выплату"]) : h("span", { class: "tag good" }, ["выплачено"]);
+          return h("tr", {}, [h("td", { class: "mono" }, [String(c.id)]), h("td", {}, [c.name]), h("td", {}, [c.email]), h("td", {}, [String(c.payment_amount) + " ₽"]), h("td", {}, [String(c.amount) + " ₽"]), h("td", {}, [c.status]), h("td", {}, [act])]);
+        });
+        box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:760px" }, [h("thead", {}, [h("tr", {}, ["ID", "Партнёр", "Email", "Платёж", "Комиссия", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]), h("tbody", {}, cRows)])])]));
+      }
+      function partnerStatus(id, status) {
+        jpost("/api/admin/partners/status", { id: id, status: status }).then(function (d) {
+          if (status === "approved" && d.partnerUrl && !d.mailed) alert("Партнёр одобрен, но письмо не отправлено. Скопируйте ссылку из таблицы.");
+          go("admin");
+        }).catch(function (e) { alert(e.message); });
+      }
+      function copyPartnerLink(link) {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function () { alert("Партнёрская ссылка скопирована"); }).catch(function () { prompt("Скопируйте ссылку", link); });
+        else prompt("Скопируйте ссылку", link);
       }
     }).catch(function (e) { fail(box, e); });
   }

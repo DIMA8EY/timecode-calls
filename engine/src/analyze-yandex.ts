@@ -85,38 +85,45 @@ export async function analyzeYandex(t: Transcript): Promise<Analysis> {
   const model = process.env.YANDEX_GPT_MODEL || "yandexgpt";
   const modelUri = `gpt://${folder}/${model}/latest`;
 
-  const res = await fetchRetry(URL, {
-    method: "POST",
-    headers: { Authorization: `Api-Key ${key}`, "Content-Type": "application/json", "x-folder-id": folder },
-    body: JSON.stringify({
-      modelUri,
-      // temperature 0: один и тот же разговор должен давать один и тот же разбор
-      completionOptions: { stream: false, temperature: 0, maxTokens: "8000" },
-      messages: [
-        { role: "system", text: SYSTEM },
-        { role: "user", text: asPrompt(t) },
-      ],
-    }),
-  }, { timeoutMs: 180000 });
-
-  const data = (await res.json()) as YaResponse;
-  if (!res.ok) {
-    const why = data.error?.message || data.message || `код ${res.status}`;
-    if (res.status === 401 || res.status === 403) {
-      throw new Error(
-        `YandexGPT отклонил ключ (${why}). Проверьте: область действия ключа — yc.ai.languageModels.execute, ` +
-        `роль ai.languageModels.user выдана, YANDEX_FOLDER_ID — это ID каталога, а не его имя.`
-      );
+  const prompt = asPrompt(t) + `\n\nКРИТИЧНО: верни ровно ${RUBRIC.length} объектов findings — по одному на каждый код оценочной карты. Пустой массив недопустим.`;
+  let raw: unknown[] = [];
+  let lastError: unknown = null;
+  // Иногда YandexGPT отвечает пустым findings при длинной расшифровке. Повторяем
+  // только этот неуспешный этап, не распознавая аудио заново и не списывая STT повторно.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetchRetry(URL, {
+        method: "POST",
+        headers: { Authorization: `Api-Key ${key}`, "Content-Type": "application/json", "x-folder-id": folder },
+        body: JSON.stringify({
+          modelUri,
+          completionOptions: { stream: false, temperature: 0, maxTokens: "8000" },
+          messages: [
+            { role: "system", text: SYSTEM },
+            { role: "user", text: prompt },
+          ],
+        }),
+      }, { timeoutMs: 180000 });
+      const data = (await res.json()) as YaResponse;
+      if (!res.ok) {
+        const why = data.error?.message || data.message || `код ${res.status}`;
+        if (res.status === 401 || res.status === 403) {
+          throw new Error(`YandexGPT отклонил ключ (${why}). Проверьте область действия ключа yc.ai.languageModels.execute и роль ai.languageModels.user.`);
+        }
+        throw new Error(`YandexGPT вернул ошибку: ${why}`);
+      }
+      const text = data.result?.alternatives?.[0]?.message?.text;
+      if (!text) throw new Error("YandexGPT вернул пустой ответ");
+      const parsed = extractJson(text) as { findings?: unknown[] };
+      raw = Array.isArray(parsed.findings) ? parsed.findings : [];
+      if (raw.length > 0) break;
+      throw new Error("Модель не вернула ни одного вывода");
+    } catch (e) {
+      lastError = e;
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 1200));
     }
-    throw new Error(`YandexGPT вернул ошибку: ${why}`);
   }
-
-  const text = data.result?.alternatives?.[0]?.message?.text;
-  if (!text) throw new Error("YandexGPT вернул пустой ответ");
-
-  const parsed = extractJson(text) as { findings?: unknown[] };
-  const raw = Array.isArray(parsed.findings) ? parsed.findings : [];
-  if (raw.length === 0) throw new Error("Модель не вернула ни одного вывода");
+  if (raw.length === 0) throw lastError instanceof Error ? lastError : new Error("Модель не вернула ни одного вывода");
 
   const { findings, rejected } = guard(raw, t);
   const scored = score(findings);
