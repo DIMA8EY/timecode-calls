@@ -9,24 +9,32 @@
 <link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="stylesheet" href="/style.css">
 <style>
-.partners { max-width: 760px; margin: 0 auto; padding: 72px 20px 100px; }
-.partners h1 { font-family: var(--serif); font-size: clamp(44px, 8vw, 82px); line-height: .98; font-weight: 500; margin: 24px 0; }
-.partners .lead { max-width: 600px; color: var(--smoke); font-size: 20px; line-height: 1.5; }
-.partner-card { margin-top: 36px; padding: 28px; border: 1px solid var(--line2); border-radius: 22px; background: var(--panel); }
-.partner-terms { display: grid; gap: 12px; margin: 24px 0 32px; color: var(--smoke); }
-.partner-form { display: grid; gap: 14px; }
-.partner-form label { display:grid; gap:7px; color:var(--smoke); font-size:14px; }
-.partner-form input,.partner-form select,.partner-form textarea { width:100%; box-sizing:border-box; border:1px solid var(--line2); border-radius:12px; padding:13px 15px; background:rgba(0,0,0,.2); color:var(--ash); font:inherit; }
-.partner-form textarea { min-height:90px; resize:vertical; }
-.partner-form .cons { display:flex; grid-template-columns:none; align-items:flex-start; gap:10px; line-height:1.45; }
-.partner-form .cons input { width:auto; margin-top:4px; }
-.partner-msg { padding:12px 14px; border-radius:12px; margin-bottom:14px; }
-.partner-msg.ok { background:#dff5e8; color:#176b3a; }.partner-msg.err { background:#fee1df; color:#a52d25; }
-@media(max-width:520px){.partners{padding-top:42px}.partner-card{padding:20px}}
+.partner-header { min-height:68px; display:flex; align-items:center; justify-content:space-between; gap:20px; padding:14px max(24px,calc((100vw - 1200px)/2)); border-bottom:1px solid var(--line); }
+.partner-brand { display:inline-flex; align-items:center; gap:10px; color:var(--ink); text-decoration:none; font-weight:700; font-size:19px; }
+.partner-brand-mark { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; background:var(--acc); color:var(--acc-on); font-size:19px; }
+.partner-login { color:var(--ink2); text-decoration:none; }.partner-login:hover,.partners a:hover { color:var(--acc); }
+.partners { width:min(100% - 40px, 820px); margin:0 auto; padding:52px 0 88px; }
+.partners > .alt-link { color:var(--ink2); text-decoration:none; }
+.partners h1 { max-width:780px; font-family:var(--serif); font-size:clamp(44px,7vw,76px); line-height:.98; font-weight:500; letter-spacing:-.025em; margin:28px 0 22px; overflow-wrap:anywhere; }
+.partners h1 em { color:var(--acc); font-weight:400; }
+.partners .lead { max-width:680px; color:var(--ink2); font-size:clamp(17px,2.2vw,20px); line-height:1.55; }
+.partner-terms { display:grid; gap:13px; margin:28px 0 36px; color:var(--ink2); font-size:16px; }
+.partner-terms > div { display:grid; grid-template-columns:20px minmax(0,1fr); gap:8px; }.partner-terms > div::before { content:'✓'; color:var(--good); font-weight:700; }
+.partner-card { margin-top:36px; padding:clamp(22px,4vw,36px); border:1px solid var(--line); border-radius:20px; background:var(--card); box-shadow:0 12px 40px rgba(0,0,0,.08); }
+.partner-card h2 { margin:0 0 6px; font-family:var(--serif); font-size:34px; font-weight:500; }.partner-card > p { color:var(--ink2); margin:0 0 22px; }
+.partner-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.partner-form label { min-width:0; display:grid; gap:7px; color:var(--ink2); font-size:14px; }
+.partner-form input,.partner-form select,.partner-form textarea { width:100%; min-width:0; border:1px solid var(--line); border-radius:11px; padding:12px 14px; background:var(--bg); color:var(--ink); font:inherit; }
+.partner-form input:focus,.partner-form select:focus,.partner-form textarea:focus { outline:2px solid color-mix(in srgb,var(--acc) 35%,transparent); border-color:var(--acc); }
+.partner-form textarea { min-height:92px; resize:vertical; }.partner-form label:has(textarea),.partner-form .cons,.partner-form button { grid-column:1/-1; }
+.partner-form .cons { display:flex; align-items:flex-start; gap:10px; line-height:1.5; }.partner-form .cons input { width:17px; height:17px; flex:none; margin:2px 0 0; accent-color:var(--acc); }
+.partner-form a { color:var(--acc); }.partner-form button { justify-self:start; min-width:220px; }
+.partner-msg { padding:12px 14px; border-radius:12px; margin-bottom:14px; }.partner-msg.ok { background:var(--good-soft); color:var(--good); }.partner-msg.err { background:var(--bad-soft); color:var(--bad); }
+@media(max-width:620px){.partner-header{padding-inline:18px}.partners{width:min(100% - 36px,820px);padding-top:34px}.partners h1{font-size:clamp(42px,12vw,60px)}.partner-form{grid-template-columns:1fr}.partner-form label,.partner-form button{grid-column:1}.partner-card{border-radius:16px}}
 </style>
 </head>
 <body>
-<header class="top"><div class="wrap"><a class="logo" href="/">Таймкод</a><a class="enter" href="/app/">Войти</a></div></header>
+<header class="partner-header"><a class="partner-brand" href="/"><span class="partner-brand-mark" aria-hidden="true">⌁</span>Таймкод</a><a class="partner-login" href="/app/">Войти</a></header>
 <main class="partners"><a class="alt-link" href="/">← На главную</a><h1>Станьте партнёром <em>Timecode Calls</em></h1>
 <p class="lead">Рекомендуйте ИИ-сервис для контроля качества продаж и получайте вознаграждение за привлечённых клиентов.</p>
 <div class="partner-terms"><div>• Комиссия — 20% от оплаченной подписки.</div><div>• Начисляется за первые три оплаченных месяца каждого привлечённого клиента.</div><div>• Выплаты — ежемесячно после подтверждения платежей.</div><div>• Демонстрацию и сопровождение клиента выполняет команда Timecode Calls.</div></div>
