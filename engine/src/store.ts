@@ -1175,11 +1175,18 @@ export function setPartnerApplicationStatus(id: number, status: "approved" | "re
 export function recordPartnerCommission(companyId: number, paymentId: string, paymentAmount: number): boolean {
   const ref = db.prepare("SELECT partner_id FROM company_referrals WHERE company_id = ?").get(companyId) as { partner_id: number } | undefined;
   if (!ref || paymentAmount <= 0) return false;
-  const count = Number((db.prepare("SELECT COUNT(*) AS n FROM partner_commissions WHERE company_id = ? AND status <> 'reversed'").get(companyId) as { n: number }).n);
-  if (count >= 3) return false;
-  const amount = Math.round(paymentAmount * 20 / 100);
+  const companyPayments = db.prepare("SELECT COUNT(*) AS n, MIN(created) AS first_at FROM partner_commissions WHERE company_id = ? AND status <> 'reversed'").get(companyId) as { n:number; first_at:number|null };
+  const renewal = Number(companyPayments.n) > 0;
+  const withinReferralPeriod = !renewal || (companyPayments.first_at != null && now() <= Number(companyPayments.first_at) + 365 * 24 * 60 * 60 * 1000);
+  if (!withinReferralPeriod) return false;
+  // Продление оплачивается по отдельной ставке 5%, заменяющей уровень 20/25/30.
+  // Основной уровень считается по совокупным реальным оплатам всех компаний партнёра;
+  // ставка, достигнутая текущим платежом, применяется к этому платежу целиком.
+  const salesBefore = Number((db.prepare("SELECT COALESCE(SUM(payment_amount),0) AS total FROM partner_commissions WHERE partner_id = ? AND status <> 'reversed'").get(ref.partner_id) as {total:number}).total);
+  const rate = renewal ? 5 : salesBefore + paymentAmount >= 60000 ? 30 : salesBefore + paymentAmount >= 30000 ? 25 : 20;
+  const amount = Math.round(paymentAmount * rate / 100);
   db.prepare("INSERT OR IGNORE INTO partner_commissions (partner_id,company_id,payment_id,payment_amount,rate,amount,created,status) VALUES (?,?,?,?,?,?,?,'available')")
-    .run(ref.partner_id, companyId, paymentId, paymentAmount, 20, amount, now());
+    .run(ref.partner_id, companyId, paymentId, paymentAmount, rate, amount, now());
   return true;
 }
 export function listPartnerCommissions() {
@@ -1191,7 +1198,9 @@ export function partnerByCode(code: string) {
 export function partnerDashboard(code: string) {
   const p = partnerByCode(code); if (!p) return null;
   const rows = db.prepare("SELECT payment_amount,rate,amount,created,status,paid_at,payout_ref FROM partner_commissions WHERE partner_id=? ORDER BY created DESC").all(p.id) as {payment_amount:number;rate:number;amount:number;created:number;status:string;paid_at:number|null;payout_ref:string|null}[];
-  return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), accrued:rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:rows.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0)}, commissions:rows };
+  const sales=rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.payment_amount,0);
+  const tierRate=sales>=60000?30:sales>=30000?25:20;
+  return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?30000:tierRate===25?60000:null, accrued:rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:rows.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0)}, commissions:rows };
 }
 export function markPartnerPaid(id:number, payoutRef:string) {
   return db.prepare("UPDATE partner_commissions SET status='paid',paid_at=?,payout_ref=? WHERE id=? AND status='available'").run(now(), payoutRef.trim().slice(0,160), id).changes > 0;

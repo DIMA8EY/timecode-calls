@@ -12,7 +12,7 @@ beforeAll(async () => {
 
 describe("партнёрская заявка", () => {
   it("повторное одобрение возвращает доступ по прежнему коду", () => {
-    s.addPartnerApplication({ name: "Пётр Партнёр", email: "partner-audit@example.ru", telegram: "@partner_audit", company: "", partnerType: "Физическое лицо", note: "", agreementVersion: "1.0", consentVersion: "2.0" });
+    s.addPartnerApplication({ name: "Пётр Партнёр", email: "partner-audit@example.ru", telegram: "@partner_audit", company: "", partnerType: "Физическое лицо", note: "", agreementVersion: "2.0", consentVersion: "2.0" });
     const application = s.listPartnerApplications().find((x) => x.email === "partner-audit@example.ru")!;
     expect(s.setPartnerApplicationStatus(Number(application.id), "approved")).toBe(true);
     const code = String(s.listPartnerApplications().find((x) => x.id === application.id)!.code);

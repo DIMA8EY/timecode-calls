@@ -9,12 +9,34 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="stylesheet" href="/style.css">
+<style>
+/* Общие стили кабинета скрывают #app до авторизации; партнёрский кабинет публично открывается одноразовой ссылкой из письма. */
+body.partner-page { min-height:100%; background:var(--bg); }
+.partner-shell { width:min(100% - 36px, 980px); margin:0 auto; padding:36px 0 72px; }
+.partner-top { display:flex; align-items:center; justify-content:space-between; gap:16px; padding-bottom:18px; border-bottom:1px solid var(--line); }
+.partner-logo { display:inline-flex; align-items:center; gap:10px; color:var(--ink); text-decoration:none; font-weight:700; font-size:19px; }
+.partner-logo i { width:34px; height:34px; display:grid; place-items:center; border-radius:10px; background:var(--acc); color:var(--acc-on); font-style:normal; }
+.partner-logo svg { width:19px; height:19px; }
+.partner-back { color:var(--ink2); text-decoration:none; }
+.partner-title { margin:30px 0 20px; font-family:var(--serif); font-size:clamp(38px,7vw,58px); line-height:1.04; font-weight:500; }
+#app.partner-app { display:block; min-height:150px; background:var(--card); padding:clamp(20px,4vw,32px); }
+.partner-app h2,.partner-app h3 { margin-top:0; }
+.partner-linkbox { padding:16px; background:var(--sunk); border:1px solid var(--line); border-radius:12px; overflow-wrap:anywhere; }
+.partner-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:22px 0; }
+.partner-stat { padding:16px; background:var(--bg); border:1px solid var(--line); border-radius:12px; }
+.partner-stat span { display:block; color:var(--ink2); font-size:13px; }
+.partner-stat b { display:block; margin-top:6px; font:500 22px var(--m); }
+.partner-commission-table { width:100%; border-collapse:collapse; min-width:540px; }
+.partner-commission-table th,.partner-commission-table td { padding:11px 12px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
+.partner-empty { color:var(--ink2); padding:18px 0; }
+@media(max-width:560px){.partner-shell{padding-top:22px}.partner-top{align-items:flex-start}.partner-back{font-size:13px;text-align:right}}
+</style>
 </head>
-<body>
-<main class="wrap" style="max-width:900px;padding:50px 20px">
-  <a class="alt-link" href="/">← Таймкод</a>
-  <h1 style="font-family:var(--serif);font-size:clamp(36px,8vw,56px)">Кабинет партнёра</h1>
-  <div id="app" class="card p">Загрузка…</div>
+<body class="partner-page">
+<main class="partner-shell">
+  <header class="partner-top"><a class="partner-logo" href="/" aria-label="Таймкод, на главную"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg></i>Таймкод</a><a class="partner-back" href="/partners">Партнёрская программа</a></header>
+  <h1 class="partner-title">Кабинет партнёра</h1>
+  <div id="app" class="card p partner-app" aria-live="polite">Загрузка кабинета…</div>
 </main>
 <script>
 (function () {
@@ -33,10 +55,12 @@
     .then(function (data) {
       var partner = data.partner || {}, stats = data.stats || {};
       app.replaceChildren();
-      app.appendChild(el("h2", partner.name));
+      app.appendChild(el("h2", "Здравствуйте, " + (partner.name || "партнёр")));
       var ref = document.createElement("p"), referral = location.origin + "/?ref=" + encodeURIComponent(partner.code);
-      ref.append("Реферальная ссылка: ", el("a", referral));
-      ref.lastChild.href = referral;
+      ref.appendChild(el("b", "Ваша реферальная ссылка"));
+      var linkbox = document.createElement("div"); linkbox.className = "partner-linkbox";
+      var link = el("a", referral); link.href = referral; linkbox.appendChild(link);
+      ref.appendChild(linkbox);
       app.appendChild(ref);
       var copy = el("button", "Скопировать ссылку");
       copy.className = "btn ghost sm";
@@ -47,19 +71,23 @@
         } else window.prompt("Скопируйте ссылку", referral);
       });
       app.appendChild(copy);
-      [
-        ["Привлечено компаний", stats.clients],
-        ["С оплатой", stats.paidClients],
-        ["Начислено", money(stats.accrued)],
-        ["Выплачено", money(stats.paid)],
-        ["Доступно к выплате", money(Number(stats.accrued || 0) - Number(stats.paid || 0))]
-      ].forEach(function (item) { var p = document.createElement("p"); p.append(item[0] + ": ", el("b", item[1])); app.appendChild(p); });
+      var statsGrid = document.createElement("div"); statsGrid.className = "partner-stats";
+      [["Привлечено компаний", stats.clients], ["Оплатили подписку", stats.paidClients], ["Общие оплаты", money(stats.sales)], ["Начислено", money(stats.accrued)], ["Выплачено", money(stats.paid)], ["Ожидает выплаты", money(Number(stats.accrued || 0) - Number(stats.paid || 0))], ["Ваш уровень", (stats.tierRate || 20) + "%"]].forEach(function (item) {
+        var card = document.createElement("div"); card.className = "partner-stat"; card.append(el("span", item[0]), el("b", item[1] == null ? "0" : item[1])); statsGrid.appendChild(card);
+      });
+      app.appendChild(statsGrid);
+      var progress = stats.nextTierAt == null
+        ? "Достигнут максимальный уровень — 30%."
+        : "До следующего уровня осталось " + money(Math.max(0, Number(stats.nextTierAt) - Number(stats.sales || 0))) + ".";
+      var hint = el("p", "Ваш основной процент растёт по сумме оплат всех привлечённых компаний: 20%, затем 25% после 30 000 ₽ и 30% после 60 000 ₽. " + progress + " За повторные оплаты каждого клиента в течение 12 месяцев начисляется 5% вместо основного процента."); hint.className = "partner-empty"; app.appendChild(hint);
       app.appendChild(el("h3", "Начисления"));
       var table = document.createElement("table"), head = document.createElement("thead"), body = document.createElement("tbody");
-      row(head, ["Дата", "Платёж", "Комиссия", "Статус"], "th");
+      table.className = "partner-commission-table";
+      row(head, ["Дата", "Оплата клиента", "Ставка", "Комиссия", "Статус"], "th");
       (data.commissions || []).forEach(function (item) {
-        row(body, [new Date(item.created).toLocaleDateString("ru-RU"), money(item.payment_amount), money(item.amount), item.status], "td");
+        row(body, [new Date(item.created).toLocaleDateString("ru-RU"), money(item.payment_amount), item.rate + "%", money(item.amount), item.status], "td");
       });
+      if (!(data.commissions || []).length) { var empty=document.createElement("p"); empty.className="partner-empty"; empty.textContent="Пока нет начислений. Когда привлечённая компания оплатит подписку, здесь появятся сумма и ставка."; app.appendChild(empty); }
       table.append(head, body);
       var tableWrap = document.createElement("div");
       tableWrap.style.overflowX = "auto";

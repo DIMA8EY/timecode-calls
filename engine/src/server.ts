@@ -581,7 +581,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/api/partners/apply") {
       throttle("partner:" + ip);
       const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; company?: unknown; partnerType?: unknown; note?: unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
-      if (b.agreement !== true || b.agreementVersion !== "1.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
+      if (b.agreement !== true || b.agreementVersion !== "2.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
       if (b.consent !== true || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
       const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), agreementVersion: b.agreementVersion, consentVersion: b.consentVersion };
       try { store.addPartnerApplication(d); }

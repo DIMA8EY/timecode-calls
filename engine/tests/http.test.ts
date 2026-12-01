@@ -267,14 +267,14 @@ describe("статика", () => {
     expect((await call("GET", "/net-takoy-stranicy")).status).toBe(404);
   });
   it("партнёрская заявка требует актуальные условия и отдельное согласие", async () => {
-    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Физическое лицо", company: "", note: "", agreement: true, agreementVersion: "1.0", consent: true, consentVersion: "2.0" };
+    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Физическое лицо", company: "", note: "", agreement: true, agreementVersion: "2.0", consent: true, consentVersion: "2.0" };
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreement: false } })).status).toBe(400);
-    expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreementVersion: "0.9" } })).status).toBe(400);
+    expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreementVersion: "1.0" } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, consent: false } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, consentVersion: "1.0" } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: payload })).status).toBe(200);
     const saved = store.db.prepare("SELECT agreement_version, consent_version, agreement_at, consent_at FROM partner_applications WHERE email = ?").get(payload.email) as any;
-    expect(saved).toMatchObject({ agreement_version: "1.0", consent_version: "2.0" });
+    expect(saved).toMatchObject({ agreement_version: "2.0", consent_version: "2.0" });
     expect(saved.agreement_at).toBeGreaterThan(0);
     expect(saved.consent_at).toBeGreaterThan(0);
   });
