@@ -581,7 +581,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/api/partners/apply") {
       throttle("partner:" + ip);
       const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; company?: unknown; partnerType?: unknown; note?: unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
-      if (b.agreement !== true || b.agreementVersion !== "2.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
+      if (b.agreement !== true || b.agreementVersion !== "3.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
       if (b.consent !== true || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
       const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), agreementVersion: b.agreementVersion, consentVersion: b.consentVersion };
       try { store.addPartnerApplication(d); }
@@ -594,6 +594,15 @@ const server = http.createServer(async (req, res) => {
       const d = store.partnerDashboard(new URL(req.url || "", "http://x").searchParams.get("code") || "");
       if (!d) throw new HttpError(404, "Партнёр не найден");
       return send(res, 200, d);
+    }
+    if (req.method === "POST" && url === "/api/partner/payout-request") {
+      throttle("partner-payout:" + ip, 5);
+      const b = await json<{ code?: unknown }>(req);
+      try {
+        const result = store.createPartnerPayoutRequest(String(b.code || ""));
+        if (result.created) void notifyOwner("Запрос выплаты партнёра", `Партнёр: ${result.partner.name}\nEmail: ${result.partner.email}\nСумма: ${result.request.amount} ₽\nЗапрос №${result.request.id}`);
+        return send(res, 200, { ok: true, request: result.request, created: result.created });
+      } catch (e) { throw new HttpError(400, userMsg(e, "Не удалось создать запрос выплаты")); }
     }
 
     /* --- дальше только после входа --- */
@@ -684,7 +693,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url === "/api/admin") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
-      return send(res, 200, { ...store.adminData(), partnerApplications: store.listPartnerApplications(), partnerCommissions: store.listPartnerCommissions() });
+      return send(res, 200, { ...store.adminData(), partnerApplications: store.listPartnerApplications(), partnerCommissions: store.listPartnerCommissions(), partnerPayoutRequests: store.listPartnerPayoutRequests() });
     }
     if (req.method === "POST" && url === "/api/admin/partners/status") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
@@ -708,6 +717,13 @@ const server = http.createServer(async (req, res) => {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
       const b = await json<{ id?:unknown; payoutRef?:unknown }>(req);
       if (!store.markPartnerPaid(Number(b.id), String(b.payoutRef || ""))) throw new HttpError(400, "Начисление уже выплачено или не найдено");
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url === "/api/admin/partners/payout-request") {
+      if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
+      const b = await json<{ id?: unknown; status?: unknown; payoutRef?: unknown; note?: unknown }>(req);
+      const status = b.status === "paid" || b.status === "rejected" ? b.status : null;
+      if (!status || !store.setPartnerPayoutRequestStatus(Number(b.id), status, String(b.payoutRef || ""), String(b.note || ""))) throw new HttpError(400, "Запрос уже обработан, не найден или требует идентификатор выплаты");
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && url === "/api/analytics/event") {

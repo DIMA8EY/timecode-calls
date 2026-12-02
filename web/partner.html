@@ -29,6 +29,8 @@ body.partner-page { min-height:100%; background:var(--bg); }
 .partner-commission-table { width:100%; border-collapse:collapse; min-width:540px; }
 .partner-commission-table th,.partner-commission-table td { padding:11px 12px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
 .partner-empty { color:var(--ink2); padding:18px 0; }
+.partner-payout { margin:18px 0; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--sunk); }
+.partner-payout button { margin-top:10px; }
 @media(max-width:560px){.partner-shell{padding-top:22px}.partner-top{align-items:flex-start}.partner-back{font-size:13px;text-align:right}}
 </style>
 </head>
@@ -72,20 +74,47 @@ body.partner-page { min-height:100%; background:var(--bg); }
       });
       app.appendChild(copy);
       var statsGrid = document.createElement("div"); statsGrid.className = "partner-stats";
-      [["Привлечено компаний", stats.clients], ["Оплатили подписку", stats.paidClients], ["Общие оплаты", money(stats.sales)], ["Начислено", money(stats.accrued)], ["Выплачено", money(stats.paid)], ["Ожидает выплаты", money(Number(stats.accrued || 0) - Number(stats.paid || 0))], ["Ваш уровень", (stats.tierRate || 20) + "%"]].forEach(function (item) {
+      [["Привлечено компаний", stats.clients], ["Оплатили подписку", stats.paidClients], ["Общие оплаты", money(stats.sales)], ["Начислено", money(stats.accrued)], ["Доступно к запросу", money(stats.available)], ["В запросах", money(stats.requested)], ["Выплачено", money(stats.paid)], ["Ставка для следующего нового клиента", (stats.tierRate || 20) + "%"]].forEach(function (item) {
         var card = document.createElement("div"); card.className = "partner-stat"; card.append(el("span", item[0]), el("b", item[1] == null ? "0" : item[1])); statsGrid.appendChild(card);
       });
       app.appendChild(statsGrid);
       var progress = stats.nextTierAt == null
-        ? "Достигнут максимальный уровень — 30%."
-        : "До следующего уровня осталось " + money(Math.max(0, Number(stats.nextTierAt) - Number(stats.sales || 0))) + ".";
-      var hint = el("p", "Ваш основной процент растёт по сумме оплат всех привлечённых компаний: 20%, затем 25% после 30 000 ₽ и 30% после 60 000 ₽. " + progress + " За повторные оплаты каждого клиента в течение 12 месяцев начисляется 5% вместо основного процента."); hint.className = "partner-empty"; app.appendChild(hint);
+        ? "Для следующих новых клиентов действует максимальная ставка 30%."
+        : "До следующей ставки осталось " + money(Math.max(0, Number(stats.nextTierAt) - Number(stats.sales || 0))) + ".";
+      var hint = el("p", "Базовая ставка растёт по общей сумме оплат: 20%, 25% после 30 000 ₽ и 30% после 60 000 ₽. Оплата, которой достигнут порог, начисляется по прежней ставке; повышенная применяется к следующему новому клиенту. " + progress + " За повторные оплаты клиента в течение 12 месяцев начисляется 5%."); hint.className = "partner-empty"; app.appendChild(hint);
+      var pending = data.pendingPayoutRequest, payoutBox = document.createElement("section"); payoutBox.className = "partner-payout";
+      if (pending) {
+        payoutBox.appendChild(el("b", "Запрос выплаты №" + pending.id + " отправлен"));
+        payoutBox.appendChild(el("p", money(pending.amount) + " · обрабатывается вручную после ежемесячной сверки. Новый запрос станет доступен после обработки этого."));
+      } else if (Number(stats.available || 0) > 0) {
+        payoutBox.appendChild(el("b", "Доступно к выплате: " + money(stats.available)));
+        payoutBox.appendChild(el("p", "Отправьте запрос. Это не перевод денег: выплату вручную проверит и оформит администратор после сверки."));
+        var requestButton = el("button", "Запросить выплату"); requestButton.type = "button"; requestButton.className = "btn";
+        requestButton.addEventListener("click", function () {
+          requestButton.disabled = true;
+          fetch("/api/partner/payout-request", { method:"POST", headers:{"Content-Type":"application/json","X-Requested-With":"moment"}, body:JSON.stringify({code:code}) })
+            .then(function(res){return res.json().then(function(x){if(!res.ok)throw Error(x.error||"Не удалось отправить запрос");return x;});})
+            .then(function(){ location.reload(); }).catch(function(error){ requestButton.disabled=false; alert(error.message); });
+        });
+        payoutBox.appendChild(requestButton);
+      } else {
+        payoutBox.appendChild(el("b", "Нет суммы, доступной для запроса выплаты"));
+        payoutBox.appendChild(el("p", "Подтверждённые начисления появятся здесь после оплаты привлечённой компанией."));
+      }
+      app.appendChild(payoutBox);
+      if ((data.payoutRequests || []).length) {
+        app.appendChild(el("h3", "Запросы выплат"));
+        var requestList = document.createElement("ul");
+        (data.payoutRequests || []).forEach(function(r){ var status = r.status === "pending" ? "на проверке" : r.status === "paid" ? "выплачена" : "отклонён"; requestList.appendChild(el("li", "№" + r.id + " · " + money(r.amount) + " · " + new Date(r.created).toLocaleDateString("ru-RU") + " · " + status + (r.note ? " · " + r.note : ""))); });
+        app.appendChild(requestList);
+      }
       app.appendChild(el("h3", "Начисления"));
       var table = document.createElement("table"), head = document.createElement("thead"), body = document.createElement("tbody");
       table.className = "partner-commission-table";
       row(head, ["Дата", "Оплата клиента", "Ставка", "Комиссия", "Статус"], "th");
       (data.commissions || []).forEach(function (item) {
-        row(body, [new Date(item.created).toLocaleDateString("ru-RU"), money(item.payment_amount), item.rate + "%", money(item.amount), item.status], "td");
+        var status = item.status === "available" ? "доступна" : item.status === "requested" ? "в запросе выплаты" : item.status === "paid" ? "выплачена" : "сторнирована";
+        row(body, [new Date(item.created).toLocaleDateString("ru-RU"), money(item.payment_amount), item.rate + "%", money(item.amount), status], "td");
       });
       if (!(data.commissions || []).length) { var empty=document.createElement("p"); empty.className="partner-empty"; empty.textContent="Пока нет начислений. Когда привлечённая компания оплатит подписку, здесь появятся сумма и ставка."; app.appendChild(empty); }
       table.append(head, body);

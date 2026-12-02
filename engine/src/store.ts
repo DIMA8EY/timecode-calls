@@ -525,6 +525,15 @@ export const MIGRATIONS: string[][] = [
     "ALTER TABLE partner_applications ADD COLUMN consent_version TEXT",
     "ALTER TABLE partner_applications ADD COLUMN consent_at INTEGER",
   ],
+  [ // 12: запросы партнёров на выплату начисленных комиссий
+    `CREATE TABLE IF NOT EXISTS partner_payout_requests (
+      id INTEGER PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id), amount INTEGER NOT NULL CHECK(amount > 0),
+      created INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','rejected')),
+      processed_at INTEGER, payout_ref TEXT, note TEXT NOT NULL DEFAULT ''
+    )`,
+    "CREATE INDEX IF NOT EXISTS partner_payout_requests_partner ON partner_payout_requests(partner_id, created)",
+    "ALTER TABLE partner_commissions ADD COLUMN payout_request_id INTEGER REFERENCES partner_payout_requests(id)",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -1180,10 +1189,12 @@ export function recordPartnerCommission(companyId: number, paymentId: string, pa
   const withinReferralPeriod = !renewal || (companyPayments.first_at != null && now() <= Number(companyPayments.first_at) + 365 * 24 * 60 * 60 * 1000);
   if (!withinReferralPeriod) return false;
   // Продление оплачивается по отдельной ставке 5%, заменяющей уровень 20/25/30.
-  // Основной уровень считается по совокупным реальным оплатам всех компаний партнёра;
-  // ставка, достигнутая текущим платежом, применяется к этому платежу целиком.
+  // Уровень для первой оплаты нового клиента определяется по обороту ДО текущего платежа.
+  // Порог, достигнутый текущей оплатой, повышает ставку для последующих новых клиентов.
   const salesBefore = Number((db.prepare("SELECT COALESCE(SUM(payment_amount),0) AS total FROM partner_commissions WHERE partner_id = ? AND status <> 'reversed'").get(ref.partner_id) as {total:number}).total);
-  const rate = renewal ? 5 : salesBefore + paymentAmount >= 60000 ? 30 : salesBefore + paymentAmount >= 30000 ? 25 : 20;
+  // Текущий платёж получает уровень, уже заработанный ДО этой оплаты.
+  // Платёж, которым партнёр достигает порога, открывает повышенную ставку для следующих новых клиентов.
+  const rate = renewal ? 5 : salesBefore >= 60000 ? 30 : salesBefore >= 30000 ? 25 : 20;
   const amount = Math.round(paymentAmount * rate / 100);
   db.prepare("INSERT OR IGNORE INTO partner_commissions (partner_id,company_id,payment_id,payment_amount,rate,amount,created,status) VALUES (?,?,?,?,?,?,?,'available')")
     .run(ref.partner_id, companyId, paymentId, paymentAmount, rate, amount, now());
@@ -1198,12 +1209,53 @@ export function partnerByCode(code: string) {
 export function partnerDashboard(code: string) {
   const p = partnerByCode(code); if (!p) return null;
   const rows = db.prepare("SELECT payment_amount,rate,amount,created,status,paid_at,payout_ref FROM partner_commissions WHERE partner_id=? ORDER BY created DESC").all(p.id) as {payment_amount:number;rate:number;amount:number;created:number;status:string;paid_at:number|null;payout_ref:string|null}[];
+  const payoutRequests = db.prepare("SELECT id,amount,created,status,processed_at,payout_ref,note FROM partner_payout_requests WHERE partner_id=? ORDER BY created DESC LIMIT 20").all(p.id);
   const sales=rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.payment_amount,0);
   const tierRate=sales>=60000?30:sales>=30000?25:20;
-  return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?30000:tierRate===25?60000:null, accrued:rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:rows.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0)}, commissions:rows };
+  const pendingRequest=payoutRequests.find((r:any)=>r.status==='pending')||null;
+  return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?30000:tierRate===25?60000:null, accrued:rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:rows.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:rows.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:rows.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, payoutRequests, pendingPayoutRequest:pendingRequest };
 }
 export function markPartnerPaid(id:number, payoutRef:string) {
   return db.prepare("UPDATE partner_commissions SET status='paid',paid_at=?,payout_ref=? WHERE id=? AND status='available'").run(now(), payoutRef.trim().slice(0,160), id).changes > 0;
+}
+export function createPartnerPayoutRequest(code:string) {
+  const partner=partnerByCode(code.trim());
+  if(!partner) throw new UserError("Партнёр не найден");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const pending=db.prepare("SELECT id,amount,created,status FROM partner_payout_requests WHERE partner_id=? AND status='pending' ORDER BY created DESC LIMIT 1").get(partner.id) as {id:number;amount:number;created:number;status:string}|undefined;
+    if(pending){db.exec("COMMIT");return {request:pending,created:false,partner};}
+    const amount=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS total FROM partner_commissions WHERE partner_id=? AND status='available'").get(partner.id) as {total:number}).total);
+    if(amount<=0) throw new UserError("Нет начислений, доступных для запроса выплаты");
+    const result=db.prepare("INSERT INTO partner_payout_requests (partner_id,amount,created,status) VALUES (?,?,?,'pending')").run(partner.id,amount,now());
+    const id=Number(result.lastInsertRowid);
+    const moved=db.prepare("UPDATE partner_commissions SET status='requested',payout_request_id=? WHERE partner_id=? AND status='available'").run(id,partner.id);
+    if(Number(moved.changes)===0) throw new UserError("Нет начислений, доступных для запроса выплаты");
+    db.exec("COMMIT");
+    return {request:{id,amount,created:now(),status:'pending'},created:true,partner};
+  } catch(e){db.exec("ROLLBACK");throw e;}
+}
+export function listPartnerPayoutRequests() {
+  return db.prepare("SELECT r.*,a.name,a.email,p.code FROM partner_payout_requests r JOIN partners p ON p.id=r.partner_id JOIN partner_applications a ON a.id=p.application_id ORDER BY r.created DESC LIMIT 500").all();
+}
+export function setPartnerPayoutRequestStatus(id:number,status:'paid'|'rejected',payoutRef:string,note='') {
+  if(status==='paid'&&!payoutRef.trim()) return false;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const request=db.prepare("SELECT id,status FROM partner_payout_requests WHERE id=?").get(id) as {id:number;status:string}|undefined;
+    if(!request||request.status!=='pending'){db.exec("ROLLBACK");return false;}
+    const stamp=now();
+    if(status==='paid'){
+      const updated=db.prepare("UPDATE partner_commissions SET status='paid',paid_at=?,payout_ref=? WHERE payout_request_id=? AND status='requested'").run(stamp,payoutRef.trim().slice(0,160),id);
+      if(Number(updated.changes)===0){db.exec("ROLLBACK");return false;}
+      db.prepare("UPDATE partner_payout_requests SET status='paid',processed_at=?,payout_ref=?,note=? WHERE id=? AND status='pending'").run(stamp,payoutRef.trim().slice(0,160),note.trim().slice(0,500),id);
+    }else{
+      const updated=db.prepare("UPDATE partner_commissions SET status='available',payout_request_id=NULL WHERE payout_request_id=? AND status='requested'").run(id);
+      if(Number(updated.changes)===0){db.exec("ROLLBACK");return false;}
+      db.prepare("UPDATE partner_payout_requests SET status='rejected',processed_at=?,note=? WHERE id=? AND status='pending'").run(stamp,note.trim().slice(0,500),id);
+    }
+    db.exec("COMMIT");return true;
+  }catch(e){db.exec("ROLLBACK");throw e;}
 }
 
 const ADMIN_EMAIL = "dimasu2008@mail.ru";

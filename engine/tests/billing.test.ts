@@ -17,6 +17,41 @@ beforeAll(async () => {
 afterEach(() => { globalThis.fetch = oldFetch; });
 
 describe("платёж ЮKassa", () => {
+  it("проводит тестовую партнёрскую атрибуцию, начисляет 20% ровно один раз и обрабатывает запрос выплаты идемпотентно", async () => {
+    store.addPartnerApplication({ name:"Партнёр тест", email:"partner-flow@test.ru", telegram:"@flow_test", company:"", partnerType:"Физическое лицо", note:"", agreementVersion:"3.0", consentVersion:"2.0" });
+    const application = store.db.prepare("SELECT id FROM partner_applications WHERE email=?").get("partner-flow@test.ru") as {id:number};
+    expect(store.setPartnerApplicationStatus(application.id,"approved")).toBe(true);
+    const partner = store.db.prepare("SELECT code FROM partners WHERE application_id=?").get(application.id) as {code:string};
+
+    const home = fs.readFileSync(path.resolve("../web/index.html"),"utf8");
+    const registration = fs.readFileSync(path.resolve("../web/app/app.js"),"utf8");
+    expect(home).toContain('"ref", "referral"');
+    expect(registration).toContain("referralCode:");
+    const client = await store.registerCompany("Тестовая компания по ссылке","Тест","ref-client@test.ru","password123",partner.code,"2.0");
+    expect(store.db.prepare("SELECT code FROM company_referrals WHERE company_id=?").get(client.company_id)).toEqual({code:partner.code});
+
+    store.db.prepare("INSERT INTO payments (id,company_id,plan,amount,status,created) VALUES (?,?,?,?,'pending',?)")
+      .run("partner-flow-payment",client.company_id,"start",30000,Date.now());
+    let providerLookups=0;
+    globalThis.fetch=(async()=>{providerLookups++;return new Response(JSON.stringify({id:"partner-flow-payment",status:"succeeded",paid:true,amount:{value:"30000.00",currency:"RUB"}}),{status:200});}) as typeof fetch;
+    await billing.handleWebhook({event:"payment.succeeded",object:{id:"partner-flow-payment"}});
+    await billing.handleWebhook({event:"payment.succeeded",object:{id:"partner-flow-payment"}});
+    const commission=store.db.prepare("SELECT rate,amount,status FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment");
+    expect(commission).toEqual({rate:20,amount:6000,status:"available"});
+    expect(providerLookups).toBe(1);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment")).toEqual({n:1});
+    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:30000,accrued:6000,available:6000,tierRate:25});
+
+    const request1=store.createPartnerPayoutRequest(partner.code), request2=store.createPartnerPayoutRequest(partner.code);
+    expect(request1).toMatchObject({created:true,request:{amount:6000,status:"pending"}});
+    expect(request2).toMatchObject({created:false,request:{id:request1.request.id,amount:6000}});
+    expect(store.db.prepare("SELECT status FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment")).toEqual({status:"requested"});
+    expect(store.setPartnerPayoutRequestStatus(request1.request.id,"paid","test-bank-reference")).toBe(true);
+    expect(store.setPartnerPayoutRequestStatus(request1.request.id,"paid","test-bank-reference")).toBe(false);
+    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({paid:6000,available:0,requested:0});
+    expect(store.partnerDashboard(partner.code)?.pendingPayoutRequest).toBeNull();
+  });
+
   it("сохраняет URL checkout для продолжения оплаты", async () => {
     const user = await store.registerCompany("Checkout", "Тест", "checkout@test.ru", "password123");
     const url = "https://yoomoney.ru/checkout/payments/v2/contract?orderId=test-payment-resume";

@@ -263,20 +263,49 @@ describe("статика", () => {
     expect((await call("GET", "/partners")).status).toBe(200);
     const terms = await call("GET", "/partner-terms");
     expect(terms.status).toBe(200);
-    expect(terms.text).toContain("20% от фактически полученной");
+    expect(terms.text).toContain("Платёж, которым достигнут порог, начисляется по прежней ставке");
+    expect(terms.text).toContain("Редакция 3.0");
     expect((await call("GET", "/net-takoy-stranicy")).status).toBe(404);
   });
   it("партнёрская заявка требует актуальные условия и отдельное согласие", async () => {
-    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Физическое лицо", company: "", note: "", agreement: true, agreementVersion: "2.0", consent: true, consentVersion: "2.0" };
+    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Физическое лицо", company: "", note: "", agreement: true, agreementVersion: "3.0", consent: true, consentVersion: "2.0" };
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreement: false } })).status).toBe(400);
-    expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreementVersion: "1.0" } })).status).toBe(400);
+    expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreementVersion: "2.0" } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, consent: false } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, consentVersion: "1.0" } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: payload })).status).toBe(200);
     const saved = store.db.prepare("SELECT agreement_version, consent_version, agreement_at, consent_at FROM partner_applications WHERE email = ?").get(payload.email) as any;
-    expect(saved).toMatchObject({ agreement_version: "2.0", consent_version: "2.0" });
+    expect(saved).toMatchObject({ agreement_version: "3.0", consent_version: "2.0" });
     expect(saved.agreement_at).toBeGreaterThan(0);
     expect(saved.consent_at).toBeGreaterThan(0);
+  });
+  it("партнёр может запросить начисления, а администратор обработать запрос один раз", async () => {
+    store.addPartnerApplication({name:"Payout HTTP",email:"payout-http@example.ru",telegram:"@payout_http",company:"",partnerType:"Физическое лицо",note:"",agreementVersion:"3.0",consentVersion:"2.0"});
+    const app = store.db.prepare("SELECT id FROM partner_applications WHERE email=?").get("payout-http@example.ru") as {id:number};
+    store.setPartnerApplicationStatus(app.id,"approved");
+    const partner = store.db.prepare("SELECT code FROM partners WHERE application_id=?").get(app.id) as {code:string};
+    const root = await call("GET","/");
+    expect(root.text).toContain('"ref", "referral"');
+    const created = await call("POST","/api/auth/register",{body:{company:"Payout test",name:"Клиент",email:"payout-client@example.ru",password:"password123",consent:true,consentVersion:"2.0",referralCode:partner.code}});
+    expect(created.status).toBe(200);
+    const referred = {company_id:created.json.user.company_id as number};
+    expect(store.db.prepare("SELECT code FROM company_referrals WHERE company_id=?").get(referred.company_id)).toEqual({code:partner.code});
+    store.recordPartnerCommission(referred.company_id,"payout-http-payment",30000);
+    const denied = await call("POST","/api/partner/payout-request",{body:{code:"bad-code"}});
+    expect(denied.status).toBe(400);
+    const first = await call("POST","/api/partner/payout-request",{body:{code:partner.code}});
+    const duplicate = await call("POST","/api/partner/payout-request",{body:{code:partner.code}});
+    expect(first.status).toBe(200);
+    expect(first.json).toMatchObject({created:true,request:{amount:6000,status:"pending"}});
+    expect(duplicate.json).toMatchObject({created:false,request:{id:first.json.request.id}});
+    expect((await call("GET","/api/partner?code="+partner.code)).json.stats).toMatchObject({requested:6000,available:0});
+
+    const admin = await signup("dimasu2008@mail.ru");
+    const paid = await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}});
+    expect(paid.status).toBe(200);
+    expect((await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}})).status).toBe(400);
+    expect((await call("GET","/api/partner?code="+partner.code)).json.stats).toMatchObject({paid:6000,requested:0});
+    expect((await call("GET","/api/admin",{cookie:admin.cookie})).json.partnerPayoutRequests[0]).toMatchObject({status:"paid",payout_ref:"test-bank-ref"});
   });
   it("обход каталогов не отдаёт файлы вне web", async () => {
     for (const u of ["/../engine/.env", "/..%2fengine%2f.env", "/%2e%2e/engine/package.json", "/app/../../engine/.env", "/%00", "/..\\engine\\.env"]) {

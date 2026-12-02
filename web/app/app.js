@@ -2056,10 +2056,23 @@
         ]);
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [pTable])]));
       }
+      if (d.partnerPayoutRequests && d.partnerPayoutRequests.length) {
+        box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Запросы выплат партнёрам"]));
+        var payoutRows = d.partnerPayoutRequests.map(function (r) {
+          var action;
+          if (r.status === "pending") action = h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, [
+            h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции после фактического перевода:"); if (!ref) return; jpost("/api/admin/partners/payout-request", { id:r.id, status:"paid", payoutRef:ref }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Отметить выплаченной"]),
+            h("button", { class: "btn ghost sm", type: "button", onclick: function () { if (!confirm("Отклонить запрос? Начисления снова станут доступны партнёру.")) return; var note = prompt("Причина (необязательно):") || ""; jpost("/api/admin/partners/payout-request", { id:r.id, status:"rejected", note:note }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Отклонить"])
+          ]);
+          else action = h("span", { class: "tag " + (r.status === "paid" ? "good" : "bad") }, [r.status === "paid" ? "выплачена" : "отклонён"]);
+          return h("tr", {}, [h("td", {class:"mono"}, [String(r.id)]), h("td", {}, [r.name]), h("td", {}, [r.email]), h("td", {}, [String(r.amount)+" ₽"]), h("td", {}, [new Date(r.created).toLocaleDateString("ru")]), h("td", {}, [r.status === "pending" ? "на проверке" : r.status === "paid" ? "выплачена" : "отклонён"]), h("td", {}, [action])]);
+        });
+        box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style:"min-width:800px" }, [h("thead", {}, [h("tr", {}, ["ID","Партнёр","Email","Сумма","Дата","Статус","Действие"].map(function(t){return h("th",{},[t]);}))]),h("tbody",{},payoutRows)])])]));
+      }
       if (d.partnerCommissions && d.partnerCommissions.length) {
         box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Комиссии партнёров"]));
         var cRows = d.partnerCommissions.map(function (c) {
-          var act = c.status === "available" ? h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции:"); if (ref) jpost("/api/admin/partners/payout", { id: c.id, payoutRef: ref }).then(function () { go("admin"); }).catch(function (e) { alert(e.message); }); } }, ["Зафиксировать выплату"]) : h("span", { class: "tag good" }, ["выплачено"]);
+          var act = c.status === "available" ? h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции после фактического перевода:"); if (ref) jpost("/api/admin/partners/payout", { id: c.id, payoutRef: ref }).then(function () { go("admin"); }).catch(function (e) { alert(e.message); }); } }, ["Зафиксировать выплату"]) : h("span", { class: "tag " + (c.status === "paid" ? "good" : "") }, [c.status === "requested" ? "в запросе выплаты" : c.status === "paid" ? "выплачено" : c.status === "reversed" ? "сторно" : c.status]);
           return h("tr", {}, [h("td", { class: "mono" }, [String(c.id)]), h("td", {}, [c.name]), h("td", {}, [c.email]), h("td", {}, [String(c.payment_amount) + " ₽"]), h("td", {}, [String(c.amount) + " ₽"]), h("td", {}, [c.status]), h("td", {}, [act])]);
         });
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:760px" }, [h("thead", {}, [h("tr", {}, ["ID", "Партнёр", "Email", "Платёж", "Комиссия", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]), h("tbody", {}, cRows)])])]));
