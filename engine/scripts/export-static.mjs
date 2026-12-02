@@ -43,7 +43,7 @@ const posts = fs.readdirSync(path.join(WEB, "blog", "_posts")).filter((f) => f.e
 for (const s of posts) pages["/blog/" + s] = "blog/" + s + ".html";
 for (const [route, file] of Object.entries(pages)) { write(file, await page(route)); console.log("страница", route); }
 
-for (const rel of ["fonts", "assets/example-call.wav", "og.png", "favicon.ico", "favicon.svg", "favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "site.webmanifest", "legal.css", "blog/blog.css", "blog/og"]) copy(rel);
+for (const rel of ["fonts", "assets/example-call.wav", "assets/demo-call.json", "og.png", "favicon.ico", "favicon.svg", "favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "site.webmanifest", "legal.css", "blog/blog.css", "blog/og"]) copy(rel);
 write("robots.txt", "User-agent: *\nDisallow: /\n");
 write(".nojekyll", "");
 console.log("готово:", out);

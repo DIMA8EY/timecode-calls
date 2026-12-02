@@ -92,7 +92,7 @@
         { "@type": "Question", "name": "Чем Таймкод отличается от речевой аналитики по ключевым словам?", "acceptedAnswer": { "@type": "Answer", "text": "Поиск по ключевым словам отвечает, прозвучало ли слово. Таймкод оценивает разговор по пунктам карты продаж, приводит дословную цитату к каждому выводу, находит секунду, на которой разговор перестал идти к сделке, и даёт менеджеру голосовой тренажёр." } },
         { "@type": "Question", "name": "Работает ли анализ с моно-записями звонков?", "acceptedAnswer": { "@type": "Answer", "text": "Да. Система делит речь на двух говорящих и определяет по смыслу, кто менеджер. На стереозаписи, где каналы раздельны, разделение точнее." } },
         { "@type": "Question", "name": "Можно ли настроить чек-лист под наш скрипт продаж?", "acceptedAnswer": { "@type": "Answer", "text": "Да, оценочную карту подстраиваем под ваш скрипт до начала замеров. Менять её по ходу замеров нельзя, иначе результаты разных недель перестанут быть сравнимы." } },
-        { "@type": "Question", "name": "Сколько стоит контроль качества звонков?", "acceptedAnswer": { "@type": "Answer", "text": "Цена зависит от объёма минут разговора. Назовём её на демо-звонке после того, как увидим ваш поток звонков." } },
+        { "@type": "Question", "name": "Сколько стоит Timecode?", "acceptedAnswer": { "@type": "Answer", "text": "Тариф «Старт» стоит 30 000 ₽ в месяц. В него входят 6 000 минут анализа, до 10 менеджеров, проверка звонков по чек-листу, аналитика и рейтинг отдела. Для большего объёма рассчитывается подходящий тариф." } },
         { "@type": "Question", "name": "Можно попробовать на наших звонках?", "acceptedAnswer": { "@type": "Answer", "text": "Да. Оставьте заявку, и мы разберём ваши записи, чтобы вы увидели, что система находит в ваших разговорах." } },
         { "@type": "Question", "name": "Как обрабатываются данные звонков?", "acceptedAnswer": { "@type": "Answer", "text": "Компания-клиент определяет цели и правовые основания обработки записей и поручает обработку Таймкоду по договору и поручению. Состав обработчиков, регионы и сроки обработки раскрываются в документах после проверки конфигурации." } }
       ]
@@ -467,8 +467,8 @@ footer a:hover { color: var(--ash); }
             <div class="col-h">Звонок</div>
             <div class="meta-row"><span>Менеджер</span>Гусев Д.</div>
             <div class="meta-row"><span>Тип</span>Входящий, банкротство</div>
-            <div class="score"><b>11</b><span>/ 100</span><p>Цена названа до вопросов, следующего шага нет.</p></div>
-            <button class="jump" id="plJump" type="button">Момент потери → 0:06</button>
+            <div class="score"><b id="plScore">—</b><span>/ 100</span><p id="plScoreNote">Загружается пример разбора.</p></div>
+            <button class="jump" id="plJump" type="button">Момент потери</button>
           </div>
           <div class="col">
             <div class="pl-ctl">
@@ -476,24 +476,17 @@ footer a:hover { color: var(--ash); }
                 <svg class="pl" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
                 <svg class="pp" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>
               </button>
-              <div class="tm"><b id="plNow">0:00</b><span>/ <span id="plTot">0:28</span></span></div>
+              <div class="tm"><b id="plNow">0:00</b><span>/ <span id="plTot">—</span></span></div>
             </div>
             <div class="scrub">
-              <div class="flag" id="plFlag" aria-hidden="true">0:06</div>
+              <div class="flag" id="plFlag" aria-hidden="true">—</div>
               <div class="wave" id="plWave" role="slider" tabindex="0" aria-label="Позиция в записи" aria-valuemin="0" aria-valuemax="28" aria-valuenow="0" aria-valuetext="0:00"></div>
             </div>
             <div class="pl-lines" id="plLines" role="group" aria-label="Расшифровка, нажмите на реплику, чтобы перемотать"></div>
           </div>
           <div class="col">
             <div class="col-h">Разбор по карте</div>
-            <ul class="fl" id="findings">
-              <li data-at="6.68" class="loss"><span class="v bad">✕</span><div><b>Цена до выяснения задачи</b><small>B1 · 0:06</small></div></li>
-  <li data-at="20.1"><span class="v bad">✕</span><div><b>Согласился на «я подумаю»</b><small>D1 · 0:20</small></div></li>
-              <li data-at="26.65"><span class="v bad">✕</span><div><b>Нет следующего шага с датой</b><small>E1 · 0:26</small></div></li>
-              <li><span class="v bad">✕</span><div><b>Не представился</b><small>A1</small></div></li>
-              <li data-at="17"><span class="v ok">✓</span><div><b>Не обещал невыполнимого</b><small>C2 · 0:17</small></div></li>
-              <li><span class="v bad">✕</span><div><b>Не взял второй канал связи</b><small>E3</small></div></li>
-            </ul>
+            <ul class="fl" id="findings" aria-label="Выводы по оценочной карте"></ul>
           </div>
         </div>
         <div class="app-cap">Вымышленный разговор, голоса синтезированы. Нажмите ▶, дорожку, реплику или пункт разбора.</div>
@@ -683,7 +676,7 @@ footer a:hover { color: var(--ash); }
       <details><summary><h3>Чем Таймкод отличается от речевой аналитики по ключевым словам?</h3></summary><p>Поиск по ключевым словам отвечает, прозвучало ли слово. Таймкод оценивает разговор по пунктам карты продаж, приводит дословную цитату к каждому выводу, находит секунду, на которой разговор перестал идти к сделке, и даёт менеджеру голосовой тренажёр.</p></details>
       <details><summary><h3>Работает ли анализ с моно-записями звонков?</h3></summary><p>Да. Система делит речь на двух говорящих и определяет по смыслу, кто менеджер. На стереозаписи, где каналы раздельны, разделение точнее.</p></details>
       <details><summary><h3>Можно ли настроить чек-лист под наш скрипт продаж?</h3></summary><p>Да, оценочную карту подстраиваем под ваш скрипт до начала замеров. Менять её по ходу замеров нельзя, иначе результаты разных недель перестанут быть сравнимы.</p></details>
-      <details><summary><h3>Сколько стоит контроль качества звонков?</h3></summary><p>Цена зависит от объёма минут разговора. Назовём её на демо-звонке после того, как увидим ваш поток звонков.</p></details>
+      <details><summary><h3>Сколько стоит Timecode?</h3></summary><p>Тариф «Старт» стоит 30 000 ₽ в месяц. В него входят 6 000 минут анализа, до 10 менеджеров, проверка звонков по чек-листу, аналитика и рейтинг отдела. Для большего объёма рассчитывается подходящий тариф.</p></details>
       <details><summary><h3>Можно попробовать на наших звонках?</h3></summary><p>Да. Оставьте заявку, и мы разберём ваши записи, чтобы вы увидели, что система находит в ваших разговорах.</p></details>
       <details><summary><h3>Как обрабатываются данные звонков?</h3></summary><p>Компания-клиент определяет цели и правовые основания обработки записей и поручает обработку Таймкоду на условиях договора и поручения. Аудио хранится 30 дней по умолчанию, а транскрипция и результаты анализа хранятся отдельно. Состав привлечённых обработчиков, регионы обработки и сроки удаления указываются в документах после подтверждения конфигурации. <a href="/privacy">Политика обработки персональных данных</a>.</p></details>
     </div>
@@ -750,24 +743,13 @@ footer a:hover { color: var(--ash); }
   var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   /* ---------- окно кабинета: настоящий звук, перемотка, разбор ---------- */
-  var LINES = [
-    { s: 0.2,   w: "Менеджер", m: 1, x: "Алло." },
-    { s: 0.97,  w: "Клиент", x: "Здравствуйте. Я по поводу банкротства, хотел узнать, сколько это стоит." },
-    { s: 6.68,  w: "Менеджер", m: 1, loss: 1, x: "Банкротство под ключ у нас от ста двадцати тысяч." },
-    { s: 10.28, w: "Клиент", x: "Ого. А это сразу всё платить?" },
-    { s: 12.86, w: "Менеджер", m: 1, x: "Можно в рассрочку, на год." },
-    { s: 14.9,  w: "Клиент", x: "А по времени сколько занимает?" },
-    { s: 17,    w: "Менеджер", m: 1, x: "От шести до десяти месяцев, зависит от суда." },
-    { s: 20.1,  w: "Клиент", x: "Понятно. Дороговато, конечно. Я подумаю." },
-    { s: 23.82, w: "Менеджер", m: 1, x: "Хорошо, думайте." },
-    { s: 25.57, w: "Клиент", x: "Спасибо." },
-    { s: 26.65, w: "Менеджер", m: 1, x: "Всего доброго." }
-  ];
-  // Громкость записи посчитана заранее: звук не качается, пока его не включили.
-  var PEAKS = [0.54,0.6,0.19,0.73,0.17,0.12,0.87,0.99,0.68,0.16,0.45,0.84,0.55,0.56,0.77,0.3,0.05,0.8,0.65,0.7,0.45,0.97,0.34,0.8,0.35,0.13,0.54,0.54,0.52,0.72,0.66,0.63,0.07,0.9,0.77,0.32,0.63,0.32,0.36,0.89,0.46,0.7,0.42,0,0.7,1,0.77,0.26,0.59,0.62,0.41,0.01,0.88,0.18,0.72,0.96,0.44,0.2,0.66,0.64,0.2,0.52,0.74,0.67,0.6,0.14,0.66,0.48,0,0.8,0.58,0.1];
-  var LOSS = 6.68, BARS = PEAKS.length, SRC = "/assets/example-call.wav?v=2", dur = 27.89;
+  fetch("/assets/demo-call.json").then(function (r) { if (!r.ok) throw new Error("Не удалось загрузить демонстрационный пример"); return r.json(); }).then(function (demoCall) {
+  var LINES = demoCall.transcript.map(function (line) { return { s: line.at, w: line.speaker, m: line.manager ? 1 : 0, loss: line.loss ? 1 : 0, x: line.text }; });
+  var PEAKS = demoCall.waveform, LOSS = demoCall.lossAt, BARS = PEAKS.length, SRC = demoCall.audio, dur = demoCall.duration;
   var app = $("player"), stage = $("stage"), wave = $("plWave"), flag = $("plFlag"), linesBox = $("plLines"),
       now = $("plNow"), tot = $("plTot"), playBtn = $("plPlay"), jumpBtn = $("plJump");
+  $("plScore").textContent = demoCall.score;
+  $("plScoreNote").textContent = demoCall.scoreNote;
   var audio = new Audio(); audio.preload = "none";
   var bars = [], rows = [], cur = -1, dragging = false, loaded = false, pos = 0, looping = false;
   function mmss(s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
@@ -780,6 +762,17 @@ footer a:hover { color: var(--ash); }
   });
   flag.style.left = ((lossBar + .5) / BARS * 100) + "%";
   flag.textContent = mmss(LOSS); jumpBtn.textContent = "Момент потери → " + mmss(LOSS); tot.textContent = mmss(Math.round(dur));
+
+  var verdicts = { bad: ["✕", "bad"], warn: ["~", "warn"], ok: ["✓", "ok"] };
+  demoCall.findings.filter(function (finding) { return demoCall.previewCodes.indexOf(finding.code) >= 0; }).forEach(function (finding) {
+    var li = document.createElement("li"), mark = verdicts[finding.verdict] || verdicts.bad;
+    if (finding.at != null) li.dataset.at = finding.at;
+    if (finding.loss) li.classList.add("loss");
+    var icon = document.createElement("span"); icon.className = "v " + mark[1]; icon.textContent = mark[0];
+    var body = document.createElement("div"), title = document.createElement("b"), meta = document.createElement("small");
+    title.textContent = finding.title; meta.textContent = finding.code + (finding.at == null ? "" : " · " + mmss(finding.at));
+    body.append(title, meta); li.append(icon, body); $("findings").appendChild(li);
+  });
 
   LINES.forEach(function (l) {
     var el = document.createElement("button");
@@ -854,6 +847,7 @@ footer a:hover { color: var(--ash); }
     e.preventDefault();
   });
   paint();
+  }).catch(function () { $("plScoreNote").textContent = "Не удалось загрузить пример разбора."; });
 
   /* ---------- появление блоков ---------- */
   var rv = [].slice.call(document.querySelectorAll(".rv"));

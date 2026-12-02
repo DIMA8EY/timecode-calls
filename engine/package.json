@@ -6,6 +6,7 @@
   "description": "Разбор записи звонка: расшифровка, оценочная карта, отчёт",
   "scripts": {
     "build": "tsc",
+    "demo:report": "node scripts/build-demo-report.mjs",
     "check": "tsc --noEmit",
     "test": "vitest run",
     "analyze": "tsx src/cli.ts",
