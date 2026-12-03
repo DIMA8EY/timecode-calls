@@ -2209,10 +2209,10 @@
               h("a", { href: refLink, target: "_blank", rel: "noopener" }, ["?ref=" + p.code]),
               h("button", { class: "btn ghost sm", type: "button", onclick: function () { copyPartnerLink(refLink); } }, ["Копировать"])
             ]) : "—";
-            return h("tr", {}, [h("td", { class: "mono" }, [String(p.id)]), h("td", {}, [new Date(p.created).toLocaleDateString("ru")]), h("td", {}, [p.name]), h("td", {}, [p.email]), h("td", {}, [p.telegram]), h("td", {}, [p.partner_type]), h("td", {}, [p.company || "—"]), h("td", {}, [p.agreement_version + " / согласие " + (p.consent_version || "—")]), h("td", {}, [refCell]), h("td", {}, [p.status]), h("td", {}, [action])]);
+            return h("tr", {}, [h("td", { class: "mono" }, [String(p.id)]), h("td", {}, [new Date(p.created).toLocaleDateString("ru")]), h("td", {}, [p.name]), h("td", {}, [p.email]), h("td", {}, [p.telegram]), h("td", {}, [p.partner_type]), h("td", {}, [p.company || "—"]), h("td", {}, [p.invited_by_code ? "Приглашён партнёром "+p.invited_by_code : "—"]), h("td", {}, [p.agreement_version + " / согласие " + (p.consent_version || "—")]), h("td", {}, [refCell]), h("td", {}, [p.status]), h("td", {}, [action])]);
         });
         var pTable = h("table", { style: "min-width:980px" }, [
-          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Email", "Telegram", "Тип", "Компания", "Договор", "Реферальный код", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Email", "Telegram", "Тип", "Компания", "Пригласил", "Договор", "Реферальный код", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, pRows)
         ]);
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [pTable])]));
@@ -2234,9 +2234,9 @@
         box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Комиссии партнёров"]));
         var cRows = d.partnerCommissions.map(function (c) {
           var act = c.status === "available" ? h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции после фактического перевода:"); if (ref) jpost("/api/admin/partners/payout", { id: c.id, payoutRef: ref }).then(function () { go("admin"); }).catch(function (e) { alert(e.message); }); } }, ["Зафиксировать выплату"]) : h("span", { class: "tag " + (c.status === "paid" ? "good" : "") }, [c.status === "requested" ? "в запросе выплаты" : c.status === "paid" ? "выплачено" : c.status === "reversed" ? "сторно" : c.status]);
-          return h("tr", {}, [h("td", { class: "mono" }, [String(c.id)]), h("td", {}, [c.name]), h("td", {}, [c.email]), h("td", {}, [String(c.payment_amount) + " ₽"]), h("td", {}, [String(c.amount) + " ₽"]), h("td", {}, [c.status]), h("td", {}, [act])]);
+          return h("tr", {}, [h("td", { class: "mono" }, [String(c.id)]), h("td", {}, [c.name]), h("td", {}, [c.email]), h("td", {}, [c.kind === "subpartner" ? (c.note || "Бонус за субпартнёра") : String(c.payment_amount) + " ₽"]), h("td", {}, [String(c.amount) + " ₽"]), h("td", {}, [c.status]), h("td", {}, [act])]);
         });
-        box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:760px" }, [h("thead", {}, [h("tr", {}, ["ID", "Партнёр", "Email", "Платёж", "Комиссия", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]), h("tbody", {}, cRows)])])]));
+        box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:760px" }, [h("thead", {}, [h("tr", {}, ["ID", "Партнёр", "Email", "Платёж / основание", "Комиссия", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]), h("tbody", {}, cRows)])])]));
       }
       function partnerStatus(id, status) {
         jpost("/api/admin/partners/status", { id: id, status: status }).then(function (d) {
