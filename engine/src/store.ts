@@ -704,6 +704,8 @@ export function replayDeletionTombstones() {
     if(!line) continue;
     const t=JSON.parse(line) as DeletionTombstone;
     if(t.version!==1||!Number.isInteger(t.entityId)||!Number.isInteger(t.companyId)||!Number.isFinite(t.created)||!Number.isFinite(t.at)) throw new Error("Некорректная запись журнала запретов удаления");
+    const validScope=t.entity==="call"?["all","audio","transcript","analysis"].includes(t.scope):t.entity==="training"?["all","transcript","result"].includes(t.scope):false;
+    if(!validScope) throw new Error("Неизвестный тип объекта или область удаления в журнале запретов");
     if(t.entity==="call") {
       const row=db.prepare("SELECT audio FROM calls WHERE id=? AND company_id=? AND created=?").get(t.entityId,t.companyId,t.created) as {audio:string|null}|undefined;
       if(!row) continue;
