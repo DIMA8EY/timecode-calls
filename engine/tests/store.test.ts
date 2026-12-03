@@ -197,6 +197,12 @@ describe("общий минутный лимит пробного режима",
     s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [], durationSec: 120 });
     expect(s.trainerQuota(u.company_id)).toEqual({ limit: 100, left: 98 });
   });
+  it("списывает длительность разговора, а не время ожидания с открытой вкладкой", async () => {
+    const u = await s.registerCompany("Trial duration", "Тест", "trial-duration@example.ru", "password123");
+    s.saveTraining(u, { score: 70, model: "test", transcript: { duration: 119, lines: [] }, findings: [], durationSec: 1238 });
+    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 100, left: 98 });
+    expect(s.db.prepare("SELECT duration FROM trainings WHERE company_id=?").get(u.company_id)).toEqual({ duration: 119 });
+  });
   it("тренировки и загруженные звонки расходуют один баланс", async () => {
     const u = await s.registerCompany("Trial 5", "Тест", "trial5@example.ru", "password123");
     s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [], durationSec: 120 });

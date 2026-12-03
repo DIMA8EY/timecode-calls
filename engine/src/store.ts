@@ -12,6 +12,8 @@ import { guard } from "./guard.js";
 import type { Transcript } from "./types.js";
 
 export const AUDIT_VOLUME_LIMIT_SECONDS = 100 * 60;
+export const PARTNER_LOGIN_TTL_MS = 15 * 60 * 1000;
+export const PARTNER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const dir = path.resolve(process.env.DATA_DIR || "data");
 fs.mkdirSync(dir, { recursive: true });
@@ -146,7 +148,8 @@ export async function registerCompany(company: string, name: string, email: stri
     const u = db.prepare(
       "INSERT INTO users (company_id, email, name, role, pass_hash, consent_at, consent_version, created, email_verified) VALUES (?, ?, ?, 'owner', ?, ?, ?, ?, 0)"
     ).run(Number(c.lastInsertRowid), em, name.trim(), hash, now(), consentVersion, now());
-    const code = referralCode.trim().slice(0, 40);
+    const referredLead = db.prepare("SELECT referral_code FROM leads WHERE lower(trim(contact))=? AND referral_code IS NOT NULL AND referral_code<>'' ORDER BY created ASC,id ASC LIMIT 1").get(em) as {referral_code:string}|undefined;
+    const code = (referredLead?.referral_code || referralCode).trim().slice(0, 40);
     if (code) {
       const partner = db.prepare("SELECT id FROM partners WHERE code = ? AND status = 'active'").get(code) as { id: number } | undefined;
       if (partner) db.prepare("INSERT OR IGNORE INTO company_referrals (company_id,partner_id,code,created) VALUES (?,?,?,?)").run(Number(c.lastInsertRowid), partner.id, code, now());
@@ -642,6 +645,20 @@ export const MIGRATIONS: string[][] = [
     )`,
     "CREATE INDEX IF NOT EXISTS data_access_events_company_created ON data_access_events(company_id,created)",
   ],
+  [ // 19: отдельная авторизация партнёров, не связанная с публичным реферальным кодом
+    `CREATE TABLE IF NOT EXISTS partner_login_tokens (
+      token_hash TEXT PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+      created INTEGER NOT NULL, expires INTEGER NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS partner_sessions (
+      token_hash TEXT PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+      created INTEGER NOT NULL, expires INTEGER NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS partner_sessions_expiry ON partner_sessions(expires)",
+  ],
+  [ // 20: атрибуция заявки на демо при последующей регистрации с того же email
+    "ALTER TABLE leads ADD COLUMN referral_code TEXT",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -675,6 +692,9 @@ for (const ddl of [
   "ALTER TABLE clients ADD COLUMN photo TEXT",
 ]) { try { db.exec(ddl); } catch { /* колонка уже есть */ } }
 migrate();
+const purgePartnerSessions = () => { db.prepare("DELETE FROM partner_sessions WHERE expires < ?").run(Date.now()); db.prepare("DELETE FROM partner_login_tokens WHERE expires < ?").run(Date.now()); };
+purgePartnerSessions();
+setInterval(purgePartnerSessions, 3600 * 1000).unref();
 // Old rows are held for inventory and owner approval; never swept automatically on first rollout.
 for (const ddl of [
   "ALTER TABLE calls ADD COLUMN audio_created_at INTEGER",
@@ -1063,7 +1083,9 @@ export function managerBelongs(companyId: number, userId: number): boolean {
 /* ---------- тренировки ---------- */
 export function saveTraining(user: User, d: { score: number; model: string; transcript: unknown; findings: unknown; durationSec?: number }) {
   const transcript = d.transcript as { duration?: unknown } | null;
-  const requested = Math.max(1, Math.min(7200, Math.ceil(Math.max(Number(d.durationSec) || 0, Number(transcript?.duration) || 0))));
+  // Предпочитаем длительность разговора из расшифровки: длительность открытой вкладки включает простой.
+  const transcriptDuration = Number(transcript?.duration);
+  const requested = Math.max(1, Math.min(7200, Math.ceil(transcriptDuration > 0 ? transcriptDuration : Number(d.durationSec) || 1)));
   db.exec("BEGIN IMMEDIATE");
   try {
     const created = now();
@@ -1417,16 +1439,19 @@ export function analytics(user: User, days: number, managerId: number | null) {
 }
 
 /* ---------- заявки с сайта ---------- */
-export function addLead(d: { name: string; contact: string; company: string; teamSize: string; note: string; consentVersion: string }) {
+export function addLead(d: { name: string; contact: string; company: string; teamSize: string; note: string; consentVersion: string; referralCode?: string }): string | null {
   const name = d.name.trim().slice(0, 120), contact = d.contact.trim().slice(0, 160);
   if (!name) throw new UserError("Укажите, как к вам обращаться");
   if (!/[@\d]/.test(contact) || contact.length < 5) throw new UserError("Укажите телефон или почту, чтобы мы могли связаться");
+  const rawCode=String(d.referralCode||"").trim().slice(0,40);
+  const code=rawCode && db.prepare("SELECT 1 FROM partners WHERE code=? AND status='active'").get(rawCode) ? rawCode : null;
   const acceptedAt = now();
-  db.prepare("INSERT INTO leads (created, name, contact, company, team_size, note, consent_at, consent_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(acceptedAt, name, contact, d.company.trim().slice(0, 160), d.teamSize.slice(0, 40), d.note.trim().slice(0, 1000), acceptedAt, d.consentVersion);
+  db.prepare("INSERT INTO leads (created, name, contact, company, team_size, note, consent_at, consent_version, referral_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(acceptedAt, name, contact, d.company.trim().slice(0, 160), d.teamSize.slice(0, 40), d.note.trim().slice(0, 1000), acceptedAt, d.consentVersion, code);
+  return code;
 }
 export function listLeads() {
-  return db.prepare("SELECT id, created, name, contact, company, team_size, note FROM leads ORDER BY created DESC LIMIT 500").all();
+  return db.prepare("SELECT l.id, l.created, l.name, l.contact, l.company, l.team_size, l.note, a.name AS partner_name FROM leads l LEFT JOIN partners p ON p.code=l.referral_code LEFT JOIN partner_applications a ON a.id=p.application_id ORDER BY l.created DESC LIMIT 500").all();
 }
 export function addPartnerApplication(d: { name: string; email: string; telegram: string; company: string; partnerType: string; note: string; agreementVersion: string; consentVersion: string }) {
   const name = d.name.trim().slice(0, 160), email = d.email.trim().toLowerCase().slice(0, 240), telegram = d.telegram.trim().slice(0, 120);
@@ -1494,6 +1519,11 @@ export function partnerByCode(code: string) {
 }
 export function partnerDashboard(code: string) {
   const p = partnerByCode(code); if (!p) return null;
+  return partnerDashboardFor(Number((db.prepare("SELECT id FROM partners WHERE code=?").get(code) as {id:number}).id));
+}
+export function partnerDashboardFor(partnerId: number) {
+  const p = db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string}|undefined;
+  if (!p) return null;
   const rows = db.prepare("SELECT payment_amount,rate,amount,created,status,paid_at,payout_ref FROM partner_commissions WHERE partner_id=? ORDER BY created DESC").all(p.id) as {payment_amount:number;rate:number;amount:number;created:number;status:string;paid_at:number|null;payout_ref:string|null}[];
   const payoutRequests = db.prepare("SELECT id,amount,created,status,processed_at,payout_ref,note FROM partner_payout_requests WHERE partner_id=? ORDER BY created DESC LIMIT 20").all(p.id);
   const sales=rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.payment_amount,0);
@@ -1506,6 +1536,12 @@ export function markPartnerPaid(id:number, payoutRef:string) {
 }
 export function createPartnerPayoutRequest(code:string) {
   const partner=partnerByCode(code.trim());
+  if(!partner) throw new UserError("Партнёр не найден");
+  const id=Number((db.prepare("SELECT id FROM partners WHERE code=?").get(code.trim()) as {id:number}).id);
+  return createPartnerPayoutRequestFor(id);
+}
+export function createPartnerPayoutRequestFor(partnerId:number) {
+  const partner=db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string}|undefined;
   if(!partner) throw new UserError("Партнёр не найден");
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -1520,6 +1556,37 @@ export function createPartnerPayoutRequest(code:string) {
     db.exec("COMMIT");
     return {request:{id,amount,created:now(),status:'pending'},created:true,partner};
   } catch(e){db.exec("ROLLBACK");throw e;}
+}
+const tokenHash = (token:string) => crypto.createHash("sha256").update(token).digest("hex");
+export function createPartnerLoginToken(email:string) {
+  const normalized=email.trim().toLowerCase();
+  const partner=db.prepare("SELECT p.id,a.name,a.email FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE lower(a.email)=? AND p.status='active'").get(normalized) as {id:number;name:string;email:string}|undefined;
+  if(!partner) return null;
+  const token=crypto.randomBytes(32).toString("base64url"), stamp=now();
+  db.prepare("DELETE FROM partner_login_tokens WHERE partner_id=?").run(partner.id);
+  db.prepare("INSERT INTO partner_login_tokens(token_hash,partner_id,created,expires) VALUES(?,?,?,?)").run(tokenHash(token),partner.id,stamp,stamp+PARTNER_LOGIN_TTL_MS);
+  return {token,partner};
+}
+export function consumePartnerLoginToken(token:string) {
+  if(!/^[A-Za-z0-9_-]{40,60}$/.test(token)) return null;
+  const hash=tokenHash(token), stamp=now();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row=db.prepare("SELECT partner_id FROM partner_login_tokens WHERE token_hash=? AND expires>? ").get(hash,stamp) as {partner_id:number}|undefined;
+    db.prepare("DELETE FROM partner_login_tokens WHERE token_hash=?").run(hash);
+    if(!row){db.exec("COMMIT");return null;}
+    const session=crypto.randomBytes(32).toString("base64url");
+    db.prepare("INSERT INTO partner_sessions(token_hash,partner_id,created,expires) VALUES(?,?,?,?)").run(tokenHash(session),row.partner_id,stamp,stamp+PARTNER_SESSION_TTL_MS);
+    db.exec("COMMIT");return {token:session,partnerId:row.partner_id};
+  } catch(e){db.exec("ROLLBACK");throw e;}
+}
+export function partnerIdBySession(token:string|undefined) {
+  if(!token||!/^[A-Za-z0-9_-]{40,60}$/.test(token)) return null;
+  const row=db.prepare("SELECT s.partner_id FROM partner_sessions s JOIN partners p ON p.id=s.partner_id WHERE s.token_hash=? AND s.expires>? AND p.status='active'").get(tokenHash(token),now()) as {partner_id:number}|undefined;
+  return row?.partner_id ?? null;
+}
+export function revokePartnerSession(token:string|undefined) {
+  if(token&&/^[A-Za-z0-9_-]{40,60}$/.test(token)) db.prepare("DELETE FROM partner_sessions WHERE token_hash=?").run(tokenHash(token));
 }
 export function listPartnerPayoutRequests() {
   return db.prepare("SELECT r.*,a.name,a.email,p.code FROM partner_payout_requests r JOIN partners p ON p.id=r.partner_id JOIN partner_applications a ON a.id=p.application_id ORDER BY r.created DESC LIMIT 500").all();

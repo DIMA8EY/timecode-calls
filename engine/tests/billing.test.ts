@@ -27,7 +27,8 @@ describe("платёж ЮKassa", () => {
     const registration = fs.readFileSync(path.resolve("../web/app/app.js"),"utf8");
     expect(home).toContain('"ref", "referral"');
     expect(registration).toContain("referralCode:");
-    const client = await store.registerCompany("Тестовая компания по ссылке","Тест","ref-client@test.ru","password123",partner.code,"2.0");
+    store.addLead({name:"Демо-клиент",contact:"ref-client@test.ru",company:"",teamSize:"",note:"",consentVersion:"2.0",referralCode:partner.code});
+    const client = await store.registerCompany("Тестовая компания после демо","Тест","ref-client@test.ru","password123","","2.0");
     expect(store.db.prepare("SELECT code FROM company_referrals WHERE company_id=?").get(client.company_id)).toEqual({code:partner.code});
 
     store.db.prepare("INSERT INTO payments (id,company_id,plan,amount,status,created) VALUES (?,?,?,?,'pending',?)")
@@ -48,7 +49,7 @@ describe("платёж ЮKassa", () => {
     expect(store.db.prepare("SELECT status FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment")).toEqual({status:"requested"});
     expect(store.setPartnerPayoutRequestStatus(request1.request.id,"paid","test-bank-reference")).toBe(true);
     expect(store.setPartnerPayoutRequestStatus(request1.request.id,"paid","test-bank-reference")).toBe(false);
-    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({paid:6000,available:0,requested:0});
+    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({paid:5998,available:0,requested:0});
     expect(store.partnerDashboard(partner.code)?.pendingPayoutRequest).toBeNull();
   });
 

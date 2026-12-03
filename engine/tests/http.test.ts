@@ -67,7 +67,7 @@ describe("вход и CSRF", () => {
     expect((await call("GET", "/api/rubric")).status).toBe(401);
   });
   it("без сессии закрытые маршруты отвечают 401", async () => {
-    for (const u of ["/api/me", "/api/calls", "/api/users", "/api/stats", "/api/admin"]) expect((await call("GET", u)).status).toBe(401);
+    for (const u of ["/api/me", "/api/calls", "/api/users", "/api/stats", "/api/admin", "/api/partner?code=public-referral-code"]) expect((await call("GET", u)).status).toBe(401);
     expect((await call("POST", "/api/calls", { raw: Buffer.from("x") })).status).toBe(401);
   });
   it("вход выставляет HttpOnly-куку, неверный пароль даёт 401", async () => {
@@ -284,6 +284,15 @@ describe("статика", () => {
     const app = store.db.prepare("SELECT id FROM partner_applications WHERE email=?").get("payout-http@example.ru") as {id:number};
     store.setPartnerApplicationStatus(app.id,"approved");
     const partner = store.db.prepare("SELECT code FROM partners WHERE application_id=?").get(app.id) as {code:string};
+    const issued = store.createPartnerLoginToken("payout-http@example.ru")!;
+    const verifyPage = await call("GET", "/api/partner/verify?token=" + encodeURIComponent(issued.token));
+    expect(verifyPage.status).toBe(200);
+    expect(verifyPage.text).toContain("Открыть кабинет");
+    expect((await call("GET", "/api/partner")).status).toBe(401);
+    const verified = await call("POST", "/api/partner/verify", { body: {token:issued.token} });
+    expect(verified.status).toBe(200);
+    expect(verified.cookie).toMatch(/^partner_sid=/);
+    expect((await call("POST", "/api/partner/verify", { body: {token:issued.token} })).status).toBe(400);
     const root = await call("GET","/");
     expect(root.text).toContain('"ref", "referral"');
     const created = await call("POST","/api/auth/register",{body:{company:"Payout test",name:"Клиент",email:"payout-client@example.ru",password:"password123",consent:true,consentVersion:"2.0",referralCode:partner.code}});
@@ -291,20 +300,20 @@ describe("статика", () => {
     const referred = {company_id:created.json.user.company_id as number};
     expect(store.db.prepare("SELECT code FROM company_referrals WHERE company_id=?").get(referred.company_id)).toEqual({code:partner.code});
     store.recordPartnerCommission(referred.company_id,"payout-http-payment",30000);
-    const denied = await call("POST","/api/partner/payout-request",{body:{code:"bad-code"}});
-    expect(denied.status).toBe(400);
-    const first = await call("POST","/api/partner/payout-request",{body:{code:partner.code}});
-    const duplicate = await call("POST","/api/partner/payout-request",{body:{code:partner.code}});
+    const denied = await call("POST","/api/partner/payout-request",{body:{}});
+    expect(denied.status).toBe(401);
+    const first = await call("POST","/api/partner/payout-request",{cookie:verified.cookie,body:{}});
+    const duplicate = await call("POST","/api/partner/payout-request",{cookie:verified.cookie,body:{}});
     expect(first.status).toBe(200);
     expect(first.json).toMatchObject({created:true,request:{amount:6000,status:"pending"}});
     expect(duplicate.json).toMatchObject({created:false,request:{id:first.json.request.id}});
-    expect((await call("GET","/api/partner?code="+partner.code)).json.stats).toMatchObject({requested:6000,available:0});
+    expect((await call("GET","/api/partner",{cookie:verified.cookie})).json.stats).toMatchObject({requested:6000,available:0});
 
     const admin = await signup("dimasu2008@mail.ru");
     const paid = await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}});
     expect(paid.status).toBe(200);
     expect((await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}})).status).toBe(400);
-    expect((await call("GET","/api/partner?code="+partner.code)).json.stats).toMatchObject({paid:6000,requested:0});
+    expect((await call("GET","/api/partner",{cookie:verified.cookie})).json.stats).toMatchObject({paid:6000,requested:0});
     expect((await call("GET","/api/admin",{cookie:admin.cookie})).json.partnerPayoutRequests[0]).toMatchObject({status:"paid",payout_ref:"test-bank-ref"});
   });
   it("обход каталогов не отдаёт файлы вне web", async () => {

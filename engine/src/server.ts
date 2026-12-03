@@ -129,6 +129,7 @@ function cookie(req: http.IncomingMessage, name: string): string | undefined {
 // Secure по умолчанию, если сайт на https (SITE_URL); COOKIE_SECURE=0 — явно отключить (для http на localhost).
 const secure = () => (process.env.COOKIE_SECURE === "0" ? "" : process.env.COOKIE_SECURE === "1" || (process.env.SITE_URL || "").startsWith("https://") ? "; Secure" : "");
 const sessionCookie = (token: string) => `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${store.SESSION_TTL_MS / 1000}${secure()}`;
+const partnerSessionCookie = (token: string) => `partner_sid=${token}; HttpOnly; SameSite=Lax; Path=/api/partner; Max-Age=${store.PARTNER_SESSION_TTL_MS / 1000}${secure()}`;
 
 /** Простая защита от перебора пароля: не больше 10 попыток за 15 минут с одного адреса. */
 const attempts = new Map<string, number[]>();
@@ -371,9 +372,9 @@ async function dispatchSubscriptionNotices() {
 const subscriptionNoticeTimer = setInterval(() => { void dispatchSubscriptionNotices(); }, 60 * 60 * 1000);
 subscriptionNoticeTimer.unref();
 setTimeout(() => { void dispatchSubscriptionNotices(); }, 5000).unref();
-function notifyLead(lead: { name: string; contact: string; company: string; teamSize: string; note: string }) {
+function notifyLead(lead: { name: string; contact: string; company: string; teamSize: string; note: string; referralCode?: string }) {
   const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
-  void notifyOwner("Новая заявка на Таймкод", `Имя: ${lead.name}\nКонтакт: ${lead.contact}\nКомпания: ${lead.company || "—"}\nМенеджеров: ${lead.teamSize || "—"}\nКомментарий: ${lead.note || "—"}\nВремя: ${time}`);
+  void notifyOwner("Новая заявка на Таймкод", `Имя: ${lead.name}\nКонтакт: ${lead.contact}\nКомпания: ${lead.company || "—"}\nМенеджеров: ${lead.teamSize || "—"}\nПартнёрский код: ${lead.referralCode || "—"}\nКомментарий: ${lead.note || "—"}\nВремя: ${time}`);
 }
 
 let fontCss = "";
@@ -613,11 +614,11 @@ const server = http.createServer(async (req, res) => {
     // Заявка на демо с главной страницы: без входа, с ограничением частоты.
     if (req.method === "POST" && url === "/api/leads") {
       throttle("lead:" + ip);
-      const b = await json<{ name: string; contact: string; company: string; teamSize: string; note: string; consent: boolean; consentVersion?: string; website?: string }>(req);
+      const b = await json<{ name: string; contact: string; company: string; teamSize: string; note: string; consent: boolean; consentVersion?: string; referralCode?: string; website?: string }>(req);
       if (b.website) return send(res, 200, { ok: true }); // скрытое поле для ботов: люди его не видят
       if (!b.consent || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно принять актуальное согласие на обработку персональных данных");
-      const lead = { name: String(b.name || ""), contact: String(b.contact || ""), company: String(b.company || ""), teamSize: String(b.teamSize || ""), note: String(b.note || ""), consentVersion: b.consentVersion };
-      try { store.addLead(lead); }
+      const lead = { name: String(b.name || ""), contact: String(b.contact || ""), company: String(b.company || ""), teamSize: String(b.teamSize || ""), note: String(b.note || ""), consentVersion: b.consentVersion, referralCode: String(b.referralCode || "").slice(0,40) };
+      try { lead.referralCode = store.addLead(lead) || ""; }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить")); }
       notifyLead(lead);
       return send(res, 200, { ok: true });
@@ -634,16 +635,48 @@ const server = http.createServer(async (req, res) => {
       void notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
       return send(res, 200, { ok: true });
     }
+    if (req.method === "POST" && url === "/api/partner/login") {
+      throttle("partner-login:" + ip, 5);
+      const b = await json<{ email?: unknown }>(req);
+      const login = store.createPartnerLoginToken(String(b.email || ""));
+      if (login && smtpConfigured()) {
+        const link = `${siteUrl(req)}/api/partner/verify?token=${encodeURIComponent(login.token)}`;
+        try { await sendMail(login.partner.email, "Ссылка для входа в кабинет партнёра Таймкода", `Здравствуйте, ${login.partner.name}!\n\nЧтобы открыть кабинет партнёра, перейдите по одноразовой ссылке (действует 15 минут):\n${link}\n\nЕсли вы не запрашивали вход, проигнорируйте это письмо.`); }
+        catch (e) { console.error("partner login mail error:", e instanceof Error ? e.message : "mail error"); }
+      }
+      return send(res, 200, { ok: true, message: "Если активная заявка с таким адресом есть, мы отправили на него ссылку для входа." });
+    }
+    if (req.method === "GET" && url === "/api/partner/verify") {
+      const token = new URL(req.url || "", "http://x").searchParams.get("token") || "";
+      if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) throw new HttpError(400, "Ссылка недействительна. Запросите новую.");
+      const page = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Вход в кабинет партнёра</title><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#f5f0e9;background:#111"><h1>Войти в кабинет партнёра?</h1><p>Нажмите кнопку, чтобы подтвердить вход. Ссылка действует 15 минут и используется один раз.</p><button id="open" style="font:inherit;padding:12px 18px;border:0;border-radius:10px;background:#ff692f;color:#111;cursor:pointer">Открыть кабинет</button><p id="status" role="status"></p><script>document.getElementById('open').onclick=async function(){this.disabled=true;const s=document.getElementById('status');try{const r=await fetch('/api/partner/verify',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'moment'},body:JSON.stringify({token:'${token}'})});if(!r.ok)throw Error();location.replace('/partner')}catch(e){s.textContent='Ссылка истекла или уже использована. Запросите новую на странице кабинета.';this.disabled=false}}</script></body></html>`;
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+      return res.end(page);
+    }
+    if (req.method === "POST" && url === "/api/partner/verify") {
+      const b = await json<{ token?: unknown }>(req);
+      const token = String(b.token || "");
+      const session = store.consumePartnerLoginToken(token);
+      if (!session) throw new HttpError(400, "Ссылка недействительна или уже использована. Запросите новую.");
+      return send(res, 200, { ok: true }, { "Set-Cookie": partnerSessionCookie(session.token) });
+    }
     if (req.method === "GET" && url === "/api/partner") {
-      const d = store.partnerDashboard(new URL(req.url || "", "http://x").searchParams.get("code") || "");
-      if (!d) throw new HttpError(404, "Партнёр не найден");
+      const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
+      if (!partnerId) throw new HttpError(401, "Войдите по ссылке из письма");
+      const d = store.partnerDashboardFor(partnerId);
+      if (!d) throw new HttpError(401, "Кабинет партнёра недоступен");
       return send(res, 200, d);
+    }
+    if (req.method === "POST" && url === "/api/partner/logout") {
+      store.revokePartnerSession(cookie(req, "partner_sid"));
+      return send(res, 200, { ok: true }, { "Set-Cookie": "partner_sid=; HttpOnly; SameSite=Lax; Path=/api/partner; Max-Age=0" + secure() });
     }
     if (req.method === "POST" && url === "/api/partner/payout-request") {
       throttle("partner-payout:" + ip, 5);
-      const b = await json<{ code?: unknown }>(req);
+      const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
+      if (!partnerId) throw new HttpError(401, "Войдите в кабинет партнёра");
       try {
-        const result = store.createPartnerPayoutRequest(String(b.code || ""));
+        const result = store.createPartnerPayoutRequestFor(partnerId);
         if (result.created) void notifyOwner("Запрос выплаты партнёра", `Партнёр: ${result.partner.name}\nEmail: ${result.partner.email}\nСумма: ${result.request.amount} ₽\nЗапрос №${result.request.id}`);
         return send(res, 200, { ok: true, request: result.request, created: result.created });
       } catch (e) { throw new HttpError(400, userMsg(e, "Не удалось создать запрос выплаты")); }
@@ -773,13 +806,13 @@ const server = http.createServer(async (req, res) => {
       const id = Number(b.id);
       if (!status || !store.setPartnerApplicationStatus(id, status)) throw new HttpError(400, "Не удалось изменить статус заявки");
       const application = store.partnerApplication(id);
-      const partnerUrl = application?.code ? `${siteUrl(req)}/partner?code=${encodeURIComponent(application.code)}` : null;
+      const partnerUrl = application?.code ? `${siteUrl(req)}/partner` : null;
       const referralUrl = application?.code ? `${siteUrl(req)}/?ref=${encodeURIComponent(application.code)}` : null;
       let mailed = false;
       if (status === "approved" && application?.code) {
         try {
           mailed = await sendMail(application.email, "Партнёрская заявка Timecode Calls одобрена",
-            `Здравствуйте, ${application.name}!\n\nВаша партнёрская заявка одобрена.\n\nКабинет партнёра:\n${partnerUrl}\n\nРеферальная ссылка для клиентов:\n${referralUrl}\n\nУсловия программы:\n${siteUrl(req)}/partner-terms\n\nСохраните это письмо: ссылка на кабинет содержит ваш персональный код.`);
+            `Здравствуйте, ${application.name}!\n\nВаша партнёрская заявка одобрена.\n\nКабинет партнёра:\n${partnerUrl}\nОткройте его и запросите одноразовую ссылку для входа на ваш подтверждённый адрес электронной почты.\n\nРеферальная ссылка для клиентов:\n${referralUrl}\n\nУсловия программы:\n${siteUrl(req)}/partner-terms`);
         } catch (e) { console.error("partner approval mail error:", e instanceof Error ? e.message : e); }
       }
       return send(res, 200, { ok: true, mailed, partnerUrl, referralUrl });

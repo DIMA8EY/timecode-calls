@@ -2222,7 +2222,7 @@
       if (d.leads.length) {
         box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Заявки"]));
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
-          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Контакт", "Компания", "Размер", "Примечание"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Контакт", "Компания", "Размер", "Партнёр", "Примечание"].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, d.leads.map(function (l) {
             return h("tr", {}, [
               h("td", { class: "mono" }, [String(l.id)]),
@@ -2231,6 +2231,7 @@
               h("td", {}, [l.contact || "—"]),
               h("td", {}, [l.company || "—"]),
               h("td", { class: "mono" }, [l.team_size ? String(l.team_size) : "—"]),
+              h("td", {}, [l.partner_name || "—"]),
               h("td", {}, [l.note || "—"])
             ]);
           }))

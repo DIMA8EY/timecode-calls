@@ -42,7 +42,7 @@ body.partner-page { min-height:100%; background:var(--bg); }
 </main>
 <script>
 (function () {
-  var code = new URLSearchParams(location.search).get("code");
+  if (location.search) history.replaceState(null, "", location.pathname);
   var app = document.getElementById("app");
   function el(tag, value) { var node = document.createElement(tag); node.textContent = String(value == null ? "" : value); return node; }
   function money(value) { var n = Number(value); return (Number.isFinite(n) ? n : 0) + " ₽"; }
@@ -51,8 +51,21 @@ body.partner-page { min-height:100%; background:var(--bg); }
     cells.forEach(function (value) { tr.appendChild(el(tag, value)); });
     table.appendChild(tr);
   }
-  if (!code) { app.textContent = "Откройте партнёрскую ссылку из письма администратора."; return; }
-  fetch("/api/partner?code=" + encodeURIComponent(code))
+  function showLogin() {
+    app.replaceChildren(el("h2", "Войти в кабинет"), el("p", "Укажите адрес электронной почты, который вы оставили в партнёрской заявке. Мы пришлём одноразовую ссылку для входа."));
+    var form = document.createElement("form"), input = document.createElement("input"), button = el("button", "Получить ссылку для входа"), message = document.createElement("p");
+    input.type = "email"; input.name = "email"; input.required = true; input.autocomplete = "email"; input.placeholder = "Электронная почта"; input.setAttribute("aria-label", "Электронная почта"); input.className = "input"; input.style.cssText = "display:block;width:100%;max-width:420px;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit";
+    button.type = "submit"; button.className = "btn"; message.className = "partner-empty";
+    form.append(input, button); form.addEventListener("submit", function (event) {
+      event.preventDefault(); button.disabled = true; message.textContent = "Отправляем запрос…";
+      fetch("/api/partner/login", {method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"moment"},body:JSON.stringify({email:input.value})})
+        .then(function(res){return res.json().then(function(x){if(!res.ok)throw Error(x.error||"Не удалось отправить запрос");return x;});})
+        .then(function(x){message.textContent=x.message;form.hidden=true;})
+        .catch(function(error){message.textContent=error.message;button.disabled=false;});
+    });
+    app.append(form,message);
+  }
+  fetch("/api/partner")
     .then(function (res) { return res.json().then(function (data) { if (!res.ok) throw Error(data.error || "Ошибка"); return data; }); })
     .then(function (data) {
       var partner = data.partner || {}, stats = data.stats || {};
@@ -92,7 +105,7 @@ body.partner-page { min-height:100%; background:var(--bg); }
         var requestButton = el("button", "Запросить выплату"); requestButton.type = "button"; requestButton.className = "btn";
         requestButton.addEventListener("click", function () {
           requestButton.disabled = true;
-          fetch("/api/partner/payout-request", { method:"POST", headers:{"Content-Type":"application/json","X-Requested-With":"moment"}, body:JSON.stringify({code:code}) })
+          fetch("/api/partner/payout-request", { method:"POST", headers:{"Content-Type":"application/json","X-Requested-With":"moment"}, body:"{}" })
             .then(function(res){return res.json().then(function(x){if(!res.ok)throw Error(x.error||"Не удалось отправить запрос");return x;});})
             .then(function(){ location.reload(); }).catch(function(error){ requestButton.disabled=false; alert(error.message); });
         });
@@ -122,8 +135,10 @@ body.partner-page { min-height:100%; background:var(--bg); }
       tableWrap.style.overflowX = "auto";
       tableWrap.appendChild(table);
       app.appendChild(tableWrap);
+      var logout = el("button", "Выйти из кабинета"); logout.type = "button"; logout.className = "btn ghost sm"; logout.style.marginTop = "20px";
+      logout.addEventListener("click", function(){fetch("/api/partner/logout",{method:"POST",headers:{"X-Requested-With":"moment"}}).then(function(){location.reload()});}); app.appendChild(logout);
     })
-    .catch(function (error) { app.textContent = error.message; });
+    .catch(function (error) { if (error.message === "Войдите по ссылке из письма") showLogin(); else app.textContent = error.message; });
 })();
 </script>
 </body>
