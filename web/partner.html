@@ -10,120 +10,155 @@
 <link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="stylesheet" href="/style.css">
 <style>
-/* Общие стили кабинета скрывают #app до авторизации; партнёрский кабинет публично открывается одноразовой ссылкой из письма. */
-body.partner-page { min-height:100%; background:var(--bg); }
-.partner-shell { width:min(100% - 36px, 980px); margin:0 auto; padding:36px 0 72px; }
-.partner-top { display:flex; align-items:center; justify-content:space-between; gap:16px; padding-bottom:18px; border-bottom:1px solid var(--line); }
-.partner-logo { display:inline-flex; align-items:center; gap:10px; color:var(--ink); text-decoration:none; font-weight:700; font-size:19px; }
-.partner-logo i { width:34px; height:34px; display:grid; place-items:center; border-radius:10px; background:var(--acc); color:var(--acc-on); font-style:normal; }
-.partner-logo svg { width:19px; height:19px; }
-.partner-back { color:var(--ink2); text-decoration:none; }
-.partner-title { margin:30px 0 20px; font-family:var(--serif); font-size:clamp(38px,7vw,58px); line-height:1.04; font-weight:500; }
-#app.partner-app { display:block; min-height:150px; background:var(--card); padding:clamp(20px,4vw,32px); }
-.partner-app h2,.partner-app h3 { margin-top:0; }
-.partner-linkbox { padding:16px; background:var(--sunk); border:1px solid var(--line); border-radius:12px; overflow-wrap:anywhere; }
-.partner-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:22px 0; }
-.partner-stat { padding:16px; background:var(--bg); border:1px solid var(--line); border-radius:12px; }
-.partner-stat span { display:block; color:var(--ink2); font-size:13px; }
-.partner-stat b { display:block; margin-top:6px; font:500 22px var(--m); }
-.partner-commission-table { width:100%; border-collapse:collapse; min-width:540px; }
-.partner-commission-table th,.partner-commission-table td { padding:11px 12px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
-.partner-empty { color:var(--ink2); padding:18px 0; }
-.partner-payout { margin:18px 0; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--sunk); }
-.partner-payout button { margin-top:10px; }
-@media(max-width:560px){.partner-shell{padding-top:22px}.partner-top{align-items:flex-start}.partner-back{font-size:13px;text-align:right}}
+body.partner-page{min-height:100%;background:var(--bg)}
+.partner-layout{min-height:100vh;display:grid;grid-template-columns:244px minmax(0,1fr)}
+.partner-side{position:sticky;top:0;height:100vh;background:var(--nav);color:var(--nav-ink);padding:22px 14px;display:flex;flex-direction:column}
+.partner-brand{display:flex;align-items:center;gap:11px;padding:2px 10px 28px;color:var(--nav-ink);text-decoration:none;font-size:19px;font-weight:700}
+.partner-brand i{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--acc);color:var(--acc-on);font-style:normal}
+.partner-brand svg{width:19px;height:19px}
+.partner-side-label{padding:0 10px 8px;color:var(--nav-ink2);font-size:11px;text-transform:uppercase;letter-spacing:.1em}
+.partner-nav{display:grid;gap:4px}
+.partner-nav a{display:flex;align-items:center;gap:11px;padding:10px;border-radius:8px;color:var(--nav-ink2);text-decoration:none}
+.partner-nav a:hover,.partner-nav a[aria-current=true]{background:var(--nav-act);color:var(--nav-ink)}
+.partner-nav a[aria-current=true]{font-weight:600}
+.partner-nav svg{width:17px;height:17px;flex:none}
+.partner-side-bottom{margin-top:auto;border-top:1px solid var(--nav-line);padding:16px 10px 0;color:var(--nav-ink2);font-size:12px}
+.partner-side-bottom b{display:block;color:var(--nav-ink);font-size:13px;font-weight:600;margin-bottom:3px}
+.partner-main{min-width:0}
+.partner-top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:14px;min-height:62px;padding:10px clamp(18px,3vw,42px);border-bottom:1px solid var(--line);background:var(--bg)}
+.partner-top h1{font-size:17px;font-weight:700;margin:0 auto 0 0}
+.partner-code{color:var(--ink2);font-size:12px}
+.partner-body{width:min(100%,1440px);margin:0 auto;padding:30px clamp(18px,3vw,42px) 56px}
+.partner-welcome{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:22px}
+.partner-welcome h2{margin:0;font-size:clamp(25px,3vw,34px);line-height:1.15;letter-spacing:-.03em}
+.partner-welcome p{margin:7px 0 0;color:var(--ink2)}
+.partner-link-card{display:flex;align-items:center;gap:12px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px;min-width:min(100%,430px)}
+.partner-link-copy{min-width:0;flex:1}
+.partner-link-copy small{display:block;color:var(--ink3);font-size:12px}
+.partner-link-copy a{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-weight:600;margin-top:3px}
+.partner-link-card button{flex:none}
+.partner-guide{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(260px,.7fr);gap:16px;margin-bottom:18px}
+.partner-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.partner-step{padding:15px;background:var(--card);border:1px solid var(--line);border-radius:11px}
+.partner-step .num{display:grid;place-items:center;width:26px;height:26px;border-radius:8px;background:var(--acc-soft);color:var(--acc);font:600 12px var(--m);margin-bottom:10px}
+.partner-step b{display:block;font-size:13.5px}
+.partner-step span{display:block;color:var(--ink2);font-size:12.5px;margin-top:4px}
+.partner-level{padding:16px 18px;background:var(--nav);color:var(--nav-ink);border-radius:11px;display:flex;flex-direction:column;justify-content:center}
+.partner-level small{color:var(--nav-ink2)}
+.partner-level strong{font:600 25px var(--m);margin:3px 0}
+.partner-level p{color:var(--nav-ink2);font-size:12.5px;margin:0}
+.partner-progress{height:5px;border-radius:99px;background:var(--nav-line);overflow:hidden;margin:13px 0 8px}
+.partner-progress i{height:100%;width:0;display:block;background:var(--acc);border-radius:99px;transition:width .25s ease}
+.partner-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 18px}
+.partner-kpi{padding:16px 17px;background:var(--card);border:1px solid var(--line);border-radius:11px}
+.partner-kpi small{display:block;color:var(--ink3);font-size:12.5px}
+.partner-kpi strong{display:block;margin-top:5px;font:600 clamp(20px,2.1vw,27px) var(--m);letter-spacing:-.04em}
+.partner-kpi span{display:block;color:var(--ink2);font-size:12px;margin-top:4px}
+.partner-columns{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(270px,.75fr);gap:16px;align-items:start}
+.partner-panel{background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden}
+.partner-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line2)}
+.partner-panel-head h3{margin:0;font-size:14px;font-weight:600}
+.partner-panel-head span{font-size:12px;color:var(--ink3)}
+.partner-table-wrap{overflow-x:auto}
+.partner-table{border-collapse:collapse;width:100%;min-width:620px;font-size:13px}
+.partner-table th{padding:11px 14px;text-align:left;color:var(--ink3);font-size:10px;letter-spacing:.08em;text-transform:uppercase;font-weight:500;border-bottom:1px solid var(--line)}
+.partner-table td{padding:12px 14px;border-bottom:1px solid var(--line2);white-space:nowrap}
+.partner-table tbody tr:last-child td{border-bottom:0}
+.partner-empty{padding:30px 18px;text-align:center;color:var(--ink3);font-size:13px}
+.partner-status{display:inline-block;padding:3px 8px;border-radius:6px;background:var(--sunk);color:var(--ink2);font-size:11px}
+.partner-status.available,.partner-status.paid{background:var(--good-soft);color:var(--good)}
+.partner-status.requested,.partner-status.pending{background:var(--warn-soft);color:var(--warn)}
+.partner-pay{padding:17px 18px}
+.partner-pay strong{font-size:15px}
+.partner-pay p{color:var(--ink2);font-size:12.5px;margin:7px 0 12px}
+.partner-pay .btn{width:100%}
+.partner-pay-history{border-top:1px solid var(--line2);padding:14px 18px}
+.partner-pay-history h4{font-size:12.5px;margin:0 0 10px}
+.partner-pay-history ul{padding:0;margin:0;list-style:none;display:grid;gap:9px}
+.partner-pay-history li{font-size:12px;color:var(--ink2);display:flex;justify-content:space-between;gap:10px}
+.partner-terms{padding:15px 18px;color:var(--ink2);font-size:12px;border-top:1px solid var(--line2)}
+.partner-terms b{color:var(--ink)}
+.partner-error{padding:36px 20px;text-align:center;color:var(--ink2)}
+.partner-error b{display:block;color:var(--ink);font-size:16px;margin-bottom:6px}
+@media(max-width:1050px){.partner-guide{grid-template-columns:1fr}.partner-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.partner-layout{grid-template-columns:1fr}.partner-side{position:static;height:auto;padding:12px 14px}.partner-brand{padding:0 4px 12px}.partner-side-label,.partner-side-bottom{display:none}.partner-nav{display:flex;overflow-x:auto;padding-bottom:2px}.partner-nav a{flex:none;padding:8px 10px;font-size:12px}.partner-top{min-height:50px}.partner-body{padding-top:22px}.partner-welcome{align-items:stretch;flex-direction:column}.partner-link-card{min-width:0}.partner-columns{grid-template-columns:1fr}}
+@media(max-width:480px){.partner-steps{grid-template-columns:1fr}.partner-step{display:grid;grid-template-columns:28px 1fr;column-gap:10px;padding:11px 12px}.partner-step .num{grid-row:span 2;margin:0}.partner-kpis{gap:8px}.partner-kpi{padding:13px}.partner-kpi strong{font-size:20px}.partner-code{display:none}}
 </style>
 </head>
 <body class="partner-page">
-<main class="partner-shell">
-  <header class="partner-top"><a class="partner-logo" href="/" aria-label="Таймкод, на главную"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg></i>Таймкод</a><a class="partner-back" href="/partners">Партнёрская программа</a></header>
-  <h1 class="partner-title">Кабинет партнёра</h1>
-  <div id="app" class="card p partner-app" aria-live="polite">Загрузка кабинета…</div>
+<div class="partner-layout">
+<aside class="partner-side">
+<a class="partner-brand" href="/" aria-label="Таймкод, на главную"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg></i>Таймкод</a>
+<div class="partner-side-label">Партнёрский кабинет</div>
+<nav class="partner-nav" aria-label="Навигация по кабинету">
+<a href="#overview" aria-current="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>Обзор</a>
+<a href="#commissions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5m0 14h17"/><path d="m7 15 4-4 3 2 6-7"/></svg>Начисления</a>
+<a href="#payout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18m-13 5h4"/></svg>Выплаты</a>
+<a href="/partners"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M9.6 9a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 3.8M12 17h.01"/></svg>Условия программы</a>
+</nav>
+<div class="partner-side-bottom"><b>Timecode Calls</b>Партнёрская программа</div>
+</aside>
+<main class="partner-main">
+<header class="partner-top"><h1>Партнёрский кабинет</h1><span class="partner-code" id="partner-code"></span></header>
+<div id="app" class="partner-body" aria-live="polite"><div class="partner-error">Загрузка кабинета…</div></div>
 </main>
+</div>
 <script>
-(function () {
-  var code = new URLSearchParams(location.search).get("code");
-  var app = document.getElementById("app");
-  function el(tag, value) { var node = document.createElement(tag); node.textContent = String(value == null ? "" : value); return node; }
-  function money(value) { var n = Number(value); return (Number.isFinite(n) ? n : 0) + " ₽"; }
-  function row(table, cells, tag) {
-    var tr = document.createElement("tr");
-    cells.forEach(function (value) { tr.appendChild(el(tag, value)); });
-    table.appendChild(tr);
-  }
-  if (!code) { app.textContent = "Откройте партнёрскую ссылку из письма администратора."; return; }
-  fetch("/api/partner?code=" + encodeURIComponent(code))
-    .then(function (res) { return res.json().then(function (data) { if (!res.ok) throw Error(data.error || "Ошибка"); return data; }); })
-    .then(function (data) {
-      var partner = data.partner || {}, stats = data.stats || {};
-      app.replaceChildren();
-      app.appendChild(el("h2", "Здравствуйте, " + (partner.name || "партнёр")));
-      var ref = document.createElement("p"), referral = location.origin + "/?ref=" + encodeURIComponent(partner.code);
-      ref.appendChild(el("b", "Ваша реферальная ссылка"));
-      var linkbox = document.createElement("div"); linkbox.className = "partner-linkbox";
-      var link = el("a", referral); link.href = referral; linkbox.appendChild(link);
-      ref.appendChild(linkbox);
-      app.appendChild(ref);
-      var copy = el("button", "Скопировать ссылку");
-      copy.className = "btn ghost sm";
-      copy.type = "button";
-      copy.addEventListener("click", function () {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(referral).then(function () { copy.textContent = "Скопировано"; });
-        } else window.prompt("Скопируйте ссылку", referral);
-      });
-      app.appendChild(copy);
-      var statsGrid = document.createElement("div"); statsGrid.className = "partner-stats";
-      [["Привлечено компаний", stats.clients], ["Оплатили подписку", stats.paidClients], ["Общие оплаты", money(stats.sales)], ["Начислено", money(stats.accrued)], ["Доступно к запросу", money(stats.available)], ["В запросах", money(stats.requested)], ["Выплачено", money(stats.paid)], ["Ставка для следующего нового клиента", (stats.tierRate || 20) + "%"]].forEach(function (item) {
-        var card = document.createElement("div"); card.className = "partner-stat"; card.append(el("span", item[0]), el("b", item[1] == null ? "0" : item[1])); statsGrid.appendChild(card);
-      });
-      app.appendChild(statsGrid);
-      var progress = stats.nextTierAt == null
-        ? "Для следующих новых клиентов действует максимальная ставка 30%."
-        : "До следующей ставки осталось " + money(Math.max(0, Number(stats.nextTierAt) - Number(stats.sales || 0))) + ".";
-      var hint = el("p", "Базовая ставка растёт по общей сумме оплат: 20%, 25% после 29 990 ₽ и 30% после 59 870 ₽. Оплата, которой достигнут порог, начисляется по прежней ставке; повышенная применяется к следующему новому клиенту. " + progress + " За повторные оплаты клиента в течение 12 месяцев начисляется 5%."); hint.className = "partner-empty"; app.appendChild(hint);
-      var pending = data.pendingPayoutRequest, payoutBox = document.createElement("section"); payoutBox.className = "partner-payout";
-      if (pending) {
-        payoutBox.appendChild(el("b", "Запрос выплаты №" + pending.id + " отправлен"));
-        payoutBox.appendChild(el("p", money(pending.amount) + " · обрабатывается вручную после ежемесячной сверки. Новый запрос станет доступен после обработки этого."));
-      } else if (Number(stats.available || 0) > 0) {
-        payoutBox.appendChild(el("b", "Доступно к выплате: " + money(stats.available)));
-        payoutBox.appendChild(el("p", "Отправьте запрос. Это не перевод денег: выплату вручную проверит и оформит администратор после сверки."));
-        var requestButton = el("button", "Запросить выплату"); requestButton.type = "button"; requestButton.className = "btn";
-        requestButton.addEventListener("click", function () {
-          requestButton.disabled = true;
-          fetch("/api/partner/payout-request", { method:"POST", headers:{"Content-Type":"application/json","X-Requested-With":"moment"}, body:JSON.stringify({code:code}) })
-            .then(function(res){return res.json().then(function(x){if(!res.ok)throw Error(x.error||"Не удалось отправить запрос");return x;});})
-            .then(function(){ location.reload(); }).catch(function(error){ requestButton.disabled=false; alert(error.message); });
-        });
-        payoutBox.appendChild(requestButton);
-      } else {
-        payoutBox.appendChild(el("b", "Нет суммы, доступной для запроса выплаты"));
-        payoutBox.appendChild(el("p", "Подтверждённые начисления появятся здесь после оплаты привлечённой компанией."));
-      }
-      app.appendChild(payoutBox);
-      if ((data.payoutRequests || []).length) {
-        app.appendChild(el("h3", "Запросы выплат"));
-        var requestList = document.createElement("ul");
-        (data.payoutRequests || []).forEach(function(r){ var status = r.status === "pending" ? "на проверке" : r.status === "paid" ? "выплачена" : "отклонён"; requestList.appendChild(el("li", "№" + r.id + " · " + money(r.amount) + " · " + new Date(r.created).toLocaleDateString("ru-RU") + " · " + status + (r.note ? " · " + r.note : ""))); });
-        app.appendChild(requestList);
-      }
-      app.appendChild(el("h3", "Начисления"));
-      var table = document.createElement("table"), head = document.createElement("thead"), body = document.createElement("tbody");
-      table.className = "partner-commission-table";
-      row(head, ["Дата", "Оплата клиента", "Ставка", "Комиссия", "Статус"], "th");
-      (data.commissions || []).forEach(function (item) {
-        var status = item.status === "available" ? "доступна" : item.status === "requested" ? "в запросе выплаты" : item.status === "paid" ? "выплачена" : "сторнирована";
-        row(body, [new Date(item.created).toLocaleDateString("ru-RU"), money(item.payment_amount), item.rate + "%", money(item.amount), status], "td");
-      });
-      if (!(data.commissions || []).length) { var empty=document.createElement("p"); empty.className="partner-empty"; empty.textContent="Пока нет начислений. Когда привлечённая компания оплатит подписку, здесь появятся сумма и ставка."; app.appendChild(empty); }
-      table.append(head, body);
-      var tableWrap = document.createElement("div");
-      tableWrap.style.overflowX = "auto";
-      tableWrap.appendChild(table);
-      app.appendChild(tableWrap);
-    })
-    .catch(function (error) { app.textContent = error.message; });
+(function(){
+ var code=new URLSearchParams(location.search).get("code"),app=document.getElementById("app");
+ var currency=new Intl.NumberFormat("ru-RU",{maximumFractionDigits:0});
+ function el(tag,value){var n=document.createElement(tag);n.textContent=String(value==null?"":value);return n}
+ function money(v){var n=Number(v);return (Number.isFinite(n)?currency.format(n):"0")+" ₽"}
+ function statusName(s){return s==="available"?"Доступна":s==="requested"?"В запросе":s==="paid"?"Выплачена":s==="pending"?"На проверке":s==="rejected"?"Отклонена":"Сторнирована"}
+ function statusClass(s){return s==="available"||s==="paid"?"available":s==="requested"||s==="pending"?"requested":""}
+ function error(title,desc){app.replaceChildren();var box=el("div","");box.className="partner-error";box.append(el("b",title),el("span",desc));app.appendChild(box)}
+ if(!code){error("Ссылка кабинета не найдена","Откройте персональную ссылку из письма администратора.");return}
+ document.getElementById("partner-code").textContent="Персональный доступ";
+ fetch("/api/partner?code="+encodeURIComponent(code))
+ .then(function(res){return res.json().then(function(data){if(!res.ok)throw Error(data.error||"Не удалось загрузить кабинет");return data})})
+ .then(function(data){
+  var partner=data.partner||{},stats=data.stats||{},commissions=data.commissions||[],requests=data.payoutRequests||[];
+  app.replaceChildren();
+  var welcome=document.createElement("section");welcome.className="partner-welcome";welcome.id="overview";
+  var intro=document.createElement("div");intro.append(el("h2","Здравствуйте, "+(partner.name||"партнёр")),el("p","Ваши рекомендации, начисления и выплаты — в одном месте."));
+  var linkCard=document.createElement("div");linkCard.className="partner-link-card";
+  var linkInfo=document.createElement("div");linkInfo.className="partner-link-copy";linkInfo.append(el("small","Ваша персональная ссылка"));
+  var referral=location.origin+"/?ref="+encodeURIComponent(partner.code||"");var link=el("a",referral);link.href=referral;linkInfo.appendChild(link);
+  var copy=el("button","Копировать");copy.type="button";copy.className="btn ghost sm";copy.addEventListener("click",function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(referral).then(function(){copy.textContent="Скопировано";setTimeout(function(){copy.textContent="Копировать"},1800)}).catch(function(){window.prompt("Скопируйте ссылку",referral)})}else window.prompt("Скопируйте ссылку",referral)});
+  linkCard.append(linkInfo,copy);welcome.append(intro,linkCard);app.appendChild(welcome);
+  var guide=document.createElement("section");guide.className="partner-guide";
+  var steps=document.createElement("div");steps.className="partner-steps";
+  [["1","Поделитесь ссылкой","Отправьте её компании, которой полезен контроль качества звонков."],["2","Познакомьте нас","Расскажите, что можно начать с бесплатного анализа звонков."],["3","Получайте комиссию","Начисление появится после оплаты подписки привлечённой компанией."]].forEach(function(x){var card=el("div","");card.className="partner-step";var num=el("span",x[0]);num.className="num";card.append(num,el("b",x[1]),el("span",x[2]));steps.appendChild(card)});
+  var level=el("div","");level.className="partner-level";
+  var rate=Number(stats.tierRate||20),sales=Number(stats.sales||0),next=stats.nextTierAt==null?null:Number(stats.nextTierAt);
+  level.append(el("small","Ставка для следующего нового клиента"),el("strong",rate+"%"));
+  var progress=document.createElement("div");progress.className="partner-progress";var fill=document.createElement("i");
+  var pct=next==null?100:Math.max(0,Math.min(100,sales/next*100));fill.style.width=pct+"%";progress.appendChild(fill);level.appendChild(progress);
+  level.append(el("p",next==null?"Достигнута максимальная ставка.":"Оборот "+money(sales)+" из "+money(next)+" до следующего уровня."));
+  guide.append(steps,level);app.appendChild(guide);
+  var kpis=document.createElement("section");kpis.className="partner-kpis";
+  [["Привлечено компаний",stats.clients,"Всего по вашей ссылке"],["Оплатили подписку",stats.paidClients,"Есть хотя бы одна оплата"],["Оборот",money(stats.sales),"Оплаты привлечённых компаний"],["Начислено всего",money(stats.accrued),"До удержаний и выплат"]].forEach(function(x){var k=el("div","");k.className="partner-kpi";k.append(el("small",x[0]),el("strong",x[1==null?"0":1]),el("span",x[2]));kpis.appendChild(k)});
+  app.appendChild(kpis);
+  var columns=document.createElement("section");columns.className="partner-columns";
+  var commPanel=el("section","");commPanel.className="partner-panel";commPanel.id="commissions";
+  var head=el("div","");head.className="partner-panel-head";head.append(el("h3","Последние начисления"),el("span",commissions.length+" записей"));commPanel.appendChild(head);
+  if(commissions.length){var wrap=el("div","");wrap.className="partner-table-wrap";var table=el("table","");table.className="partner-table";var thead=el("thead",""),tr=el("tr","");["Дата","Оплата клиента","Ставка","Комиссия","Статус"].forEach(function(v){tr.appendChild(el("th",v))});thead.appendChild(tr);var tbody=el("tbody","");
+   commissions.forEach(function(item){var r=el("tr",""),date=new Date(item.created);[Number.isNaN(date.getTime())?"—":date.toLocaleDateString("ru-RU"),money(item.payment_amount),Number(item.rate||0)+"%",money(item.amount),statusName(item.status)].forEach(function(v){r.appendChild(el("td",v))});var badge=el("span",statusName(item.status));badge.className="partner-status "+statusClass(item.status);r.lastChild.replaceChildren(badge);tbody.appendChild(r)});
+   table.append(thead,tbody);wrap.appendChild(table);commPanel.appendChild(wrap)
+  }else{var empty=el("div","Пока нет начислений. Они появятся после оплаты подписки привлечённой компанией.");empty.className="partner-empty";commPanel.appendChild(empty)}
+  var right=document.createElement("div");right.className="partner-panel";right.id="payout";
+  var payout=el("div","");payout.className="partner-pay";
+  var pending=data.pendingPayoutRequest,available=Number(stats.available||0);
+  if(pending){payout.append(el("strong","Запрос №"+pending.id+" отправлен"),el("p",money(pending.amount)+" · запрос проверит администратор после ежемесячной сверки. Новый запрос станет доступен после обработки этого."))}
+  else if(available>0){payout.append(el("strong","Доступно к запросу: "+money(available)),el("p","Запрос выплаты отправляется администратору. Деньги не переводятся автоматически."));
+   var button=el("button","Запросить выплату");button.type="button";button.className="btn";button.addEventListener("click",function(){button.disabled=true;fetch("/api/partner/payout-request",{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"moment"},body:JSON.stringify({code:code})}).then(function(res){return res.json().then(function(x){if(!res.ok)throw Error(x.error||"Не удалось отправить запрос");return x})}).then(function(){location.reload()}).catch(function(e){button.disabled=false;alert(e.message)})});payout.appendChild(button)
+  }else{payout.append(el("strong","Пока нет суммы к выплате"),el("p","Подтверждённые начисления станут доступны после оплаты привлечённой компанией."))}
+  right.appendChild(payout);
+  if(requests.length){var hist=el("div","");hist.className="partner-pay-history";hist.appendChild(el("h4","История запросов"));var list=el("ul","");requests.forEach(function(r){var li=el("li","");li.append(el("span","№"+r.id+" · "+new Date(r.created).toLocaleDateString("ru-RU")),el("span",money(r.amount)+" · "+statusName(r.status)));list.appendChild(li)});hist.appendChild(list);right.appendChild(hist)}
+  var terms=el("div","");terms.className="partner-terms";terms.append(el("b","Как рассчитывается ставка"),el("p","20% базовая; 25% после оборота 29 990 ₽; 30% после 59 870 ₽. Пороговая оплата начисляется по прежней ставке, повышенная действует для следующего нового клиента. Повторные оплаты клиента в течение 12 месяцев — 5%. Выплаты проходят вручную после ежемесячной сверки."));right.appendChild(terms);
+  columns.append(commPanel,right);app.appendChild(columns)
+ })
+ .catch(function(e){error("Не удалось открыть кабинет",e.message||"Проверьте персональную ссылку и попробуйте ещё раз.")});
 })();
 </script>
 </body>
