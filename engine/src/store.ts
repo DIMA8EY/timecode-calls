@@ -566,7 +566,7 @@ export const MIGRATIONS: string[][] = [
       updated INTEGER NOT NULL,
       PRIMARY KEY(company_id, source)
     )`,
-  ],,
+  ],
   [ // 16: приглашённые партнёры и отдельные субпартнёрские начисления
     "ALTER TABLE partner_applications ADD COLUMN invited_by_code TEXT",
     "ALTER TABLE partners ADD COLUMN parent_partner_id INTEGER REFERENCES partners(id)",
