@@ -209,6 +209,7 @@ describe("общий минутный лимит пробного режима",
 describe("управленческий аудит", () => {
   it("фильтрует недозвоны, ошибки и демо; агрегирует реальные звонки и закрытие", async () => {
     const o = await s.registerCompany("Аудит", "Оля", "audit@a.ru", "password123");
+    s.activatePlan(o.company_id,"team");
     s.setAvgCheck(o.company_id,100000);
     const f = (code:string, verdict:string, quote:string) => ({code,verdict,quote,at:12,why:"test"});
     const done=(mock:boolean,kind:"talk"|"no_contact",score:number|null,findings:unknown[],lossAt:number|null=12)=>{
@@ -233,11 +234,14 @@ describe("управленческий аудит", () => {
     expect(a.topErrors[0]!.citations[0]!.at).toBe(12);
     expect(a.avgCheck).toBe(100000); expect(a.lostCalls).toBe(1); expect(a.potentialLoss).toBe(100000);
     expect(a.recommendations).toHaveLength(3);
-    const long=s.createCall(o.company_id,o.id,null,"long.mp3");
-    s.finishCall(long,{duration:1900,score:99,lossAt:null,rejected:0,model:"test",mock:false,transcript:{},findings:[]});
+    const nearLimit=s.createCall(o.company_id,o.id,null,"near-limit.mp3");
+    s.finishCall(nearLimit,{duration:5730,score:75,lossAt:null,rejected:0,model:"test",mock:false,transcript:{lines:[]},findings:[]});
+    const overLimit=s.createCall(o.company_id,o.id,null,"over-limit.mp3");
+    s.finishCall(overLimit,{duration:6001,score:99,lossAt:null,rejected:0,model:"test",mock:false,transcript:{lines:[]},findings:[]});
     const volume=s.auditReport(o);
-    expect(volume.duration).toBeLessThanOrEqual(1800);
-    expect(volume.calls).toBe(3);
+    expect(volume.volumeLimitSeconds).toBe(6000);
+    expect(volume.duration).toBe(6000);
+    expect(volume.calls).toBe(4);
     const m=await s.addUser(o.company_id,"Менеджер","audit-m@a.ru","mgr","password123");
     expect(()=>s.auditReport(m)).toThrow(/Нет доступа/);
   });

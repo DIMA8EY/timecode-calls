@@ -11,6 +11,8 @@ import { PLANS, TRIAL, PERIOD_MS, planById, type Plan } from "./plans.js";
 import { guard } from "./guard.js";
 import type { Transcript } from "./types.js";
 
+export const AUDIT_VOLUME_LIMIT_SECONDS = 100 * 60;
+
 const dir = path.resolve(process.env.DATA_DIR || "data");
 fs.mkdirSync(dir, { recursive: true });
 // node:sqlite грузим через require: сборщик тестов не знает этот встроенный модуль.
@@ -922,13 +924,13 @@ export function auditReport(user: User) {
   const candidates = db.prepare(`SELECT id, created, duration, score, loss_at, findings, transcript FROM calls
     WHERE company_id = ? AND status='done' AND kind='talk' AND mock=0 AND duration > 0 AND score IS NOT NULL
     ORDER BY created DESC LIMIT 5000`).all(user.company_id) as { id:number; created:number; duration:number|null; score:number; loss_at:number|null; findings:string|null; transcript:string|null }[];
-  // Берём новейшие звонки целиком, пока их суммарная длительность не превысит лимит управленческого аудита.
+  // Берём новейшие звонки целиком, пока их суммарная длительность не превысит 100 минут.
   const rows: typeof candidates = [];
   let selectedSeconds = 0;
   for (const c of candidates) {
     const seconds = c.duration ?? 0;
-    if (seconds > 1800) continue;
-    if (selectedSeconds + seconds > 1800) continue;
+    if (seconds > AUDIT_VOLUME_LIMIT_SECONDS) continue;
+    if (selectedSeconds + seconds > AUDIT_VOLUME_LIMIT_SECONDS) continue;
     rows.push(c); selectedSeconds += seconds;
   }
   const counts = new Map<string, {title:string; bad:number; seen:number; cites:{callId:number; at:number|null; quote:string; created:number}[]}>();
@@ -959,7 +961,7 @@ export function auditReport(user: User) {
   const avgCheck = getAvgCheck(user.company_id);
   const selectedDates = rows.map(c=>c.created).sort((a,b)=>a-b);
   const lostCalls = rows.filter(c=>c.loss_at!==null).length;
-  return {ready, minimumCalls:3, calls:rows.length, duration, volumeLimitSeconds:1800,
+  return {ready, minimumCalls:3, calls:rows.length, duration, volumeLimitSeconds:AUDIT_VOLUME_LIMIT_SECONDS,
     periodFrom:selectedDates[0] ?? null, periodTo:selectedDates[selectedDates.length-1] ?? null,
     averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,
     topErrors:top, withoutNextStep:rows.length?Math.round(withoutStep/rows.length*100):null, withoutNextStepCalls:withoutStep,

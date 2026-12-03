@@ -483,8 +483,8 @@
         h("div",{},[h("h2",{},["Отчёт по звонкам"]),h("p",{class:"sub2"},["Завершённые реальные разговоры компании с разбором. Тренировки, демо, ошибки и недозвоны исключены."])]),
         h("button",{class:"btn",type:"button",onclick:function(){window.print();}},["Сохранить в PDF"])
       ]));
-      if(a.periodFrom!=null&&a.periodTo!=null) box.appendChild(h("p",{class:"sub2"},["Период выбранных звонков: "+new Date(a.periodFrom).toLocaleDateString("ru-RU")+" — "+new Date(a.periodTo).toLocaleDateString("ru-RU")+". Объём выборки: "+mmss(a.duration)+" из 30:00." ]));
-      else box.appendChild(h("p",{class:"sub2"},["Лимит выборки — до 30 минут завершённых реальных звонков с разбором."]));
+      if(a.periodFrom!=null&&a.periodTo!=null) box.appendChild(h("p",{class:"sub2"},["Период выбранных звонков: "+new Date(a.periodFrom).toLocaleDateString("ru-RU")+" — "+new Date(a.periodTo).toLocaleDateString("ru-RU")+". Объём выборки: "+mmss(a.duration)+" из "+mmss(a.volumeLimitSeconds)+"." ]));
+      else box.appendChild(h("p",{class:"sub2"},["Лимит выборки — до "+Math.floor(a.volumeLimitSeconds/60)+" минут завершённых реальных звонков с разбором."]));
       if(!a.ready){box.appendChild(h("div",{class:"empty"},["Для содержательного отчёта нужны минимум 3 разобранных реальных звонка. Сейчас: "+a.calls+"."]));return;}
       var grid=h("div",{class:"kpis"},[
         kpi("Звонков",a.calls,"завершённые реальные"),kpi("Длительность",mmss(a.duration),"суммарно"),kpi("Средняя оценка",a.averageScore+" из 100",""),kpi("Без следующего шага",a.withoutNextStep+"%",a.withoutNextStepCalls+" звонков")]); box.appendChild(grid);
