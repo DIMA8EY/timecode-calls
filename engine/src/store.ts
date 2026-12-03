@@ -37,12 +37,21 @@ CREATE TABLE IF NOT EXISTS calls (
   manager_id INTEGER REFERENCES users(id), uploaded_by INTEGER REFERENCES users(id),
   filename TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL,
   error TEXT, duration INTEGER, score INTEGER, loss_at INTEGER, rejected INTEGER,
-  model TEXT, mock INTEGER DEFAULT 0, transcript TEXT, findings TEXT
+  model TEXT, mock INTEGER DEFAULT 0, transcript TEXT, findings TEXT,
+  audio_created_at INTEGER, transcript_created_at INTEGER, findings_created_at INTEGER,
+  retention_legacy_hold INTEGER NOT NULL DEFAULT 0, legal_hold INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS trainings (
   id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id),
   user_id INTEGER NOT NULL REFERENCES users(id), created INTEGER NOT NULL,
-  score INTEGER, model TEXT, transcript TEXT, findings TEXT
+  score INTEGER, model TEXT, transcript TEXT, findings TEXT,
+  transcript_created_at INTEGER, findings_created_at INTEGER,
+  retention_legacy_hold INTEGER NOT NULL DEFAULT 0, legal_hold INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS retention_events (
+  id INTEGER PRIMARY KEY, entity_type TEXT NOT NULL, entity_id INTEGER NOT NULL,
+  company_id INTEGER NOT NULL, data_kind TEXT NOT NULL, action TEXT NOT NULL,
+  created_at INTEGER NOT NULL, result TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS leads (
   id INTEGER PRIMARY KEY, created INTEGER NOT NULL, name TEXT NOT NULL, contact TEXT NOT NULL,
@@ -387,6 +396,41 @@ export function companyPlan(companyId: number): CompanyPlan {
   if (!plan || !r?.plan_until || r.plan_until <= now()) return { plan: null, until: r?.plan_until ?? null };
   return { plan, until: r.plan_until };
 }
+export const EXPORT_GRACE_MS = 72 * 60 * 60 * 1000;
+export function companyAccess(companyId: number, at = now()) {
+  const { plan, until } = companyPlan(companyId);
+  if (plan && until) return { state: "active" as const, until, exportUntil: until + EXPORT_GRACE_MS };
+  if (until != null) return { state: at <= until + EXPORT_GRACE_MS ? "export" as const : "expired" as const, until, exportUntil: until + EXPORT_GRACE_MS };
+  return { state: "trial" as const, until: null, exportUntil: null };
+}
+export function dueSubscriptionNotices(at = now()) {
+  const rows = db.prepare(`SELECT c.id company_id,c.plan_until,u.id user_id,u.email,u.name,c.name company
+    FROM companies c JOIN users u ON u.company_id=c.id AND u.active=1
+    WHERE c.plan_until IS NOT NULL AND u.role IN ('owner','rop')`).all() as Array<{company_id:number;plan_until:number;user_id:number;email:string;name:string;company:string}>;
+  const out: Array<{companyId:number;userId:number;email:string;name:string;company:string;kind:"7d"|"24h"|"export_started";until:number;exportUntil:number}> = [];
+  const insert = db.prepare("INSERT OR IGNORE INTO subscription_notices(company_id,user_id,kind,plan_until,status,created) VALUES(?,?,?,?,'pending',?)");
+  const pending = db.prepare("SELECT status FROM subscription_notices WHERE company_id=? AND user_id=? AND kind=? AND plan_until=?");
+  for (const r of rows) {
+    const remaining = r.plan_until - at;
+    const candidates: Array<["7d"|"24h"|"export_started",boolean]> = [
+      ["7d", remaining <= 7*86400000 && remaining > 86400000],
+      ["24h", remaining <= 86400000 && remaining > 0],
+      ["export_started", remaining <= 0 && remaining > -EXPORT_GRACE_MS],
+    ];
+    for (const [kind,due] of candidates) if (due) {
+      insert.run(r.company_id,r.user_id,kind,r.plan_until,at);
+      if ((pending.get(r.company_id,r.user_id,kind,r.plan_until) as {status:string}|undefined)?.status === "pending")
+        out.push({companyId:r.company_id,userId:r.user_id,email:r.email,name:r.name,company:r.company,kind,until:r.plan_until,exportUntil:r.plan_until+EXPORT_GRACE_MS});
+    }
+  }
+  return out;
+}
+export function markSubscriptionNotice(n:{companyId:number;userId:number;kind:string;until:number}, sent:boolean, at=now()) {
+  if (sent) db.prepare("UPDATE subscription_notices SET status='sent',sent_at=? WHERE company_id=? AND user_id=? AND kind=? AND plan_until=? AND status='pending'").run(at,n.companyId,n.userId,n.kind,n.until);
+}
+export function logExport(companyId:number,userId:number,outcome:string,at=now()) {
+  db.prepare("INSERT INTO export_events(company_id,user_id,created,outcome) VALUES(?,?,?,?)").run(companyId,userId,at,outcome);
+}
 /** Точное число оставшихся секунд общего лимита; в trial входят звонки и завершённые тренировки. */
 function quotaSecondsLeft(companyId: number): number {
   const { plan } = companyPlan(companyId);
@@ -440,11 +484,12 @@ export function createCall(companyId: number, uploadedBy: number, managerId: num
 }
 export function finishCall(id: number, d: {
   duration: number; score: number | null; lossAt: number | null; rejected: number; model: string; mock: boolean;
-  transcript: unknown; findings: unknown; kind?: "talk" | "no_contact"; reason?: string;
+  transcript: unknown; findings: unknown; transcriptCreatedAt?: number; findingsCreatedAt?: number; kind?: "talk" | "no_contact"; reason?: string;
 }) {
   db.prepare(
-    `UPDATE calls SET status='done', error=NULL, duration=?, score=?, loss_at=?, rejected=?, model=?, mock=?, transcript=?, findings=?, kind=?, reason=? WHERE id=?`
-  ).run(d.duration, d.score, d.lossAt, d.rejected, d.model, d.mock ? 1 : 0, JSON.stringify(d.transcript), JSON.stringify(d.findings), d.kind ?? "talk", d.reason ?? null, id);
+    `UPDATE calls SET status='done', error=NULL, duration=?, score=?, loss_at=?, rejected=?, model=?, mock=?, transcript=?, findings=?,
+      transcript_created_at=?, findings_created_at=?, kind=?, reason=? WHERE id=?`
+  ).run(d.duration, d.score, d.lossAt, d.rejected, d.model, d.mock ? 1 : 0, JSON.stringify(d.transcript), JSON.stringify(d.findings), d.transcriptCreatedAt ?? now(), d.findingsCreatedAt ?? now(), d.kind ?? "talk", d.reason ?? null, id);
 }
 export function failCall(id: number, error: string) {
   db.prepare("UPDATE calls SET status='error', error=? WHERE id=?").run(error, id);
@@ -567,6 +612,19 @@ export const MIGRATIONS: string[][] = [
       PRIMARY KEY(company_id, source)
     )`,
   ],
+  [ // 16: экспортный период после подписки и идемпотентные уведомления
+    `CREATE TABLE IF NOT EXISTS subscription_notices (
+      company_id INTEGER NOT NULL REFERENCES companies(id), user_id INTEGER NOT NULL REFERENCES users(id),
+      kind TEXT NOT NULL CHECK(kind IN ('7d','24h','export_started')), plan_until INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sent')), created INTEGER NOT NULL,
+      sent_at INTEGER, PRIMARY KEY(company_id,user_id,kind,plan_until)
+    )`,
+    `CREATE TABLE IF NOT EXISTS export_events (
+      id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+      created INTEGER NOT NULL, outcome TEXT NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS subscription_notices_status ON subscription_notices(status, created)",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -593,6 +651,18 @@ for (const ddl of [
   "ALTER TABLE clients ADD COLUMN photo TEXT",
 ]) { try { db.exec(ddl); } catch { /* колонка уже есть */ } }
 migrate();
+// Old rows are held for inventory and owner approval; never swept automatically on first rollout.
+for (const ddl of [
+  "ALTER TABLE calls ADD COLUMN audio_created_at INTEGER",
+  "ALTER TABLE calls ADD COLUMN transcript_created_at INTEGER",
+  "ALTER TABLE calls ADD COLUMN findings_created_at INTEGER",
+  "ALTER TABLE calls ADD COLUMN retention_legacy_hold INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE calls ADD COLUMN legal_hold INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE trainings ADD COLUMN transcript_created_at INTEGER",
+  "ALTER TABLE trainings ADD COLUMN findings_created_at INTEGER",
+  "ALTER TABLE trainings ADD COLUMN retention_legacy_hold INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE trainings ADD COLUMN legal_hold INTEGER NOT NULL DEFAULT 0",
+]) { try { db.exec(ddl); } catch { /* already migrated */ } }
 export const audioDir = path.join(dir, "audio");
 fs.mkdirSync(audioDir, { recursive: true });
 export const audioFile = (name: string) => path.join(audioDir, path.basename(name));
@@ -600,7 +670,7 @@ function audioAvailable(name: string | null): boolean {
   if (!name) return false;
   try { return fs.statSync(audioFile(name)).isFile(); } catch { return false; }
 }
-export function setAudio(id: number, name: string) { db.prepare("UPDATE calls SET audio = ? WHERE id = ?").run(name, id); }
+export function setAudio(id: number, name: string) { db.prepare("UPDATE calls SET audio = ?, audio_created_at = ? WHERE id = ?").run(name, now(), id); }
 export function audioOf(user: User, id: number): { file: string; name: string; filename: string } | null {
   const row = db.prepare("SELECT audio, manager_id, filename FROM calls WHERE id = ? AND company_id = ?").get(id, user.company_id) as
     { audio: string | null; manager_id: number | null; filename: string } | undefined;
@@ -681,6 +751,72 @@ export function deleteCall(user: User, id: number): boolean {
   const ok = Number(db.prepare("DELETE FROM calls WHERE id = ? AND company_id = ?").run(id, user.company_id).changes) > 0;
   if (ok && a?.audio) { try { fs.rmSync(audioFile(a.audio), { force: true }); } catch { /* файла уже нет */ } }
   return ok;
+}
+
+/** Execute only against records created after policy rollout or explicitly approved legacy inventory. */
+export function runRetentionSweep(at = now()) {
+  const counts = { audio: 0, transcripts: 0, reports: 0, trainingTranscripts: 0, trainingResults: 0, errors: 0 };
+  const cutoffAudio = at - 90 * 86400000;
+  const cutoffTranscript = at - 365 * 86400000;
+  const cutoffTrainingText = at - 30 * 86400000;
+  const cutoffTrainingResult = at - 365 * 86400000;
+  const calls = db.prepare(`SELECT id,company_id,audio,transcript,findings,audio_created_at,transcript_created_at,findings_created_at
+    FROM calls WHERE retention_legacy_hold=0 AND legal_hold=0`).all() as Array<{id:number;company_id:number;audio:string|null;transcript:string|null;findings:string|null;audio_created_at:number|null;transcript_created_at:number|null;findings_created_at:number|null}>;
+  for (const c of calls) {
+    if (c.audio && c.audio_created_at != null && c.audio_created_at <= cutoffAudio) {
+      try {
+        let missing = false;
+        try { fs.rmSync(audioFile(c.audio), { force: false }); }
+        catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") missing = true; else throw e; }
+        db.prepare("UPDATE calls SET audio=NULL WHERE id=? AND company_id=?").run(c.id,c.company_id);
+        db.prepare("INSERT INTO retention_events(entity_type,entity_id,company_id,data_kind,action,created_at,result) VALUES('call',?,?, 'audio','delete',?,?)").run(c.id,c.company_id,at,missing?"already_missing":"deleted");
+        counts.audio++;
+      } catch {
+        counts.errors++;
+        db.prepare("INSERT INTO retention_events(entity_type,entity_id,company_id,data_kind,action,created_at,result) VALUES('call',?,?, 'audio','delete',?,'error')").run(c.id,c.company_id,at);
+      }
+    }
+    if (c.transcript && c.transcript_created_at != null && c.transcript_created_at <= cutoffTranscript) {
+      db.prepare("UPDATE calls SET transcript=NULL,transcript_created_at=NULL WHERE id=? AND company_id=?").run(c.id,c.company_id);
+      db.prepare("INSERT INTO retention_events(entity_type,entity_id,company_id,data_kind,action,created_at,result) VALUES('call',?,?, 'transcript','delete',?,'deleted')").run(c.id,c.company_id,at);
+      counts.transcripts++;
+    }
+    if (c.findings && c.findings_created_at != null && c.findings_created_at <= cutoffTranscript) {
+      db.prepare("UPDATE calls SET findings=NULL,findings_created_at=NULL WHERE id=? AND company_id=?").run(c.id,c.company_id);
+      db.prepare("INSERT INTO retention_events(entity_type,entity_id,company_id,data_kind,action,created_at,result) VALUES('call',?,?, 'analysis','delete',?,'deleted')").run(c.id,c.company_id,at);
+      counts.reports++;
+    }
+  }
+  const trainings = db.prepare(`SELECT id,company_id,transcript,findings,transcript_created_at,findings_created_at
+    FROM trainings WHERE retention_legacy_hold=0 AND legal_hold=0`).all() as Array<{id:number;company_id:number;transcript:string|null;findings:string|null;transcript_created_at:number|null;findings_created_at:number|null}>;
+  for (const t of trainings) {
+    if (t.transcript && t.transcript_created_at != null && t.transcript_created_at <= cutoffTrainingText) {
+      db.prepare("UPDATE trainings SET transcript=NULL,transcript_created_at=NULL WHERE id=? AND company_id=?").run(t.id,t.company_id);
+      db.prepare("INSERT INTO retention_events(entity_type,entity_id,company_id,data_kind,action,created_at,result) VALUES('training',?,?, 'transcript','delete',?,'deleted')").run(t.id,t.company_id,at);
+      counts.trainingTranscripts++;
+    }
+    if (t.findings && t.findings_created_at != null && t.findings_created_at <= cutoffTrainingResult) {
+      db.prepare("UPDATE trainings SET findings=NULL,score=NULL,model=NULL,findings_created_at=NULL WHERE id=? AND company_id=?").run(t.id,t.company_id);
+      db.prepare("INSERT INTO retention_events(entity_type,entity_id,company_id,data_kind,action,created_at,result) VALUES('training',?,?, 'result','delete',?,'deleted')").run(t.id,t.company_id,at);
+      counts.trainingResults++;
+    }
+  }
+  // Temporary upload/conversion leftovers only; never inspect or log their contents.
+  try {
+    for (const n of fs.readdirSync(audioDir)) if (n.startsWith(".") && n.endsWith(".tmp")) {
+      const p=audioFile(n); if (at-fs.statSync(p).mtimeMs>86400000) fs.rmSync(p,{force:true});
+    }
+  } catch { counts.errors++; }
+  return counts;
+}
+
+export function retentionInventory() {
+  return db.prepare(`SELECT company_id, COUNT(*) AS call_count,
+    SUM(CASE WHEN audio IS NOT NULL THEN 1 ELSE 0 END) AS audio_refs,
+    SUM(CASE WHEN transcript IS NOT NULL THEN 1 ELSE 0 END) AS transcripts,
+    SUM(CASE WHEN findings IS NOT NULL THEN 1 ELSE 0 END) AS reports,
+    SUM(CASE WHEN retention_legacy_hold=1 THEN 1 ELSE 0 END) AS held_legacy
+    FROM calls GROUP BY company_id ORDER BY company_id`).all();
 }
 
 db.exec(`CREATE TABLE IF NOT EXISTS ownership_invites (
@@ -818,10 +954,11 @@ export function saveTraining(user: User, d: { score: number; model: string; tran
   const requested = Math.max(1, Math.min(7200, Math.ceil(Math.max(Number(d.durationSec) || 0, Number(transcript?.duration) || 0))));
   db.exec("BEGIN IMMEDIATE");
   try {
+    const created = now();
     const billable = companyPlan(user.company_id).plan ? requested : Math.min(requested, quotaSecondsLeft(user.company_id));
     if (billable <= 0) throw new UserError("Пробные минуты закончились. Минуты общие для загрузки звонков и тренажёра.");
-    db.prepare("INSERT INTO trainings (company_id, user_id, created, score, model, transcript, findings, duration) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(user.company_id, user.id, now(), d.score, d.model, JSON.stringify(d.transcript), JSON.stringify(d.findings), billable);
+    db.prepare("INSERT INTO trainings (company_id, user_id, created, score, model, transcript, findings, duration, transcript_created_at, findings_created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(user.company_id, user.id, created, d.score, d.model, JSON.stringify(d.transcript), JSON.stringify(d.findings), billable, created, created);
     db.exec("COMMIT");
     return billable;
   } catch (e) { db.exec("ROLLBACK"); throw e; }

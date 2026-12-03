@@ -366,6 +366,16 @@
     } }, ["×"]);
     return h("div", { class: "payment-notice" }, [h("span", {}, ["Платёж за тариф «" + p.planName + "» ожидает оплаты. Завершите оплату, чтобы подключить тариф."]), resume ? h("a", { class: "btn sm", href: p.confirmationUrl, target: "_blank", rel: "noopener noreferrer" }, ["Продолжить оплату"]) : h("button", { class: "btn sm", type: "button", onclick: function () { go("plans"); } }, ["Тарифы"]), close]);
   }
+  function subscriptionNotice() {
+    var a = info && info.access;
+    if (!a || (a.state !== "export" && a.state !== "expired")) return null;
+    var exportUntil = a.exportUntil ? new Date(a.exportUntil).toLocaleString("ru-RU", { day:"numeric", month:"long", hour:"2-digit", minute:"2-digit" }) : "";
+    var parts = [h("b", {}, [a.state === "export" ? "Подписка закончилась. Доступен экспорт данных" : "Период экспорта завершён"]),
+      h("span", {}, [a.state === "export" ? "Скачайте архив до " + exportUntil + ". Загрузка, анализ и импорт из CRM приостановлены." : "Чтобы восстановить доступ, продлите тариф или обратитесь в поддержку."])];
+    if (a.state === "export" && me.role === "owner") parts.push(h("a", { class:"btn sm", href:"/api/export/download" }, ["Скачать данные"]));
+    parts.push(h("button", { class:"btn ghost sm", type:"button", onclick:function(){go("plans");} }, ["Продлить тариф"]));
+    return h("div", { class:"payment-notice subscription-notice" }, parts);
+  }
   function refreshPaymentNotice() {
     if (!me || document.visibilityState === "hidden") return;
     api("/api/me").then(function (d) {
@@ -375,7 +385,7 @@
       var screens = $("#screens"); if (!screens) return;
       var existing = screens.querySelector(".payment-notice");
       if (existing) existing.remove();
-      var notice = paymentNotice();
+      var notice = subscriptionNotice() || paymentNotice();
       if (notice) screens.insertBefore(notice, screens.firstChild);
     }).catch(function () {});
   }
@@ -401,7 +411,7 @@
     $("#ttl").textContent = k === "calls" && me.role === "mgr" ? "Мои звонки" : TITLES[k];
     var r = $("#screens"); r.innerHTML = "";
     if (info && info.verified === false) r.appendChild(verifyBanner());
-    var notice = paymentNotice() || (k === "dash" || k === "plans" ? trialNotice() : null);
+    var notice = subscriptionNotice() || paymentNotice() || (k === "dash" || k === "plans" ? trialNotice() : null);
     if (notice) r.appendChild(notice);
     ({ dash: scrDash, calls: scrCalls, call: scrCall, upload: scrUpload, train: scrTrain, mytasks: scrMyTasks, rank: scrRank, analytics: scrAnalytics, audit: scrAudit, problems: scrProblems, team: scrTeam, rubric: scrRubric, settings: scrSettings, plans: scrPlans, integr: scrIntegr, admin: scrAdmin }[k])(r);
     window.scrollTo({ top: 0 });

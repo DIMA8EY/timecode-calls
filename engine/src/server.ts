@@ -21,6 +21,7 @@ import { BUILTIN_CLIENTS, OBJECTIONS, INDUSTRIES, DEFAULT_OBJECTIONS, DIFFICULTY
 import { PERSONAS } from "./personas.js";
 import { classifyOutcome } from "./outcome.js";
 import * as blog from "./blog.js";
+import { buildCompanyExport, cleanupStaleExports } from "./data-export.js";
 import type { Transcript } from "./types.js";
 import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, listPayments, pendingPayment } from "./billing.js";
 import * as integ from "./integrations.js";
@@ -31,6 +32,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "../../web");
 const DEMO = path.resolve(here, "../../demo");
 const PORT = Number(process.env.PORT || 3000);
+// Automated retention runs on new-policy data only. Pre-existing rows remain on hold until inventory approval.
+const retentionTimer = setInterval(() => {
+  try { const result = store.runRetentionSweep(); if (result.errors) console.error("retention sweep had failures", result.errors); }
+  catch { console.error("retention sweep failed"); }
+}, 24 * 60 * 60 * 1000);
+retentionTimer.unref();
 const MAX = 500 * 1048576;
 const bitrixSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: crmConnectors.BitrixSyncProgress; result?: crmConnectors.BitrixSyncProgress; error?: string; updated: number }>();
 
@@ -45,6 +52,7 @@ function loadEnv() {
   }
 }
 loadEnv();
+cleanupStaleExports();
 store.failStuckCalls();
 
 /* ---------- утилиты ---------- */
@@ -224,17 +232,18 @@ async function processCall(id: number, srcFile: string, filename: string) {
     store.setAudio(id, keep);
     const tr = pickTranscriber();
     const t = await assignRoles(await tr.run(file));
+    const transcriptCreatedAt = Date.now();
     if (!llmName()) throw new Error("Не задан ключ модели для разбора (YANDEX_GPT_KEY или ANTHROPIC_API_KEY)");
     // Если до ЛПР не дозвонились (секретарь, автоответчик), звонок не оцениваем и в статистику не берём.
     const oc = await classifyOutcome(t);
     if (oc.kind === "no_contact") {
-      store.finishCall(id, { duration: t.duration, score: null, lossAt: null, rejected: 0, model: "-", mock: tr.name === "mock", transcript: t, findings: [], kind: "no_contact", reason: oc.reason });
+      store.finishCall(id, { duration: t.duration, score: null, lossAt: null, rejected: 0, model: "-", mock: tr.name === "mock", transcript: t, findings: [], transcriptCreatedAt, kind: "no_contact", reason: oc.reason });
       return;
     }
     const a = shapeAnalysis(await runAnalysis(t));
     store.finishCall(id, {
       duration: a.transcript.duration, score: a.score, lossAt: a.lossAt, rejected: a.rejected,
-      model: a.model, mock: tr.name === "mock", transcript: a.transcript, findings: a.findings,
+      model: a.model, mock: tr.name === "mock", transcript: a.transcript, findings: a.findings, transcriptCreatedAt, findingsCreatedAt: Date.now(),
     });
   } catch (e) {
     console.error("processCall", id, e);
@@ -339,6 +348,23 @@ async function notifyOwner(subject: string, body: string) {
   try { await sendMail(to, subject, body); }
   catch (e) { console.error("owner notification mail error:", e instanceof Error ? e.message : e); }
 }
+const noticeCopy = (kind: "7d"|"24h"|"export_started", until: number, exportUntil: number) => {
+  const date = (n:number) => new Date(n).toLocaleString("ru-RU",{timeZone:"Europe/Moscow",day:"numeric",month:"long",year:"numeric",hour:"2-digit",minute:"2-digit"});
+  if (kind === "7d") return { subject:"Тариф Таймкода закончится через 7 дней", body:`Оплаченный период закончится ${date(until)}. После его окончания начнётся 72-часовой период для экспорта данных. Чтобы сохранить доступ ко всем функциям и не прерывать работу, продлите тариф в кабинете.` };
+  if (kind === "24h") return { subject:"Тариф Таймкода закончится через 24 часа", body:`Оплаченный период закончится ${date(until)}. После этого загрузка и анализ будут приостановлены, а данные можно будет экспортировать в течение 72 часов — до ${date(exportUntil)}. Продлить тариф можно в кабинете.` };
+  return { subject:"Начался 72-часовой период экспорта данных Таймкода", body:`Оплаченный период закончился. Загрузка, анализ и CRM-импорт приостановлены. Выгрузите доступные данные из кабинета до ${date(exportUntil)}. После окончания периода доступ к экспорту закроется.` };
+};
+async function dispatchSubscriptionNotices() {
+  if (!smtpConfigured()) return;
+  for (const n of store.dueSubscriptionNotices()) {
+    const copy = noticeCopy(n.kind,n.until,n.exportUntil);
+    try { const sent = await sendMail(n.email,copy.subject,`Здравствуйте, ${n.name}.\n\n${copy.body}\n\nКомпания: ${n.company}\n\nТаймкод Calls`); store.markSubscriptionNotice(n,sent); }
+    catch (e) { console.error("subscription notice failed",e instanceof Error?e.message:"mail error"); }
+  }
+}
+const subscriptionNoticeTimer = setInterval(() => { void dispatchSubscriptionNotices(); }, 60 * 60 * 1000);
+subscriptionNoticeTimer.unref();
+setTimeout(() => { void dispatchSubscriptionNotices(); }, 5000).unref();
 function notifyLead(lead: { name: string; contact: string; company: string; teamSize: string; note: string }) {
   const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
   void notifyOwner("Новая заявка на Таймкод", `Имя: ${lead.name}\nКонтакт: ${lead.contact}\nКомпания: ${lead.company || "—"}\nМенеджеров: ${lead.teamSize || "—"}\nКомментарий: ${lead.note || "—"}\nВремя: ${time}`);
@@ -478,6 +504,7 @@ const server = http.createServer(async (req, res) => {
       throttle("apikey:" + ip, 600);
       const ku = integ.userByKey(req.headers.authorization);
       if (!ku) { throttle("badkey:" + ip, 20); throw new HttpError(401, "Неверный или отозванный API-ключ"); }
+      if (["export","expired"].includes(store.companyAccess(ku.company_id).state)) throw new HttpError(403,"Оплаченный период закончился. Продлите тариф в кабинете.");
       if (req.method === "GET" && url === "/api/v1/ping") return send(res, 200, { ok: true, company_id: ku.company_id });
       if (req.method === "POST" && url === "/api/v1/calls") {
         let name = "call.mp3";
@@ -634,7 +661,28 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/me") {
       const company = (store.db.prepare("SELECT name FROM companies WHERE id = ?").get(user.company_id) as { name: string } | undefined)?.name ?? "";
       const op = operator();
-      return send(res, 200, { user, company, stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), recovery: store.hasRecoveryCode(user.id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
+      return send(res, 200, { user, company, access: store.companyAccess(user.company_id), stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), recovery: store.hasRecoveryCode(user.id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
+    }
+    const access = store.companyAccess(user.company_id);
+    const renewalRoute = url === "/api/billing/status" || url === "/api/billing/checkout";
+    const exportRoute = url === "/api/export/download";
+    if (access.state === "export" && !renewalRoute && !exportRoute) throw new HttpError(403,"Доступ переведён в режим экспорта. Скачайте данные или продлите тариф.");
+    if (access.state === "expired" && !renewalRoute && !exportRoute) throw new HttpError(403,"Период экспорта завершён. Продлите тариф или обратитесь в поддержку.");
+    if (exportRoute && req.method === "GET") {
+      if (user.role !== "owner") throw new HttpError(403,"Экспорт доступен владельцу компании");
+      if (access.state === "expired") throw new HttpError(410,"72-часовой период экспорта завершён");
+      let prepared: Awaited<ReturnType<typeof buildCompanyExport>> | null = null;
+      try {
+        prepared = await buildCompanyExport(user.company_id);
+        store.logExport(user.company_id,user.id,"prepared");
+        res.writeHead(200,{"Content-Type":"application/gzip","Content-Disposition":"attachment; filename*=UTF-8''timecode-export.tar.gz","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"});
+        const stream=fs.createReadStream(prepared.archive);
+        stream.on("error",()=>{ if(!res.headersSent) send(res,500,{error:"Не удалось подготовить выгрузку"}); else res.destroy(); });
+        stream.on("close",()=>prepared?.cleanup());
+        res.on("close",()=>prepared?.cleanup());
+        stream.pipe(res);
+      } catch (e) { prepared?.cleanup(); store.logExport(user.company_id,user.id,"failed"); throw new HttpError(500,"Не удалось сформировать экспорт. Повторите попытку или обратитесь в поддержку."); }
+      return;
     }
     if (req.method === "POST" && url === "/api/settings") {
       const b = await json<{ name?: unknown; company?: unknown; product?: unknown; avgCheck?: unknown; voice?: unknown; role?: unknown; speed?: unknown }>(req);

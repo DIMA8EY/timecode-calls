@@ -4,6 +4,7 @@ Description=Timecode database and audio backup
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/timecode/engine
+EnvironmentFile=-/etc/timecode-backup.env
 Environment=DATA_DIR=/var/lib/timecode
 Environment=BACKUP_DIR=/var/backups/timecode
 ExecStart=/usr/bin/npm run backup

@@ -30,6 +30,7 @@ export function planView(companyId: number) {
   const cp = store.companyPlan(companyId), q = store.quota(companyId);
   return {
     id: cp.plan?.id ?? null, name: cp.plan?.name ?? "Пробный", until: cp.plan ? cp.until : null,
+    access: store.companyAccess(companyId),
     limit: q.limit, used: q.used, left: Math.max(0, q.left), trial: q.trial, managers: store.managerLimit(companyId),
   };
 }

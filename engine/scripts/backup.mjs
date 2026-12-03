@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
+import { uploadEncryptedBackup } from "./remote-backup.mjs";
 
 process.umask(0o077);
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
@@ -71,6 +72,9 @@ try {
     if (fs.statSync(path.join(outDir, name)).mtimeMs < cutoff) fs.rmSync(path.join(outDir, name), { recursive: true, force: true });
   }
   console.log(`Резервная копия ${final}: аудио ${names.length - missing.length}/${names.length}, новых ${copied}, ссылок ${linked}, отсутствуют ${missing.length}`);
+  const remote = await uploadEncryptedBackup(outDir,new Date(`${day}T03:00:00.000Z`));
+  if (remote.enabled) console.log(`Независимая зашифрованная копия проверена: ${remote.object}, ${remote.bytes} байт`);
+  else console.log("Независимая копия не настроена: отсутствуют параметры REMOTE_BACKUP_*; локальная копия создана");
   if (missing.length) console.warn(`Нет файлов для ${missing.length} записей; см. manifest.json`);
 } catch (error) {
   fs.rmSync(temp, { recursive: true, force: true });
