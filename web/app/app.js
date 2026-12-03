@@ -249,7 +249,7 @@
     { k: "rank", t: "Рейтинг", i: "rank", r: ["owner", "rop", "mgr"] },
     { k: "team", t: "Команда", i: "team", r: ["owner", "rop"] },
     { k: "rubric", t: "Оценочная карта", i: "rub", r: ["owner", "rop"] },
-    { k: "integr", t: "Интеграции", i: "link", r: ["owner"] },
+    { k: "integr", t: "Интеграции", i: "link", r: ["owner", "rop"] },
     { k: "plans", t: "Тарифы", i: "pay", r: ["owner"] },
     { k: "settings", t: "Настройки", i: "set", r: ["owner", "rop", "mgr"] }
   ];
@@ -1804,6 +1804,77 @@
         keyMsg,
         h("div", { class: "row-flex", style: "gap:8px" }, [keyName, addBtn]),
         h("p", { class: "sub2", style: "margin:12px 0 0" }, ["Базовый URL: ", h("code", { class: "mono" }, [d.base])])
+      ]));
+
+      /* --- Подключение Bitrix24: входящий вебхук + импорт записей --- */
+      var crmConnections = (d.crmConnections && d.crmConnections.connections) || {};
+      var bitrix = crmConnections.bitrix24 || { connected: false };
+      var bitrixMsg = h("div", { hidden: true });
+      var bitrixWebhook = h("input", { class: "inp", type: "url", placeholder: "https://ваш-портал.bitrix24.ru/rest/ID/КЛЮЧ/", style: "width:100%;margin:8px 0" });
+      if (bitrix.connected) bitrixWebhook.placeholder = "Вебхук уже сохранён. Вставьте новый адрес только если нужно заменить подключение.";
+      var bitrixConnect = h("button", { class: "btn", type: "button" }, [bitrix.connected ? "Обновить подключение" : "Подключить Битрикс24"]);
+      var bitrixDisconnect = h("button", { class: "btn-link danger", type: "button", style: "margin-left:10px" }, ["отключить"]);
+      var bitrixDays = h("select", { class: "inp", style: "max-width:180px;margin-right:8px" }, [
+        h("option", { value: "1" }, ["За 1 день"]), h("option", { value: "3" }, ["За 3 дня"]), h("option", { value: "7", selected: "" }, ["За 7 дней"]), h("option", { value: "30" }, ["За 30 дней"])
+      ]);
+      var bitrixSync = h("button", { class: "btn", type: "button", disabled: !bitrix.connected }, ["Загрузить звонки"]);
+      var bitrixStatus = h("p", { class: "sub2", style: "margin:8px 0" }, [bitrix.connected ? ("Подключён" + (bitrix.lastSync ? " · последняя синхронизация " + when(bitrix.lastSync) : " · ещё не синхронизировался")) : "Не подключён"]);
+      if (!d.crmConnections || !d.crmConnections.configured) bitrixStatus.textContent = "Серверное шифрование интеграций ещё не настроено. Подключение станет доступно после настройки сервера.";
+      bitrixConnect.disabled = !d.crmConnections || !d.crmConnections.configured;
+      bitrixConnect.addEventListener("click", function () {
+        bitrixConnect.disabled = true; bitrixMsg.hidden = true;
+        jpost("/api/integrations/bitrix24/connect", { webhookUrl: bitrixWebhook.value }).then(function () { bitrixMsg.hidden = false; bitrixMsg.className = "ok-msg"; bitrixMsg.textContent = "Доступ к статистике телефонии подтверждён. Можно запускать импорт звонков."; bitrixSync.disabled = false; bitrixStatus.textContent = "Подключён · обновите экран, чтобы увидеть время синхронизации."; })
+          .catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; }).then(function () { bitrixConnect.disabled = !d.crmConnections.configured; });
+      });
+      bitrixSync.addEventListener("click", function () {
+        bitrixSync.disabled = true; bitrixMsg.hidden = true;
+        function pollBitrixSync() {
+          api("/api/integrations/bitrix24/sync").then(function (s) {
+            if (s.status === "running") {
+              bitrixMsg.hidden = false; bitrixMsg.className = "sub2";
+              bitrixMsg.textContent = "Сканировано звонков: " + s.progress.scanned + ", загружено записей: " + s.progress.imported + ". Синхронизация идёт…";
+              setTimeout(pollBitrixSync, 1000); return;
+            }
+            if (s.status === "error") throw new Error(s.error || "Синхронизация не завершилась");
+            if (s.status === "done") {
+              var x = s.result || s.progress;
+              bitrixMsg.hidden = false; bitrixMsg.className = "ok-msg";
+              bitrixMsg.textContent = "Проверено звонков: " + x.scanned + ". Передано на разбор: " + x.imported + ". Уже были: " + x.duplicates + ". Пропущено без записи: " + x.skipped + "." + (x.truncated ? " Достигнут лимит 500 звонков за одну синхронизацию; выберите меньший период для следующих звонков." : "");
+              bitrixSync.disabled = false;
+              return;
+            }
+            throw new Error("Состояние синхронизации потеряно. Запустите её ещё раз.");
+          }).catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; bitrixSync.disabled = false; });
+        }
+        jpost("/api/integrations/bitrix24/sync", { days: Number(bitrixDays.value) }).then(pollBitrixSync)
+          .catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; bitrixSync.disabled = false; });
+      });
+      bitrixDisconnect.addEventListener("click", function () {
+        if (!confirm("Отключить Битрикс24? Уже загруженные звонки останутся в Таймкоде.")) return;
+        jdel("/api/integrations/bitrix24").then(function () { go("integr"); }).catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; });
+      });
+      box.appendChild(h("div", { class: "card p" }, [
+        h("b", { style: "font-size:15px" }, ["Битрикс24 — импорт записей"]),
+        h("p", { class: "sub2", style: "margin:8px 0" }, ["В Битрикс24 создайте входящий вебхук с правом просмотра статистики телефонии и вставьте его адрес. Таймкод заберёт доступные записи, ID звонка и пользователя. Записи без аудио пропускаются; повторная синхронизация не создаёт дубликаты."]),
+        bitrixStatus, bitrixMsg, bitrixWebhook,
+        h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap" }, [bitrixConnect, bitrixDisconnect, bitrixDays, bitrixSync])
+      ]));
+
+      /* --- amoCRM: API-передача звонков из подключённой телефонии --- */
+      var amoMsg = h("div", { hidden: true });
+      var amoKeyBtn = h("button", { class: "btn", type: "button" }, ["Создать ключ для amoCRM"]);
+      var amoKeyText = h("div", { class: "sub2", style: "margin-top:8px;word-break:break-all" });
+      amoKeyBtn.addEventListener("click", function () {
+        amoKeyBtn.disabled = true;
+        jpost("/api/integrations/keys", { name: "amoCRM · телефония" }).then(function (r2) {
+          amoMsg.hidden = false; amoMsg.className = "ok-msg"; amoMsg.textContent = "Ключ создан. Скопируйте его сейчас — повторно показать ключ нельзя.";
+          amoKeyText.textContent = "Authorization: Bearer " + r2.key + " · URL загрузки: " + d.base + "/api/v1/calls · X-CRM-Source: amocrm · X-CRM-Manager-Id: ID сотрудника amoCRM · X-CRM-Call-Id: уникальный ID звонка";
+        }).catch(function (e) { amoMsg.hidden = false; amoMsg.className = "err"; amoMsg.textContent = e.message; }).then(function () { amoKeyBtn.disabled = false; });
+      });
+      box.appendChild(h("div", { class: "card p" }, [
+        h("b", { style: "font-size:15px" }, ["amoCRM — передача звонков из телефонии"]),
+        h("p", { class: "sub2", style: "margin:8px 0" }, ["amoCRM не отдаёт аудиозаписи всех подключённых АТС одним универсальным API. Поэтому звонок и готовый аудиофайл должна отправлять подключённая телефония или её коннектор. Создайте ключ и передайте его интегратору; неизвестный ID сотрудника можно связать с менеджером ниже. В Таймкод загружается файл, не временная ссылка."]),
+        amoMsg, amoKeyBtn, amoKeyText
       ]));
 
       /* --- Сотрудники CRM --- */

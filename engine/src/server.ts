@@ -1,4 +1,5 @@
 import http from "node:http";
+import crypto from "node:crypto";
 import { sendMail, smtpConfigured } from "./mailer.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -23,6 +24,7 @@ import * as blog from "./blog.js";
 import type { Transcript } from "./types.js";
 import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, listPayments, pendingPayment } from "./billing.js";
 import * as integ from "./integrations.js";
+import * as crmConnectors from "./crm-connectors.js";
 import { PLANS } from "./plans.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -30,6 +32,7 @@ const WEB = path.resolve(here, "../../web");
 const DEMO = path.resolve(here, "../../demo");
 const PORT = Number(process.env.PORT || 3000);
 const MAX = 500 * 1048576;
+const bitrixSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: crmConnectors.BitrixSyncProgress; result?: crmConnectors.BitrixSyncProgress; error?: string; updated: number }>();
 
 function loadEnv() {
   if (process.env.SKIP_DOTENV) return; // тесты не должны подхватывать боевые ключи из .env
@@ -173,9 +176,9 @@ function shapeAnalysis(a: Awaited<ReturnType<typeof analyze>>) {
 const runAnalysis = (t: Transcript) => (llmName() === "claude" ? analyze(t) : analyzeYandex(t));
 
 /** Приём записи: проверки, поток в файл, постановка в очередь. Общий для кабинета и для API с ключом. */
-async function acceptUpload(req: http.IncomingMessage, user: store.User, name: string, managerId: number | null, externalId?: string, crm?: { source: string; employeeId: string; callId: string }): Promise<number> {
+async function acceptUpload(req: http.IncomingMessage, user: store.User, name: string, managerId: number | null, externalId?: string, crm?: { source: string; employeeId: string; callId: string }, trustedIntegration = false): Promise<number> {
   if (!store.isEmailVerified(user.id)) throw new HttpError(403, "Сначала подтвердите почту: ссылка в письме, которое мы отправили при регистрации");
-  throttle("upload:" + user.id, 60);
+  if (!trustedIntegration) throttle("upload:" + user.id, 60);
   const fext = path.extname(name).slice(1).toLowerCase();
   if (hasStt() && !NATIVE_EXT.has(fext) && !(CONVERTIBLE_EXT.has(fext) && canConvert())) throw new HttpError(400, `Формат .${fext || "?"} не поддерживается. Загрузите mp3, wav, ogg, amr или m4a.`);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moment-"));
@@ -813,9 +816,40 @@ const server = http.createServer(async (req, res) => {
         const w = integ.getWebhook(user.company_id);
         return send(res, 200, { keys: integ.listKeys(user.company_id), base: siteUrl(req),
           crm: integ.crmLinks(user.company_id), managers: store.listUsers(user.company_id).filter((u: any) => u.role === "mgr" && u.active),
+          crmConnections: crmConnectors.connectionSummary(user.company_id),
           webhook: w ? { url: w.url, enabled: !!w.enabled, secret: user.role === "owner" ? w.secret : null, last_status: w.last_status, last_at: w.last_at } : null });
       }
       try {
+        if (req.method === "GET" && url === "/api/integrations/bitrix24/sync") {
+          return send(res, 200, bitrixSyncJobs.get(user.company_id) || { status: "idle" });
+        }
+        if (req.method === "POST" && url === "/api/integrations/bitrix24/connect") {
+          const b = await json<{ webhookUrl?: unknown }>(req);
+          return send(res, 200, await crmConnectors.saveBitrixWebhook(user, String(b.webhookUrl || "")));
+        }
+        if (req.method === "DELETE" && url === "/api/integrations/bitrix24") {
+          crmConnectors.disconnect(user, "bitrix24"); return send(res, 200, { ok: true });
+        }
+        if (req.method === "POST" && url === "/api/integrations/bitrix24/sync") {
+          throttle("bitrix-sync:" + user.id, 5);
+          const b = await json<{ days?: unknown }>(req, 65536);
+          const running = bitrixSyncJobs.get(user.company_id);
+          if (running?.status === "running") return send(res, 202, running);
+          const job = { id: crypto.randomUUID(), status: "running" as const, progress: { scanned: 0, imported: 0, skipped: 0, duplicates: 0 }, updated: Date.now() };
+          bitrixSyncJobs.set(user.company_id, job);
+          const importBitrixAudio = (stream: http.IncomingMessage, actor: store.User, filename: string, managerId: number | null, externalId: string | undefined, crm: { source: string; employeeId: string; callId: string }) => acceptUpload(stream, actor, filename, managerId, externalId, crm, true);
+          void crmConnectors.syncBitrix(user, Number(b.days || 7), importBitrixAudio, (progress) => {
+            const current = bitrixSyncJobs.get(user.company_id);
+            if (current?.id === job.id) bitrixSyncJobs.set(user.company_id, { ...current, progress, updated: Date.now() });
+          }).then((result) => {
+            const current = bitrixSyncJobs.get(user.company_id);
+            if (current?.id === job.id) bitrixSyncJobs.set(user.company_id, { ...current, status: "done", progress: result, result, updated: Date.now() });
+          }).catch(() => {
+            const current = bitrixSyncJobs.get(user.company_id);
+            if (current?.id === job.id) bitrixSyncJobs.set(user.company_id, { ...current, status: "error", error: "Не удалось синхронизировать звонки. Проверьте вебхук и право просмотра статистики телефонии.", updated: Date.now() });
+          });
+          return send(res, 202, job);
+        }
         if (req.method === "POST" && url === "/api/integrations/crm-managers") {
           const b = await json<{ source?: unknown; employeeId?: unknown; managerId?: unknown }>(req);
           integ.linkCrmManager(user, String(b.source || ""), String(b.employeeId || ""), Number(b.managerId));

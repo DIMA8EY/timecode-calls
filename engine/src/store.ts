@@ -554,6 +554,19 @@ export const MIGRATIONS: string[][] = [
         AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(calls.findings) THEN calls.findings ELSE '[]' END) AS f
           WHERE json_extract(f.value, '$.code')='E1' AND json_extract(f.value, '$.verdict')='bad')`,
   ],
+  [ // 15: настройки подключений к CRM (секреты шифруются приложением)
+    `CREATE TABLE IF NOT EXISTS crm_connections (
+      company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      source TEXT NOT NULL CHECK(source IN ('bitrix24','amocrm')),
+      config TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'connected',
+      last_sync INTEGER,
+      last_error TEXT,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL,
+      PRIMARY KEY(company_id, source)
+    )`,
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
