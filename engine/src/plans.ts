@@ -11,7 +11,7 @@ export type Plan = { id: PlanId; name: string; price: number; minutes: number; m
 export const PLANS: Plan[] = [
   { id: "start", name: "Старт", price: 29990, minutes: 6000, managers: 10 },
   { id: "growth", name: "Рост", price: 59870, minutes: 15000, managers: 25 },
-  { id: "team", name: "Команда", price: 99490, minutes: 30000, managers: 50 },
+  { id: "team", name: "Команда", price: 99499, minutes: 30000, managers: 50 },
 ];
 export const planById = (id: unknown): Plan | undefined => PLANS.find((p) => p.id === id);
 
