@@ -591,14 +591,14 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url === "/api/partners/apply") {
       throttle("partner:" + ip);
-      const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; company?: unknown; partnerType?: unknown; note?: unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
+      const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; company?: unknown; partnerType?: unknown; note?: unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown; invitedByCode?: unknown }>(req);
       if (b.agreement !== true || b.agreementVersion !== "3.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
       if (b.consent !== true || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
-      const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), agreementVersion: b.agreementVersion, consentVersion: b.consentVersion };
+      const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), agreementVersion: b.agreementVersion, consentVersion: b.consentVersion, invitedByCode: String(b.invitedByCode || "") };
       try { store.addPartnerApplication(d); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить заявку")); }
       const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
-      void notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
+      void notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nПригласил: ${d.invitedByCode || "нет"}\nВремя: ${time}`);
       return send(res, 200, { ok: true });
     }
     if (req.method === "GET" && url === "/api/partner") {
@@ -749,7 +749,7 @@ const server = http.createServer(async (req, res) => {
       const envPath = path.resolve(here, "../.env");
       const raw = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
       // Читаем только известные ключи — не отдаём произвольное содержимое файла
-      const known = ["YANDEX_API_KEY","YANDEX_STT_KEY","YANDEX_GPT_KEY","YANDEX_FOLDER_ID","YANDEX_GPT_MODEL","YANDEX_TTS_KEY","YANDEX_TTS_VOICE","YANDEX_TTS_SPEED","ANTHROPIC_API_KEY","YOOKASSA_SHOP_ID","YOOKASSA_SECRET_KEY","YOOKASSA_RECEIPT","YOOKASSA_VAT_CODE","SMTP_HOST","SMTP_PORT","SMTP_USER","SMTP_PASS","SMTP_FROM","SITE_URL","TG_TOKEN","TG_CHAT","PORT"];
+      const known = ["YANDEX_API_KEY","YANDEX_STT_KEY","YANDEX_GPT_KEY","YANDEX_FOLDER_ID","YANDEX_GPT_MODEL","YANDEX_TTS_KEY","YANDEX_TTS_VOICE","YANDEX_TTS_SPEED","ANTHROPIC_API_KEY","YOOKASSA_SHOP_ID","YOOKASSA_SECRET_KEY","YOOKASSA_RECEIPT","YOOKASSA_VAT_CODE","SMTP_HOST","SMTP_PORT","SMTP_USER","SMTP_PASS","SMTP_FROM","SITE_URL","TG_TOKEN","TG_CHAT","PARTNER_SUBPARTNER_ENABLED","PARTNER_SUBPARTNER_RATE","PORT"];
       const vals: Record<string, string> = {};
       for (const line of raw.split(/\r?\n/)) {
         const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
@@ -770,6 +770,8 @@ const server = http.createServer(async (req, res) => {
       for (const k of known) {
         if (k in b && /[\r\n]/.test(String(b[k] ?? ""))) throw new HttpError(400, `Значение ${k} не может содержать перенос строки`);
       }
+      if ("PARTNER_SUBPARTNER_ENABLED" in b && !["true","false"].includes(String(b.PARTNER_SUBPARTNER_ENABLED).trim())) throw new HttpError(400, "PARTNER_SUBPARTNER_ENABLED должен быть true или false");
+      if ("PARTNER_SUBPARTNER_RATE" in b && !/^(?:[1-9]\d?|100)$/.test(String(b.PARTNER_SUBPARTNER_RATE).trim())) throw new HttpError(400, "PARTNER_SUBPARTNER_RATE должен быть целым числом от 1 до 100");
       const newLines = lines.map((line) => {
         const m = line.match(/^\s*([A-Z_]+)\s*=/);
         const k = m?.[1];
