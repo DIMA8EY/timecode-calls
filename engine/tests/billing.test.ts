@@ -40,7 +40,7 @@ describe("платёж ЮKassa", () => {
     expect(commission).toEqual({rate:20,amount:5998,status:"available"});
     expect(providerLookups).toBe(1);
     expect(store.db.prepare("SELECT COUNT(*) AS n FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment")).toEqual({n:1});
-    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:29990,accrued:5998,available:5998,tierRate:20});
+    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:29990,accrued:5998,available:5998,tierRate:25});
 
     const request1=store.createPartnerPayoutRequest(partner.code), request2=store.createPartnerPayoutRequest(partner.code);
     expect(request1).toMatchObject({created:true,request:{amount:5998,status:"pending"}});

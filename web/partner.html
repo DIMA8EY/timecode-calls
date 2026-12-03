@@ -81,7 +81,7 @@ body.partner-page { min-height:100%; background:var(--bg); }
       var progress = stats.nextTierAt == null
         ? "Для следующих новых клиентов действует максимальная ставка 30%."
         : "До следующей ставки осталось " + money(Math.max(0, Number(stats.nextTierAt) - Number(stats.sales || 0))) + ".";
-      var hint = el("p", "Базовая ставка растёт по общей сумме оплат: 20%, 25% после 30 000 ₽ и 30% после 60 000 ₽. Оплата, которой достигнут порог, начисляется по прежней ставке; повышенная применяется к следующему новому клиенту. " + progress + " За повторные оплаты клиента в течение 12 месяцев начисляется 5%."); hint.className = "partner-empty"; app.appendChild(hint);
+      var hint = el("p", "Базовая ставка растёт по общей сумме оплат: 20%, 25% после 29 990 ₽ и 30% после 59 870 ₽. Оплата, которой достигнут порог, начисляется по прежней ставке; повышенная применяется к следующему новому клиенту. " + progress + " За повторные оплаты клиента в течение 12 месяцев начисляется 5%."); hint.className = "partner-empty"; app.appendChild(hint);
       var pending = data.pendingPayoutRequest, payoutBox = document.createElement("section"); payoutBox.className = "partner-payout";
       if (pending) {
         payoutBox.appendChild(el("b", "Запрос выплаты №" + pending.id + " отправлен"));
