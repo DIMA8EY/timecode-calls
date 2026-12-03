@@ -400,27 +400,32 @@ export const EXPORT_GRACE_MS = 72 * 60 * 60 * 1000;
 export function companyAccess(companyId: number, at = now()) {
   const { plan, until } = companyPlan(companyId);
   if (plan && until) return { state: "active" as const, until, exportUntil: until + EXPORT_GRACE_MS };
-  if (until != null) return { state: at <= until + EXPORT_GRACE_MS ? "export" as const : "expired" as const, until, exportUntil: until + EXPORT_GRACE_MS };
+  if (until != null) {
+    const stored = (db.prepare("SELECT retention_export_until FROM companies WHERE id=?").get(companyId) as {retention_export_until:number|null}|undefined)?.retention_export_until;
+    const exportUntil = stored ?? until + EXPORT_GRACE_MS;
+    return { state: at <= exportUntil ? "export" as const : "expired" as const, until, exportUntil };
+  }
   return { state: "trial" as const, until: null, exportUntil: null };
 }
 export function dueSubscriptionNotices(at = now()) {
-  const rows = db.prepare(`SELECT c.id company_id,c.plan_until,u.id user_id,u.email,u.name,c.name company
+  const rows = db.prepare(`SELECT c.id company_id,c.plan_until,c.retention_export_until,u.id user_id,u.email,u.name,c.name company
     FROM companies c JOIN users u ON u.company_id=c.id AND u.active=1
-    WHERE c.plan_until IS NOT NULL AND u.role IN ('owner','rop')`).all() as Array<{company_id:number;plan_until:number;user_id:number;email:string;name:string;company:string}>;
+    WHERE c.plan_until IS NOT NULL AND u.role IN ('owner','rop')`).all() as Array<{company_id:number;plan_until:number;retention_export_until:number|null;user_id:number;email:string;name:string;company:string}>;
   const out: Array<{companyId:number;userId:number;email:string;name:string;company:string;kind:"7d"|"24h"|"export_started";until:number;exportUntil:number}> = [];
   const insert = db.prepare("INSERT OR IGNORE INTO subscription_notices(company_id,user_id,kind,plan_until,status,created) VALUES(?,?,?,?,'pending',?)");
   const pending = db.prepare("SELECT status FROM subscription_notices WHERE company_id=? AND user_id=? AND kind=? AND plan_until=?");
   for (const r of rows) {
     const remaining = r.plan_until - at;
+    const exportUntil = r.retention_export_until ?? r.plan_until + EXPORT_GRACE_MS;
     const candidates: Array<["7d"|"24h"|"export_started",boolean]> = [
       ["7d", remaining <= 7*86400000 && remaining > 86400000],
       ["24h", remaining <= 86400000 && remaining > 0],
-      ["export_started", remaining <= 0 && remaining > -EXPORT_GRACE_MS],
+      ["export_started", remaining <= 0 && at <= exportUntil && (r.retention_export_until != null || remaining > -EXPORT_GRACE_MS)],
     ];
     for (const [kind,due] of candidates) if (due) {
       insert.run(r.company_id,r.user_id,kind,r.plan_until,at);
       if ((pending.get(r.company_id,r.user_id,kind,r.plan_until) as {status:string}|undefined)?.status === "pending")
-        out.push({companyId:r.company_id,userId:r.user_id,email:r.email,name:r.name,company:r.company,kind,until:r.plan_until,exportUntil:r.plan_until+EXPORT_GRACE_MS});
+        out.push({companyId:r.company_id,userId:r.user_id,email:r.email,name:r.name,company:r.company,kind,until:r.plan_until,exportUntil});
     }
   }
   return out;
@@ -463,7 +468,7 @@ export function activatePlan(companyId: number, planId: string, periods = 1): nu
   // применяется сразу, но не сжигает оставшееся оплаченное время.
   const base = cur.until && cur.until > now() ? cur.until : now();
   const until = base + PERIOD_MS * Math.max(1, periods | 0);
-  db.prepare("UPDATE companies SET plan = ?, plan_until = ? WHERE id = ?").run(plan.id, until, companyId);
+  db.prepare("UPDATE companies SET plan = ?, plan_until = ?, retention_export_until=NULL WHERE id = ?").run(plan.id, until, companyId);
   return until;
 }
 export function createCall(companyId: number, uploadedBy: number, managerId: number | null, filename: string, reservedSeconds = 0, crm?: { source: string; employeeId: string; callId: string }): number {
@@ -624,6 +629,10 @@ export const MIGRATIONS: string[][] = [
       created INTEGER NOT NULL, outcome TEXT NOT NULL
     )`,
     "CREATE INDEX IF NOT EXISTS subscription_notices_status ON subscription_notices(status, created)",
+  ],
+  [ // 17: дать уже истёкшим на момент внедрения подпискам 72 часа на экспорт
+    "ALTER TABLE companies ADD COLUMN retention_export_until INTEGER",
+    `UPDATE companies SET retention_export_until=${Date.now()+EXPORT_GRACE_MS} WHERE plan_until IS NOT NULL AND plan_until <= ${Date.now()}`,
   ],
 ];
 export function migrate(): number {

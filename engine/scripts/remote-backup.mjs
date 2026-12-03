@@ -16,7 +16,7 @@ export function encryptBackup(data,keyBase64,nonce=crypto.randomBytes(12)) {
 function authorization(method,url,headers,secret,region,payloadHash) {
   const host=url.host, date=headers["x-amz-date"], short=date.slice(0,8);
   const signed="host;x-amz-content-sha256;x-amz-date"+(headers["x-amz-meta-sha256"]?";x-amz-meta-sha256":"");
-  const canonicalHeaders=`host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${date}\n`+(headers["x-amz-meta-sha256"]?`x-amz-meta-sha256:${headers["x-amz-meta-sha256"]}\n`:"");
+  const canonicalHeaders=`host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${date}`+(headers["x-amz-meta-sha256"]?`\nx-amz-meta-sha256:${headers["x-amz-meta-sha256"]}`:"");
   const request=[method,url.pathname,"",canonicalHeaders,signed,payloadHash].join("\n");
   const scope=`${short}/${region}/s3/aws4_request`;
   const toSign=["AWS4-HMAC-SHA256",date,scope,hex(crypto.createHash("sha256").update(request).digest())].join("\n");
