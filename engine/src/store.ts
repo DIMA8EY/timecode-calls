@@ -566,7 +566,14 @@ export const MIGRATIONS: string[][] = [
       updated INTEGER NOT NULL,
       PRIMARY KEY(company_id, source)
     )`,
-  ],
+  ],,
+  [ // 16: приглашённые партнёры и отдельные субпартнёрские начисления
+    "ALTER TABLE partner_applications ADD COLUMN invited_by_code TEXT",
+    "ALTER TABLE partners ADD COLUMN parent_partner_id INTEGER REFERENCES partners(id)",
+    "ALTER TABLE partner_commissions ADD COLUMN kind TEXT NOT NULL DEFAULT 'direct'",
+    "CREATE INDEX IF NOT EXISTS partners_parent ON partners(parent_partner_id)",
+    "CREATE INDEX IF NOT EXISTS partner_commissions_kind ON partner_commissions(partner_id,kind,created)",
+  ]
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -1179,24 +1186,34 @@ export function addLead(d: { name: string; contact: string; company: string; tea
 export function listLeads() {
   return db.prepare("SELECT id, created, name, contact, company, team_size, note FROM leads ORDER BY created DESC LIMIT 500").all();
 }
-export function addPartnerApplication(d: { name: string; email: string; telegram: string; company: string; partnerType: string; note: string; agreementVersion: string; consentVersion: string }) {
+function partnerSubpartnerRate(): number {
+  const configured = Number(process.env.PARTNER_SUBPARTNER_RATE);
+  return process.env.PARTNER_SUBPARTNER_ENABLED === "true" && Number.isInteger(configured) && configured > 0 && configured <= 100 ? configured : 0;
+}
+export function addPartnerApplication(d: { name: string; email: string; telegram: string; company: string; partnerType: string; note: string; agreementVersion: string; consentVersion: string; invitedByCode?: string }) {
   const name = d.name.trim().slice(0, 160), email = d.email.trim().toLowerCase().slice(0, 240), telegram = d.telegram.trim().slice(0, 120);
   if (name.length < 2) throw new UserError("Укажите имя и фамилию");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new UserError("Укажите корректный email");
   if (telegram.length < 2) throw new UserError("Укажите Telegram");
   if (!d.partnerType.trim()) throw new UserError("Выберите тип партнёра");
+  const invitedByCode = String(d.invitedByCode || "").trim().slice(0, 32) || null;
+  if (invitedByCode) {
+    if (!partnerSubpartnerRate()) throw new UserError("Приём заявок по приглашению пока не включён");
+    const sponsor = db.prepare("SELECT id,parent_partner_id FROM partners WHERE code=? AND status='active'").get(invitedByCode) as {id:number;parent_partner_id:number|null}|undefined;
+    if (!sponsor || sponsor.parent_partner_id != null) throw new UserError("Ссылка приглашения недействительна или достигнут лимит уровней");
+  }
   const stamp = now();
-  db.prepare("INSERT INTO partner_applications (created,name,email,telegram,company,partner_type,note,agreement_version,agreement_at,consent_version,consent_at,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending')")
-    .run(stamp, name, email, telegram, d.company.trim().slice(0, 160), d.partnerType.trim().slice(0, 40), d.note.trim().slice(0, 1000), d.agreementVersion, stamp, d.consentVersion, stamp);
+  db.prepare("INSERT INTO partner_applications (created,name,email,telegram,company,partner_type,note,agreement_version,agreement_at,consent_version,consent_at,status,invited_by_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending',?)")
+    .run(stamp, name, email, telegram, d.company.trim().slice(0, 160), d.partnerType.trim().slice(0, 40), d.note.trim().slice(0, 1000), d.agreementVersion, stamp, d.consentVersion, stamp, invitedByCode);
 }
 export function listPartnerApplications() {
-  return db.prepare("SELECT a.id,a.created,a.name,a.email,a.telegram,a.company,a.partner_type,a.note,a.agreement_version,a.agreement_at,a.consent_version,a.consent_at,a.status,p.code,p.created AS activated_at FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id ORDER BY a.created DESC LIMIT 500").all();
+  return db.prepare("SELECT a.id,a.created,a.name,a.email,a.telegram,a.company,a.partner_type,a.note,a.agreement_version,a.agreement_at,a.consent_version,a.consent_at,a.status,a.invited_by_code,p.code,p.parent_partner_id,p.created AS activated_at FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id ORDER BY a.created DESC LIMIT 500").all();
 }
 export function partnerApplication(id: number) {
-  return db.prepare("SELECT a.id,a.name,a.email,a.status,a.agreement_version,a.consent_version,p.code FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id WHERE a.id=?").get(id) as {id:number;name:string;email:string;status:string;agreement_version:string;consent_version:string|null;code:string|null}|undefined;
+  return db.prepare("SELECT a.id,a.name,a.email,a.status,a.agreement_version,a.consent_version,a.invited_by_code,p.code,p.parent_partner_id FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id WHERE a.id=?").get(id) as {id:number;name:string;email:string;status:string;agreement_version:string;consent_version:string|null;invited_by_code:string|null;code:string|null;parent_partner_id:number|null}|undefined;
 }
 export function setPartnerApplicationStatus(id: number, status: "approved" | "rejected") {
-  const existing = db.prepare("SELECT id FROM partner_applications WHERE id = ?").get(id) as { id: number } | undefined;
+  const existing = db.prepare("SELECT id,invited_by_code FROM partner_applications WHERE id = ?").get(id) as { id: number; invited_by_code:string|null } | undefined;
   if (!existing) return false;
   db.exec("BEGIN");
   try {
@@ -1207,7 +1224,14 @@ export function setPartnerApplicationStatus(id: number, status: "approved" | "re
       else {
         let code = "";
         do { code = crypto.randomBytes(5).toString("hex"); } while (db.prepare("SELECT 1 FROM partners WHERE code = ?").get(code));
-        db.prepare("INSERT INTO partners (application_id,created,code,status) VALUES (?,?,?,'active')").run(id, now(), code);
+        let parentPartnerId: number | null = null;
+        if (existing.invited_by_code) {
+          if (!partnerSubpartnerRate()) throw new UserError("Субпартнёрская программа выключена");
+          const sponsor = db.prepare("SELECT id,parent_partner_id FROM partners WHERE code=? AND status='active'").get(existing.invited_by_code) as {id:number;parent_partner_id:number|null}|undefined;
+          if (!sponsor || sponsor.parent_partner_id != null) throw new UserError("Пригласивший партнёр больше не может принимать субпартнёров");
+          parentPartnerId = sponsor.id;
+        }
+        db.prepare("INSERT INTO partners (application_id,created,code,status,parent_partner_id) VALUES (?,?,?,'active',?)").run(id, now(), code, parentPartnerId);
       }
     }
     if (status === "rejected") db.prepare("UPDATE partners SET status = 'disabled' WHERE application_id = ?").run(id);
@@ -1233,24 +1257,46 @@ export function recordPartnerCommission(companyId: number, paymentId: string, pa
   // Платёж, которым партнёр достигает порога, открывает повышенную ставку для следующих новых клиентов.
   const rate = renewal ? 5 : salesBefore >= 59870 ? 30 : salesBefore >= 29990 ? 25 : 20;
   const amount = Math.round(paymentAmount * rate / 100);
-  db.prepare("INSERT OR IGNORE INTO partner_commissions (partner_id,company_id,payment_id,payment_amount,rate,amount,created,status) VALUES (?,?,?,?,?,?,?,'available')")
-    .run(ref.partner_id, companyId, paymentId, paymentAmount, rate, amount, now());
+  const created = now();
+  const inserted = db.prepare("INSERT OR IGNORE INTO partner_commissions (partner_id,company_id,payment_id,payment_amount,rate,amount,created,status,kind) VALUES (?,?,?,?,?,?,?,'available','direct')")
+    .run(ref.partner_id, companyId, paymentId, paymentAmount, rate, amount, created);
+  if (Number(inserted.changes) > 0) {
+    const shareRate = partnerSubpartnerRate();
+    if (shareRate > 0) {
+      const child = db.prepare("SELECT parent_partner_id FROM partners WHERE id=? AND status='active'").get(ref.partner_id) as {parent_partner_id:number|null}|undefined;
+      if (child?.parent_partner_id) {
+        const bonus = Math.round(amount * shareRate / 100);
+        if (bonus > 0) {
+          const note = "Субпартнёрский бонус " + shareRate + "% от комиссии партнёра #" + ref.partner_id;
+          db.prepare("INSERT OR IGNORE INTO partner_commissions (partner_id,company_id,payment_id,payment_amount,rate,amount,created,status,note,kind) VALUES (?,?,?,0,?,?,?,'available',?,'subpartner')")
+            .run(child.parent_partner_id, companyId, "subpartner:" + paymentId + ":" + child.parent_partner_id, shareRate, bonus, created, note);
+        }
+      }
+    }
+  }
   return true;
 }
 export function listPartnerCommissions() {
   return db.prepare("SELECT c.*, p.code, a.name, a.email, a.telegram FROM partner_commissions c JOIN partners p ON p.id=c.partner_id JOIN partner_applications a ON a.id=p.application_id ORDER BY c.created DESC LIMIT 500").all();
 }
 export function partnerByCode(code: string) {
-  return db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.code=? AND p.status='active'").get(code) as { id:number; code:string; status:string; name:string; email:string; telegram:string } | undefined;
+  return db.prepare("SELECT p.id,p.code,p.status,p.parent_partner_id,a.name,a.email,a.telegram FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.code=? AND p.status='active'").get(code) as { id:number; code:string; status:string; parent_partner_id:number|null; name:string; email:string; telegram:string } | undefined;
 }
 export function partnerDashboard(code: string) {
   const p = partnerByCode(code); if (!p) return null;
-  const rows = db.prepare("SELECT payment_amount,rate,amount,created,status,paid_at,payout_ref FROM partner_commissions WHERE partner_id=? ORDER BY created DESC").all(p.id) as {payment_amount:number;rate:number;amount:number;created:number;status:string;paid_at:number|null;payout_ref:string|null}[];
+  const rows = db.prepare("SELECT company_id,payment_amount,rate,amount,created,status,paid_at,payout_ref,note,kind FROM partner_commissions WHERE partner_id=? ORDER BY created DESC").all(p.id) as {company_id:number;payment_amount:number;rate:number;amount:number;created:number;status:string;paid_at:number|null;payout_ref:string|null;note:string|null;kind:string}[];
   const payoutRequests = db.prepare("SELECT id,amount,created,status,processed_at,payout_ref,note FROM partner_payout_requests WHERE partner_id=? ORDER BY created DESC LIMIT 20").all(p.id);
-  const sales=rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.payment_amount,0);
+  const sales=rows.filter(x=>x.status!=='reversed'&&x.kind==='direct').reduce((s,x)=>s+x.payment_amount,0);
   const tierRate=sales>=59870?30:sales>=29990?25:20;
   const pendingRequest=payoutRequests.find((r:any)=>r.status==='pending')||null;
-  return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?29990:tierRate===25?59870:null, accrued:rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:rows.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:rows.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:rows.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, payoutRequests, pendingPayoutRequest:pendingRequest };
+  const subpartners=db.prepare(`SELECT p.id,p.created,p.status,a.name,a.email,a.telegram,
+    (SELECT COUNT(*) FROM company_referrals cr WHERE cr.partner_id=p.id) AS clients,
+    (SELECT COUNT(DISTINCT pc.company_id) FROM partner_commissions pc WHERE pc.partner_id=p.id AND pc.kind='direct' AND pc.status<>'reversed') AS paid_clients,
+    (SELECT COALESCE(SUM(pc.amount),0) FROM partner_commissions pc WHERE pc.partner_id=p.id AND pc.kind='direct' AND pc.status<>'reversed') AS commission
+    FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.parent_partner_id=? ORDER BY p.created DESC`).all(p.id);
+  const directClients=Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n);
+  const paidClients=Number((db.prepare("SELECT COUNT(DISTINCT cr.company_id) AS n FROM company_referrals cr JOIN partner_commissions pc ON pc.company_id=cr.company_id AND pc.partner_id=cr.partner_id AND pc.kind='direct' AND pc.status<>'reversed' WHERE cr.partner_id=?").get(p.id) as {n:number}).n);
+  return { partner:p, subpartnerProgram:{enabled:partnerSubpartnerRate()>0,rate:partnerSubpartnerRate(),canInvite:partnerSubpartnerRate()>0&&p.parent_partner_id==null}, subpartners, stats:{ clients:directClients, paidClients, subpartnerClients:subpartners.reduce((s:any,x:any)=>s+Number(x.clients||0),0), subpartnerCount:subpartners.length, subpartnerBonus:rows.filter(x=>x.kind==='subpartner'&&x.status!=='reversed').reduce((s,x)=>s+x.amount,0), sales, tierRate, nextTierAt:tierRate===20?29990:tierRate===25?59870:null, accrued:rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:rows.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:rows.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:rows.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, payoutRequests, pendingPayoutRequest:pendingRequest };
 }
 export function markPartnerPaid(id:number, payoutRef:string) {
   return db.prepare("UPDATE partner_commissions SET status='paid',paid_at=?,payout_ref=? WHERE id=? AND status='available'").run(now(), payoutRef.trim().slice(0,160), id).changes > 0;
