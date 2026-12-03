@@ -26,8 +26,20 @@ describe("retention policy", () => {
     const result = store.runRetentionSweep(now);
     expect(result).toMatchObject({ audio: 1, transcripts: 1, reports: 1, errors: 0 });
     expect(fs.existsSync(audio)).toBe(false);
-    const row = store.db.prepare("SELECT audio,transcript,findings FROM calls WHERE id=?").get(id);
-    expect(row).toEqual({ audio: null, transcript: null, findings: null });
+    const row = store.db.prepare("SELECT audio,transcript,findings,score,loss_at,rejected,model FROM calls WHERE id=?").get(id);
+    expect(row).toEqual({ audio: null, transcript: null, findings: null, score:null, loss_at:null, rejected:null, model:null });
+  });
+
+  it("reports missing audio references without exposing filenames and records metadata-only access", () => {
+    const id=store.createCall(company.company_id,company.id,company.id,"private synthetic name.mp3",5);
+    store.db.prepare("UPDATE calls SET audio='missing-synthetic.mp3' WHERE id=?").run(id);
+    const inventory=store.storageIntegrityInventory();
+    expect(inventory.missingReferences).toBe(1);
+    expect(JSON.stringify(inventory)).not.toContain("missing-synthetic");
+    store.logDataAccess(company.company_id,company.id,"call",id,"audio_stream","authorized");
+    const event=store.db.prepare("SELECT company_id,actor_id,object_type,object_id,action,outcome FROM data_access_events ORDER BY id DESC LIMIT 1").get();
+    expect(event).toEqual({company_id:company.company_id,actor_id:company.id,object_type:"call",object_id:id,action:"audio_stream",outcome:"authorized"});
+    expect(JSON.stringify(event)).not.toContain("private synthetic");
   });
 
   it("does not process legacy-held or legal-held records", () => {

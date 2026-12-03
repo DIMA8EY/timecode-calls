@@ -33,6 +33,21 @@ describe("резервная копия записей", () => {
       check.close();
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
+  it("отклоняет неполную копию и сохраняет последнюю полную за эту дату", () => {
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),"timecode-backup-missing-"));
+    try {
+      const data=path.join(root,"data"),backups=path.join(root,"backups"); fs.mkdirSync(path.join(data,"audio"),{recursive:true});
+      const db=new DatabaseSync(path.join(data,"moment.db")); db.exec("CREATE TABLE calls (audio TEXT); INSERT INTO calls VALUES ('lost.mp3')"); db.close();
+      const day=new Date().toISOString().slice(0,10),final=path.join(backups,`backup-${day}`); fs.mkdirSync(final,{recursive:true}); fs.writeFileSync(path.join(final,"marker"),"last-known-good");
+      const script=path.resolve("scripts/backup.mjs");
+      expect(()=>execFileSync(process.execPath,[script],{env:{...process.env,DATA_DIR:data,BACKUP_DIR:backups},timeout:30_000,stdio:"pipe"})).toThrow();
+      expect(fs.readFileSync(path.join(final,"marker"),"utf8")).toBe("last-known-good");
+      const partial=fs.readdirSync(backups).find(name=>name.startsWith("incomplete-"));
+      expect(partial).toBeTruthy();
+      expect(JSON.parse(fs.readFileSync(path.join(backups,partial!,"manifest.json"),"utf8"))).toMatchObject({complete:false,referenced:1,missingCount:1});
+      expect(fs.readdirSync(backups).some(name=>name.startsWith(".backup-")&&name.endsWith(".tmp"))).toBe(false);
+    } finally { fs.rmSync(root,{recursive:true,force:true}); }
+  });
   it("uploads a client-side-encrypted backup and verifies object size and hash", async()=>{
     const root=fs.mkdtempSync(path.join(os.tmpdir(),"timecode-remote-backup-"));
     const prior=Object.fromEntries(["REMOTE_BACKUP_ENDPOINT","REMOTE_BACKUP_BUCKET","REMOTE_BACKUP_REGION","REMOTE_BACKUP_ACCESS_KEY","REMOTE_BACKUP_SECRET_KEY","REMOTE_BACKUP_ENCRYPTION_KEY","REMOTE_BACKUP_ALLOW_HTTP"].map(k=>[k,process.env[k]]));

@@ -634,13 +634,28 @@ export const MIGRATIONS: string[][] = [
     "ALTER TABLE companies ADD COLUMN retention_export_until INTEGER",
     `UPDATE companies SET retention_export_until=${Date.now()+EXPORT_GRACE_MS} WHERE plan_until IS NOT NULL AND plan_until <= ${Date.now()}`,
   ],
+  [ // 18: журнал доступа к данным и проверки целостности аудиохранилища
+    `CREATE TABLE IF NOT EXISTS data_access_events (
+      id INTEGER PRIMARY KEY, created INTEGER NOT NULL, company_id INTEGER NOT NULL,
+      actor_id INTEGER NOT NULL, object_type TEXT NOT NULL, object_id INTEGER,
+      action TEXT NOT NULL, outcome TEXT NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS data_access_events_company_created ON data_access_events(company_id,created)",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
   while (v < MIGRATIONS.length) {
     db.exec("BEGIN IMMEDIATE");
     try {
-      for (const sql of MIGRATIONS[v]!) db.exec(sql);
+      for (const sql of MIGRATIONS[v]!) {
+        try { db.exec(sql); }
+        catch (e) {
+          // A legacy schema may already contain an idempotently-added column before its user_version was recorded.
+          if (/^ALTER TABLE \w+ ADD COLUMN \w+/i.test(sql) && String(e).includes("duplicate column name")) continue;
+          throw e;
+        }
+      }
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec("COMMIT");
     } catch (e) { db.exec("ROLLBACK"); throw e; }
@@ -675,6 +690,38 @@ for (const ddl of [
 export const audioDir = path.join(dir, "audio");
 fs.mkdirSync(audioDir, { recursive: true });
 export const audioFile = (name: string) => path.join(audioDir, path.basename(name));
+type DeletionTombstone={version:1;entity:"call"|"training";entityId:number;companyId:number;created:number;scope:"all"|"audio"|"transcript"|"analysis"|"result";at:number};
+const deletionLedger=path.resolve(process.env.DELETION_LEDGER_PATH||path.join(dir,"deletion-ledger.jsonl"));
+function appendDeletionTombstone(t:DeletionTombstone) {
+  fs.mkdirSync(path.dirname(deletionLedger),{recursive:true,mode:0o700});
+  const fd=fs.openSync(deletionLedger,"a",0o600);
+  try { fs.writeSync(fd,JSON.stringify(t)+"\n"); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+export function replayDeletionTombstones() {
+  if(!fs.existsSync(deletionLedger)) return;
+  const content=fs.readFileSync(deletionLedger,"utf8");
+  for(const line of content.split(/\r?\n/)) {
+    if(!line) continue;
+    const t=JSON.parse(line) as DeletionTombstone;
+    if(t.version!==1||!Number.isInteger(t.entityId)||!Number.isInteger(t.companyId)||!Number.isFinite(t.created)||!Number.isFinite(t.at)) throw new Error("Некорректная запись журнала запретов удаления");
+    if(t.entity==="call") {
+      const row=db.prepare("SELECT audio FROM calls WHERE id=? AND company_id=? AND created=?").get(t.entityId,t.companyId,t.created) as {audio:string|null}|undefined;
+      if(!row) continue;
+      if(t.scope==="all") { if(row.audio) fs.rmSync(audioFile(row.audio),{force:true}); db.prepare("DELETE FROM calls WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created); }
+      else if(t.scope==="audio") { if(row.audio) fs.rmSync(audioFile(row.audio),{force:true}); db.prepare("UPDATE calls SET audio=NULL,audio_created_at=NULL WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created); }
+      else if(t.scope==="transcript") db.prepare("UPDATE calls SET transcript=NULL,transcript_created_at=NULL WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created);
+      else if(t.scope==="analysis") db.prepare("UPDATE calls SET findings=NULL,findings_created_at=NULL,score=NULL,loss_at=NULL,rejected=NULL,model=NULL WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created);
+    } else if(t.entity==="training") {
+      const row=db.prepare("SELECT 1 FROM trainings WHERE id=? AND company_id=? AND created=?").get(t.entityId,t.companyId,t.created);
+      if(!row) continue;
+      if(t.scope==="all") db.prepare("DELETE FROM trainings WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created);
+      else if(t.scope==="transcript") db.prepare("UPDATE trainings SET transcript=NULL,transcript_created_at=NULL WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created);
+      else if(t.scope==="result") db.prepare("UPDATE trainings SET findings=NULL,score=NULL,model=NULL,findings_created_at=NULL WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created);
+    }
+  }
+}
+// Reapply durable deletion instructions before the HTTP server can expose restored database contents.
+replayDeletionTombstones();
 function audioAvailable(name: string | null): boolean {
   if (!name) return false;
   try { return fs.statSync(audioFile(name)).isFile(); } catch { return false; }
@@ -756,10 +803,42 @@ export function retryCall(user: User, id: number): { file: string; filename: str
 }
 export function deleteCall(user: User, id: number): boolean {
   if (user.role === "mgr") return false;
-  const a = db.prepare("SELECT audio FROM calls WHERE id = ? AND company_id = ?").get(id, user.company_id) as { audio: string | null } | undefined;
+  const a = db.prepare("SELECT audio,created FROM calls WHERE id = ? AND company_id = ?").get(id, user.company_id) as { audio: string | null;created:number } | undefined;
+  if (!a) return false;
+  appendDeletionTombstone({version:1,entity:"call",entityId:id,companyId:user.company_id,created:a.created,scope:"all",at:now()});
+  if (a.audio) {
+    try { fs.rmSync(audioFile(a.audio), { force: true }); }
+    catch {
+      logDataAccess(user.company_id,user.id,"call",id,"delete","audio_delete_error");
+      throw new UserError("Не удалось удалить аудиофайл; запись оставлена без изменений. Повторите попытку или обратитесь в поддержку.");
+    }
+  }
   const ok = Number(db.prepare("DELETE FROM calls WHERE id = ? AND company_id = ?").run(id, user.company_id).changes) > 0;
-  if (ok && a?.audio) { try { fs.rmSync(audioFile(a.audio), { force: true }); } catch { /* файла уже нет */ } }
+  logDataAccess(user.company_id,user.id,"call",id,"delete",ok?"deleted":"record_missing");
   return ok;
+}
+
+/** Метаданные доступа без имён файлов, контактов, транскрипций или содержимого аудио. */
+export function logDataAccess(companyId:number,actorId:number,objectType:string,objectId:number|null,action:string,outcome:string) {
+  db.prepare("INSERT INTO data_access_events(created,company_id,actor_id,object_type,object_id,action,outcome) VALUES(?,?,?,?,?,?,?)")
+    .run(now(),companyId,actorId,objectType,objectId,action,outcome);
+}
+
+/** Только счётчики для закрытого технического контроля; без идентификаторов звонков и имён файлов. */
+export function storageIntegrityInventory() {
+  const companies = db.prepare(`SELECT co.id company_id,
+    COUNT(c.id) call_rows,
+    SUM(CASE WHEN c.audio IS NOT NULL THEN 1 ELSE 0 END) audio_references,
+    SUM(CASE WHEN c.retention_legacy_hold=1 THEN 1 ELSE 0 END) legacy_held_rows,
+    SUM(CASE WHEN c.legal_hold=1 THEN 1 ELSE 0 END) legal_held_rows
+    FROM companies co LEFT JOIN calls c ON c.company_id=co.id GROUP BY co.id ORDER BY co.id`).all() as Array<Record<string,unknown>>;
+  const referenced = new Set((db.prepare("SELECT audio FROM calls WHERE audio IS NOT NULL").all() as {audio:string}[]).map(r=>path.basename(r.audio)));
+  let audioFiles=0, orphanFiles=0;
+  try { for(const name of fs.readdirSync(audioDir)) { const p=audioFile(name); if(!fs.statSync(p).isFile()) continue; audioFiles++; if(!referenced.has(path.basename(name))) orphanFiles++; } } catch { /* route will expose an unavailable flag */ }
+  let missingReferences=0;
+  const refs=db.prepare("SELECT audio FROM calls WHERE audio IS NOT NULL").all() as {audio:string}[];
+  for(const r of refs) if(!audioAvailable(r.audio)) missingReferences++;
+  return { generatedAt:now(), audioFiles, orphanFiles, references:refs.length, missingReferences, companies };
 }
 
 /** Execute only against records created after policy rollout or explicitly approved legacy inventory. */
@@ -769,11 +848,12 @@ export function runRetentionSweep(at = now()) {
   const cutoffTranscript = at - 365 * 86400000;
   const cutoffTrainingText = at - 30 * 86400000;
   const cutoffTrainingResult = at - 365 * 86400000;
-  const calls = db.prepare(`SELECT id,company_id,audio,transcript,findings,audio_created_at,transcript_created_at,findings_created_at
-    FROM calls WHERE retention_legacy_hold=0 AND legal_hold=0`).all() as Array<{id:number;company_id:number;audio:string|null;transcript:string|null;findings:string|null;audio_created_at:number|null;transcript_created_at:number|null;findings_created_at:number|null}>;
+  const calls = db.prepare(`SELECT id,company_id,created,audio,transcript,findings,audio_created_at,transcript_created_at,findings_created_at
+    FROM calls WHERE retention_legacy_hold=0 AND legal_hold=0`).all() as Array<{id:number;company_id:number;created:number;audio:string|null;transcript:string|null;findings:string|null;audio_created_at:number|null;transcript_created_at:number|null;findings_created_at:number|null}>;
   for (const c of calls) {
     if (c.audio && c.audio_created_at != null && c.audio_created_at <= cutoffAudio) {
       try {
+        appendDeletionTombstone({version:1,entity:"call",entityId:c.id,companyId:c.company_id,created:c.created,scope:"audio",at});
         let missing = false;
         try { fs.rmSync(audioFile(c.audio), { force: false }); }
         catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") missing = true; else throw e; }
@@ -786,25 +866,29 @@ export function runRetentionSweep(at = now()) {
       }
     }
     if (c.transcript && c.transcript_created_at != null && c.transcript_created_at <= cutoffTranscript) {
+      appendDeletionTombstone({version:1,entity:"call",entityId:c.id,companyId:c.company_id,created:c.created,scope:"transcript",at});
       db.prepare("UPDATE calls SET transcript=NULL,transcript_created_at=NULL WHERE id=? AND company_id=?").run(c.id,c.company_id);
       db.prepare("INSERT INTO retention_events(entity_type,entity_id,company_id,data_kind,action,created_at,result) VALUES('call',?,?, 'transcript','delete',?,'deleted')").run(c.id,c.company_id,at);
       counts.transcripts++;
     }
     if (c.findings && c.findings_created_at != null && c.findings_created_at <= cutoffTranscript) {
-      db.prepare("UPDATE calls SET findings=NULL,findings_created_at=NULL WHERE id=? AND company_id=?").run(c.id,c.company_id);
+      appendDeletionTombstone({version:1,entity:"call",entityId:c.id,companyId:c.company_id,created:c.created,scope:"analysis",at});
+      db.prepare("UPDATE calls SET findings=NULL,findings_created_at=NULL,score=NULL,loss_at=NULL,rejected=NULL,model=NULL WHERE id=? AND company_id=?").run(c.id,c.company_id);
       db.prepare("INSERT INTO retention_events(entity_type,entity_id,company_id,data_kind,action,created_at,result) VALUES('call',?,?, 'analysis','delete',?,'deleted')").run(c.id,c.company_id,at);
       counts.reports++;
     }
   }
-  const trainings = db.prepare(`SELECT id,company_id,transcript,findings,transcript_created_at,findings_created_at
-    FROM trainings WHERE retention_legacy_hold=0 AND legal_hold=0`).all() as Array<{id:number;company_id:number;transcript:string|null;findings:string|null;transcript_created_at:number|null;findings_created_at:number|null}>;
+  const trainings = db.prepare(`SELECT id,company_id,created,transcript,findings,transcript_created_at,findings_created_at
+    FROM trainings WHERE retention_legacy_hold=0 AND legal_hold=0`).all() as Array<{id:number;company_id:number;created:number;transcript:string|null;findings:string|null;transcript_created_at:number|null;findings_created_at:number|null}>;
   for (const t of trainings) {
     if (t.transcript && t.transcript_created_at != null && t.transcript_created_at <= cutoffTrainingText) {
+      appendDeletionTombstone({version:1,entity:"training",entityId:t.id,companyId:t.company_id,created:t.created,scope:"transcript",at});
       db.prepare("UPDATE trainings SET transcript=NULL,transcript_created_at=NULL WHERE id=? AND company_id=?").run(t.id,t.company_id);
       db.prepare("INSERT INTO retention_events(entity_type,entity_id,company_id,data_kind,action,created_at,result) VALUES('training',?,?, 'transcript','delete',?,'deleted')").run(t.id,t.company_id,at);
       counts.trainingTranscripts++;
     }
     if (t.findings && t.findings_created_at != null && t.findings_created_at <= cutoffTrainingResult) {
+      appendDeletionTombstone({version:1,entity:"training",entityId:t.id,companyId:t.company_id,created:t.created,scope:"result",at});
       db.prepare("UPDATE trainings SET findings=NULL,score=NULL,model=NULL,findings_created_at=NULL WHERE id=? AND company_id=?").run(t.id,t.company_id);
       db.prepare("INSERT INTO retention_events(entity_type,entity_id,company_id,data_kind,action,created_at,result) VALUES('training',?,?, 'result','delete',?,'deleted')").run(t.id,t.company_id,at);
       counts.trainingResults++;

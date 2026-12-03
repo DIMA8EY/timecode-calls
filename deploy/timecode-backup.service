@@ -6,5 +6,6 @@ Type=oneshot
 WorkingDirectory=/opt/timecode/engine
 EnvironmentFile=-/etc/timecode-backup.env
 Environment=DATA_DIR=/var/lib/timecode
+Environment=DELETION_LEDGER_PATH=/var/lib/timecode-control/deletion-ledger.jsonl
 Environment=BACKUP_DIR=/var/backups/timecode
 ExecStart=/usr/bin/npm run backup

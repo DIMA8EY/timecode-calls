@@ -33,10 +33,16 @@ const WEB = path.resolve(here, "../../web");
 const DEMO = path.resolve(here, "../../demo");
 const PORT = Number(process.env.PORT || 3000);
 // Automated retention runs on new-policy data only. Pre-existing rows remain on hold until inventory approval.
-const retentionTimer = setInterval(() => {
-  try { const result = store.runRetentionSweep(); if (result.errors) console.error("retention sweep had failures", result.errors); }
-  catch { console.error("retention sweep failed"); }
-}, 24 * 60 * 60 * 1000);
+function runDailyMaintenance() {
+  try {
+    const result = store.runRetentionSweep();
+    if (result.errors) console.error("retention sweep had failures", result.errors);
+    const integrity=store.storageIntegrityInventory();
+    if(integrity.missingReferences||integrity.orphanFiles) console.error("audio storage integrity mismatch",{missingReferences:integrity.missingReferences,orphanFiles:integrity.orphanFiles,references:integrity.references,audioFiles:integrity.audioFiles});
+  } catch { console.error("daily maintenance failed"); }
+}
+runDailyMaintenance();
+const retentionTimer = setInterval(runDailyMaintenance, 24 * 60 * 60 * 1000);
 retentionTimer.unref();
 const MAX = 500 * 1048576;
 const bitrixSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: crmConnectors.BitrixSyncProgress; result?: crmConnectors.BitrixSyncProgress; error?: string; updated: number }>();
@@ -754,6 +760,10 @@ const server = http.createServer(async (req, res) => {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
       return send(res, 200, { ...store.adminData(), partnerApplications: store.listPartnerApplications(), partnerCommissions: store.listPartnerCommissions(), partnerPayoutRequests: store.listPartnerPayoutRequests() });
     }
+    if (req.method === "GET" && url === "/api/admin/storage-integrity") {
+      if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
+      return send(res, 200, store.storageIntegrityInventory());
+    }
     if (req.method === "POST" && url === "/api/admin/partners/status") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
       const b = await json<{ id?: unknown; status?: unknown }>(req);
@@ -936,6 +946,7 @@ const server = http.createServer(async (req, res) => {
     if (callAudio && req.method === "GET") {
       const a = store.audioOf(user, Number(callAudio[1]));
       if (!a) throw new HttpError(404, "Аудиофайл недоступен или звонок удалён");
+      store.logDataAccess(user.company_id,user.id,"call",Number(callAudio[1]),new URL(req.url ?? "", "http://x").searchParams.get("download") === "1" ? "audio_download" : "audio_stream","authorized");
       return serveAudio(req, res, a, new URL(req.url ?? "", "http://x").searchParams.get("download") === "1");
     }
     const callManager = url.match(/^\/api\/calls\/(\d+)\/manager$/);
