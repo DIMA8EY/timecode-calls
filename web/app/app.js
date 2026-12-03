@@ -2170,6 +2170,22 @@
         kpi("Звонки", String(d.totalCalls), ""),
         kpi("Заявки", String(d.leads.length), "")
       ]));
+      api("/api/admin/storage-integrity").then(function (inv) {
+        var rows=inv.items||[];
+        var table=h("table",{style:"min-width:920px"},[
+          h("thead",{},[h("tr",{},["Компания ID","Тип","ID объекта","Создан","Аудио","Транскрипция","Результат","Legacy hold","Legal hold"].map(function(t){return h("th",{},[t]);}))]),
+          h("tbody",{},rows.map(function(x){return h("tr",{},[
+            h("td",{class:"mono"},[String(x.company_id)]),h("td",{},[x.entity_type==="call"?"Звонок":"Тренажёр"]),h("td",{class:"mono"},[String(x.entity_id)]),
+            h("td",{},[when(x.created)]),h("td",{},[x.entity_type!=="call"?"не хранится":x.audio_exists?"есть":"отсутствует"]),
+            h("td",{},[x.transcript_present?"есть":"нет"]),h("td",{},[x.result_present?"есть":"нет"]),h("td",{},[x.legacy_hold?"да":"нет"]),h("td",{},[x.legal_hold?"да":"нет"])
+          ]);}))
+        ]);
+        box.insertBefore(h("div",{class:"card p"},[
+          h("b",{},["Инвентаризация хранения — только метаданные"]),
+          h("p",{class:"sub2"},["Ссылок на аудио: "+inv.references+"; файлов отсутствует: "+inv.missingReferences+"; осиротевших файлов: "+inv.orphanFiles+". Показаны "+rows.length+" из "+inv.totalObjects+" объектов. Этот экран ничего не удаляет."]),
+          h("div",{class:"tw"},[table])
+        ]),box.children[1]||null);
+      }).catch(function () {});
       box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Компании"]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
         h("thead", {}, [h("tr", {}, ["ID", "Название", "Почта владельца", "Тариф", "Сумма", "Лимит минут", "Потрачено минут", "Осталось минут", "Дата", "Польз.", "Звонки", "Готовых"].map(function (t) { return h("th", {}, [t]); }))]),

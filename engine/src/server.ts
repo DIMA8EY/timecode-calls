@@ -762,7 +762,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url === "/api/admin/storage-integrity") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
-      return send(res, 200, store.storageIntegrityInventory());
+      const p=new URL(req.url??"","http://x").searchParams;
+      const offset=Math.max(0,Number(p.get("offset"))||0),limit=Math.min(100,Math.max(1,Number(p.get("limit"))||100));
+      return send(res, 200, store.storageIntegrityInventory(offset,limit));
     }
     if (req.method === "POST" && url === "/api/admin/partners/status") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");

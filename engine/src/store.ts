@@ -827,7 +827,7 @@ export function logDataAccess(companyId:number,actorId:number,objectType:string,
 }
 
 /** Только счётчики для закрытого технического контроля; без идентификаторов звонков и имён файлов. */
-export function storageIntegrityInventory() {
+export function storageIntegrityInventory(offset=0,limit=100) {
   const companies = db.prepare(`SELECT co.id company_id,
     COUNT(c.id) call_rows,
     SUM(CASE WHEN c.audio IS NOT NULL THEN 1 ELSE 0 END) audio_references,
@@ -840,7 +840,24 @@ export function storageIntegrityInventory() {
   let missingReferences=0;
   const refs=db.prepare("SELECT audio FROM calls WHERE audio IS NOT NULL").all() as {audio:string}[];
   for(const r of refs) if(!audioAvailable(r.audio)) missingReferences++;
-  return { generatedAt:now(), audioFiles, orphanFiles, references:refs.length, missingReferences, companies };
+  const totalObjects=Number((db.prepare("SELECT (SELECT COUNT(*) FROM calls)+(SELECT COUNT(*) FROM trainings) n").get() as {n:number}).n);
+  const items=db.prepare(`SELECT entity_type,entity_id,company_id,created,source,audio_ref,audio_exists,
+      transcript_present,transcript_created_at,result_present,result_created_at,legacy_hold,legal_hold
+    FROM (
+      SELECT 'call' entity_type,c.id entity_id,c.company_id,c.created,COALESCE(c.crm_source,'upload') source,
+        c.audio audio_ref,CASE WHEN c.audio IS NOT NULL THEN 1 ELSE 0 END audio_exists,
+        CASE WHEN c.transcript IS NOT NULL THEN 1 ELSE 0 END transcript_present,c.transcript_created_at,
+        CASE WHEN c.findings IS NOT NULL THEN 1 ELSE 0 END result_present,c.findings_created_at result_created_at,
+        c.retention_legacy_hold legacy_hold,c.legal_hold
+      FROM calls c
+      UNION ALL
+      SELECT 'training',t.id,t.company_id,t.created,'trainer',NULL,0,
+        CASE WHEN t.transcript IS NOT NULL THEN 1 ELSE 0 END,t.transcript_created_at,
+        CASE WHEN t.findings IS NOT NULL THEN 1 ELSE 0 END,t.findings_created_at,t.retention_legacy_hold,t.legal_hold
+      FROM trainings t
+    ) ORDER BY created DESC,entity_type,entity_id LIMIT ? OFFSET ?`).all(Math.min(100,Math.max(1,limit|0)),Math.max(0,offset|0)) as Array<Record<string,unknown>>;
+  for(const item of items) { item.audio_exists=item.audio_ref!=null&&audioAvailable(String(item.audio_ref))?1:0; delete item.audio_ref; }
+  return { generatedAt:now(), audioFiles, orphanFiles, references:refs.length, missingReferences, totalObjects, offset:Math.max(0,offset|0), limit:Math.min(100,Math.max(1,limit|0)), companies, items };
 }
 
 /** Execute only against records created after policy rollout or explicitly approved legacy inventory. */
