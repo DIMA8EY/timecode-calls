@@ -799,7 +799,7 @@ const server = http.createServer(async (req, res) => {
       const b = await json<{ plan?: unknown }>(req);
       try {
         const c = await createCheckout(user, String(b.plan || ""), `${siteUrl(req)}/app/?paid=1`);
-        return send(res, 200, { url: c.url });
+        return send(res, 200, { url: c.url, paymentId: c.id });
       } catch (e) { throw new HttpError(400, userMsg(e, "Не удалось создать платёж. Попробуйте позже.")); }
     }
     if (req.method === "POST" && url === "/api/admin/plan") {

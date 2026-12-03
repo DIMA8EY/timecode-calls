@@ -124,20 +124,83 @@
 
   /* ===================== запуск ===================== */
   function boot() {
+    var paidReturn = new URLSearchParams(location.search).get("paid") === "1";
+    var returnedPaymentId = null;
+    if (paidReturn) {
+      try { returnedPaymentId = localStorage.getItem("timecode_checkout_payment"); } catch (e) {}
+    }
     api("/api/me").then(function (d) {
       me = d.user; info = d;
       return api("/api/rubric");
     }).then(function (r) {
       RUBRIC = r.rubric;
+      if (paidReturn) history.replaceState(null, "", location.pathname);
       $("#auth").hidden = true; $("#app").classList.add("on");
       $("#acctName").textContent = me.name;
       $("#acctRole").textContent = ROLE_NAME[me.role] + " · " + info.company;
-      go("dash");
-      if (sessionStorage.getItem("timecode_start_tour") === "1") {
+      if (paidReturn && me.role === "owner") showPaymentResult(returnedPaymentId);
+      else go("dash");
+      if (!paidReturn && sessionStorage.getItem("timecode_start_tour") === "1") {
         sessionStorage.removeItem("timecode_start_tour");
         setTimeout(startTour, 400);
       }
     }).catch(function (e) { if (e.code === 401) showAuth("login"); else showAuth("login", "Сервер недоступен: " + e.message); });
+  }
+  function showPaymentResult(paymentId) {
+    var screens = $("#screens");
+    buildNav(); addQuota();
+    $("#ttl").textContent = "Оплата";
+    screens.innerHTML = "";
+
+    function render(data) {
+      screens.innerHTML = "";
+      var payments = data.payments || [];
+      var payment = paymentId
+        ? payments.find(function (p) { return p.id === paymentId; }) || null
+        : payments.find(function (p) { return Number(p.created) > Date.now() - 24 * 60 * 60 * 1000; }) || null;
+      var status = payment ? payment.status : "unknown";
+      var success = status === "paid", pending = status === "pending", retryable = pending || !!data.error;
+      var plan = payment && (data.plans || []).find(function (p) { return p.id === payment.plan; });
+      var title = success ? "Оплата прошла!" : pending ? "Платёж проверяется" : data.error ? "Проверяем платёж" : status === "canceled" ? "Платёж не завершён" : status === "mismatch" ? "Не удалось подтвердить оплату" : "Пока не нашли платёж";
+      var description = success
+        ? "Тариф подключён. Теперь можно спокойно разбирать звонки, видеть качество разговоров и помогать команде увереннее двигаться к своим целям."
+        : pending ? "ЮKassa ещё подтверждает операцию. Мы не будем отмечать тариф оплаченным, пока не получим подтверждение. Обновите статус через несколько секунд."
+        : data.error ? "Не получилось получить актуальный статус прямо сейчас. Попробуйте проверить ещё раз через несколько секунд."
+        : status === "canceled" ? "Оплата была отменена или не завершилась. Вы можете вернуться к тарифам и попробовать ещё раз."
+        : status === "mismatch" ? "Статус или сумма платежа не совпали с заказом. Напишите в поддержку — поможем разобраться."
+        : "Не удалось найти заказ для этой попытки оплаты. Откройте тарифы или обратитесь в поддержку, если деньги уже списаны.";
+      var details = payment ? h("div", { class: "payment-result-details" }, [
+        h("div", {}, [h("span", {}, ["Тариф"]), h("b", {}, [plan ? plan.name : payment.plan])]),
+        h("div", {}, [h("span", {}, ["Сумма"]), h("b", {}, [Number(payment.amount).toLocaleString("ru-RU") + " ₽"])]),
+        success && plan ? h("div", {}, [h("span", {}, ["Включено"]), h("b", {}, [plan.minutes.toLocaleString("ru-RU") + " минут анализа в месяц"])]): null
+      ]) : null;
+      var support = info.support && info.support.email
+        ? h("a", { href: "mailto:" + info.support.email }, [info.support.email])
+        : h("button", { class: "lnk", type: "button", onclick: function () { $("#support").click(); } }, ["Свяжитесь с поддержкой"]);
+      var actions = [success
+        ? h("button", { class: "btn", type: "button", onclick: function () { go("dash"); } }, ["Перейти в кабинет"])
+        : retryable ? h("button", { class: "btn", type: "button", onclick: function () { showPaymentResult(paymentId); } }, ["Проверить ещё раз"])
+        : h("button", { class: "btn", type: "button", onclick: function () { go("plans"); } }, ["Вернуться к тарифам"])];
+      if (success) actions.push(h("button", { class: "btn ghost", type: "button", onclick: function () { go("calls"); } }, ["Открыть звонки"]));
+      var card = h("section", { class: "payment-result-card" }, [
+        h("div", { class: "payment-result-icon " + (success ? "success" : pending ? "pending" : "attention") }, [success ? "✓" : pending ? "…" : "!"]),
+        h("p", { class: "payment-result-kicker" }, [success ? "ВСЁ ГОТОВО" : pending ? "ПОДТВЕРЖДЕНИЕ ОПЛАТЫ" : "СТАТУС ПЛАТЕЖА"]),
+        h("h1", {}, [title]),
+        h("p", { class: "payment-result-copy" }, [description]), details,
+        success ? h("p", { class: "payment-result-wish" }, ["Желаем вам сильной команды, качественных разговоров и новых достижений!"]) : null,
+        h("div", { class: "payment-result-actions" }, actions),
+        h("p", { class: "payment-result-support" }, ["Нужна помощь? ", support])
+      ]);
+      screens.appendChild(h("div", { class: "payment-result-wrap" }, [card]));
+      if (success || status === "canceled" || status === "mismatch") {
+        try { localStorage.removeItem("timecode_checkout_payment"); } catch (e) {}
+      }
+      if (success) {
+        info.plan = data.plan;
+        try { if (localStorage.getItem("timecode_tracked_payment") !== payment.id) { localStorage.setItem("timecode_tracked_payment", payment.id); track("payment"); } } catch (e) {}
+      }
+    }
+    api("/api/billing/status").then(render).catch(function () { render({ payments: [], plans: [], error: true }); });
   }
   $("#toSettings").addEventListener("click", function () { if (me) go("settings"); });
   $("#out").addEventListener("click", function () {
@@ -1991,16 +2054,6 @@
     var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
     r.appendChild(box);
 
-    // handle ?paid=1 return from payment provider
-    var sp = new URLSearchParams(location.search);
-    if (sp.get("paid") === "1") {
-      history.replaceState(null, "", location.pathname + "#plans");
-      api("/api/billing/status").then(function (d) {
-        info.plan = d.plan;
-        if ((d.payments || []).some(function (p) { return p.status === "paid"; })) track("payment");
-      }).catch(function () {});
-    }
-
     api("/api/billing/status").then(function (d) {
       box.innerHTML = "";
       var plan = d.plan || {}, plans = d.plans || [], configured = !!d.configured;
@@ -2028,6 +2081,7 @@
           if (p.id !== (plan.id || "")) btn.addEventListener("click", function () {
             btn.disabled = true;
             jpost("/api/billing/checkout", { plan: p.id }).then(function (r2) {
+              try { if (r2.paymentId) localStorage.setItem("timecode_checkout_payment", r2.paymentId); } catch (e) {}
               location.href = r2.url;
             }).catch(function (e) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = e.message; btn.disabled = false; });
           });
