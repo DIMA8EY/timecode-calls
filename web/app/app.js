@@ -303,6 +303,24 @@
     } }, ["×"]);
     return h("div", { class: "payment-notice" }, [h("span", {}, ["Платёж за тариф «" + p.planName + "» ожидает оплаты. Завершите оплату, чтобы подключить тариф."]), resume ? h("a", { class: "btn sm", href: p.confirmationUrl, target: "_blank", rel: "noopener noreferrer" }, ["Продолжить оплату"]) : h("button", { class: "btn sm", type: "button", onclick: function () { go("plans"); } }, ["Тарифы"]), close]);
   }
+  function refreshPaymentNotice() {
+    if (!me || document.visibilityState === "hidden") return;
+    api("/api/me").then(function (d) {
+      if (!me || !d.user || d.user.id !== me.id) return;
+      me = d.user; info = d;
+      addQuota();
+      var screens = $("#screens"); if (!screens) return;
+      var existing = screens.querySelector(".payment-notice");
+      if (existing) existing.remove();
+      var notice = paymentNotice();
+      if (notice) screens.insertBefore(notice, screens.firstChild);
+    }).catch(function () {});
+  }
+  // При возврате из платёжной формы (в том числе из BFCache) актуализируем
+  // статус оплаты без перезагрузки кабинета.
+  window.addEventListener("pageshow", refreshPaymentNotice);
+  window.addEventListener("focus", refreshPaymentNotice);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) refreshPaymentNotice(); });
   function verifyBanner() {
     var msg = h("span", { class: "sub2" }, ["Мы отправили письмо со ссылкой на " + me.email + ". Пока почта не подтверждена, загрузка звонков недоступна."]);
     var btn = h("button", { class: "btn ghost", type: "button" }, ["Отправить письмо ещё раз"]);

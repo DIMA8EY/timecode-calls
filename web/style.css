@@ -504,12 +504,12 @@ textarea.inp { resize: vertical; font: inherit; }
 .quota-card.low { border-color: var(--acc); }
 .trial-notice, .payment-notice { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:0 0 14px; padding:13px 16px; border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); }
 .trial-notice { border-color:var(--nav-line); }
-.payment-notice { border-color:var(--acc); background:color-mix(in srgb, var(--acc) 8%, var(--card)); }
-.payment-notice > span { margin-right:auto; }
-.payment-notice .btn { text-decoration:none; white-space:nowrap; }
-.payment-notice-close { flex:0 0 auto; display:grid; place-items:center; width:32px; height:32px; padding:0; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--ink2); font:inherit; font-size:22px; line-height:1; cursor:pointer; }
+.payment-notice { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; justify-content:initial; gap:10px 12px; border-color:var(--acc); background:color-mix(in srgb, var(--acc) 8%, var(--card)); }
+.payment-notice > span { grid-column:1; min-width:0; overflow-wrap:anywhere; }
+.payment-notice .btn { grid-column:1; justify-self:start; text-decoration:none; white-space:nowrap; }
+.payment-notice-close { grid-column:2; grid-row:1; align-self:start; flex:0 0 auto; display:grid; place-items:center; width:32px; height:32px; padding:0; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--ink2); font:inherit; font-size:22px; line-height:1; cursor:pointer; }
 .payment-notice-close:hover { border-color:var(--acc); color:var(--ink); }
-@media(max-width:560px){.trial-notice,.payment-notice{align-items:flex-start}.trial-notice .lnk,.payment-notice .btn{margin-left:auto}}
+@media(max-width:560px){.trial-notice{align-items:flex-start}.trial-notice .lnk{margin-left:auto}.payment-notice{grid-template-columns:minmax(0,1fr) 32px;padding:12px}.payment-notice .btn{max-width:100%;white-space:normal}}
 
 /* На узком экране горизонтальная прокрутка меню не должна растягивать кнопки
    на высоту основной строки grid. Блок аккаунта остаётся читаемым отдельно. */
