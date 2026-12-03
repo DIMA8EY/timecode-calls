@@ -570,7 +570,7 @@ export function migrate(): number {
 }
 
 /* ---------- записи звонков ---------- */
-// Аудио лежит в каталоге данных на сервере, доступ только через кабинет по правам роли. Срок хранения ограничен, см. purgeAudio.
+// Аудио лежит в каталоге данных на сервере, доступ только через кабинет по правам роли.
 for (const ddl of [
   "ALTER TABLE calls ADD COLUMN audio TEXT",
   "ALTER TABLE calls ADD COLUMN kind TEXT",      // talk | no_contact: до ЛПР не дозвонились, в статистику не идёт
@@ -582,7 +582,6 @@ for (const ddl of [
 migrate();
 export const audioDir = path.join(dir, "audio");
 fs.mkdirSync(audioDir, { recursive: true });
-export const AUDIO_DAYS = Math.max(1, Number(process.env.AUDIO_RETENTION_DAYS) || 30);
 export const audioFile = (name: string) => path.join(audioDir, path.basename(name));
 function audioAvailable(name: string | null): boolean {
   if (!name) return false;
@@ -596,15 +595,6 @@ export function audioOf(user: User, id: number): { file: string; name: string; f
   if (user.role === "mgr" && row.manager_id !== user.id) return null;
   const file = audioFile(row.audio);
   return audioAvailable(row.audio) ? { file, name: row.audio, filename: row.filename } : null;
-}
-/** Удаляет записи старше срока хранения. Текст разговора и оценка остаются. */
-export function purgeAudio(days = AUDIO_DAYS): number {
-  const rows = db.prepare("SELECT id, audio FROM calls WHERE audio IS NOT NULL AND created < ?").all(now() - days * 24 * 3600 * 1000) as { id: number; audio: string }[];
-  for (const r of rows) {
-    try { fs.rmSync(audioFile(r.audio), { force: true }); } catch { /* файла уже нет */ }
-    db.prepare("UPDATE calls SET audio = NULL WHERE id = ?").run(r.id);
-  }
-  return rows.length;
 }
 
 const CALL_SELECT =`SELECT c.*, COALESCE(u.name, CASE WHEN uploader.role = 'owner' THEN uploader.name END) AS manager_name FROM calls c LEFT JOIN users u ON u.id = c.manager_id LEFT JOIN users uploader ON uploader.id = c.uploaded_by`;

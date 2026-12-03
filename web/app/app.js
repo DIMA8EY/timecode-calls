@@ -875,14 +875,13 @@
       }
       var tk = talkCard(c.transcript, false); if (tk) box.appendChild(tk);
       if (c.audio) {
-        var until = new Date(c.created + (info.audioDays || 30) * 86400000).toLocaleDateString("ru");
         box.appendChild(h("div", { class: "card p" }, [
           h("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center" }, [
             h("b", {}, ["Запись звонка"]),
             h("a", { class: "btn ghost sm", href: "/api/calls/" + c.id + "/audio?download=1", download: "" }, ["Скачать запись"])
           ]),
           h("audio", { controls: "", preload: "metadata", src: "/api/calls/" + c.id + "/audio", style: "width:100%;margin-top:10px" }),
-          h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Запись хранится до " + until + ", затем удаляется. Текст разговора и оценка остаются."])
+          h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Запись хранится в кабинете до удаления звонка уполномоченным пользователем или прекращения обслуживания. Доступную запись можно прослушать и скачать."])
         ]));
       }
       else if (c.audio_missing) box.appendChild(h("div", { class: "card p" }, [
@@ -930,7 +929,7 @@
     }
     r.appendChild(h("div", { class: "card p" }, [
       h("b", { style: "font-size:15px" }, ["Прежде чем загружать записи"]),
-      h("p", { class: "sub2", style: "margin-top:6px" }, ["Запись разговора — персональные данные. Клиент должен быть предупреждён о записи. Запись хранится на нашем сервере ограниченное время, её можно прослушать и скачать в разборе звонка, а после срока она удаляется. Текст разговора и оценка остаются."])
+      h("p", { class: "sub2", style: "margin-top:6px" }, ["Запись разговора — персональные данные. Компания-клиент обеспечивает законность записи и передачи разговора. Доступную запись можно прослушать и скачать в разборе; автоматического удаления аудио по возрасту нет. Звонок и файл удаляются уполномоченным пользователем вместе."])
     ]));
     r.appendChild(drop); r.appendChild(inp);
     r.appendChild(h("div", { class: "card", hidden: false }, [h("div", { class: "ch" }, [h("h2", {}, ["Загруженные сейчас"]), h("button", { class: "lnk", type: "button", onclick: function () { go("calls"); } }, ["Все звонки"])]), results]));

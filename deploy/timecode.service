@@ -5,6 +5,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/timecode/engine
+Environment=DATA_DIR=/var/lib/timecode
 ExecStart=/usr/bin/npm run serve
 Restart=always
 RestartSec=3

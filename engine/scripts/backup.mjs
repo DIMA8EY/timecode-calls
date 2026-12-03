@@ -1,55 +1,78 @@
-// Ежедневная копия базы Таймкода: согласованный снимок SQLite, сжатие и удаление копий старше 14 дней.
-//
-// Запуск:        node scripts/backup.mjs
-// Куда кладёт:   <папка проекта>/backups/timecode/moment-ГГГГ-ММ-ДД.db.gz (или BACKUP_DIR)
-// Какую базу:    engine/data/moment.db (или DATA_DIR)
-//
-// Как восстановить: остановить сервер, распаковать нужную копию (gunzip) в engine/data/moment.db,
-// удалить рядом moment.db-wal и moment.db-shm, запустить сервер.
-// Аудиозаписи и файл .env в копию не входят: записи живут ограниченное время, а секреты нельзя размножать.
+// Согласованная копия SQLite и доступных аудиофайлов. Запускать ежедневно из engine/.
+// В production задайте DATA_DIR=/var/lib/timecode и BACKUP_DIR=/var/backups/timecode.
+// Копии старше BACKUP_KEEP_DAYS дней ротируются; рабочие записи не затрагиваются.
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
+process.umask(0o077);
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(process.env.DATA_DIR || path.join(here, "../data"));
 const outDir = path.resolve(process.env.BACKUP_DIR || path.join(here, "../../../backups/timecode"));
-const KEEP_DAYS = Number(process.env.BACKUP_KEEP_DAYS) || 14;
-
-const src = path.join(dataDir, "moment.db");
-if (!fs.existsSync(src)) { console.error(`Базы нет: ${src}`); process.exit(1); }
-fs.mkdirSync(outDir, { recursive: true });
-
+const keepDays = Math.max(1, Number(process.env.BACKUP_KEEP_DAYS) || 14);
 const day = new Date().toISOString().slice(0, 10);
-const tmp = path.join(outDir, `moment-${day}.tmp.db`);
-const final = path.join(outDir, `moment-${day}.db.gz`);
-fs.rmSync(tmp, { force: true });
+const final = path.join(outDir, `backup-${day}`);
+const temp = path.join(outDir, `.backup-${day}-${process.pid}.tmp`);
+const database = path.join(dataDir, "moment.db");
+if (!fs.existsSync(database)) throw new Error(`База не найдена: ${database}`);
+fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
+fs.mkdirSync(temp, { recursive: false, mode: 0o700 });
 
-// VACUUM INTO делает целую копию, даже когда сервер пишет в базу (режим WAL).
-const db = new DatabaseSync(src);
-db.exec("PRAGMA busy_timeout = 5000");
-db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
-db.close();
+try {
+  const rawDb = path.join(temp, "moment.db");
+  const db = new DatabaseSync(database);
+  db.exec("PRAGMA busy_timeout = 5000");
+  db.exec(`VACUUM INTO '${rawDb.replace(/'/g, "''")}'`);
+  db.close();
+  const check = new DatabaseSync(rawDb);
+  const integrity = check.prepare("PRAGMA integrity_check").get();
+  if (Object.values(integrity)[0] !== "ok") throw new Error("Проверка резервной базы не пройдена");
+  const names = check.prepare("SELECT DISTINCT audio FROM calls WHERE audio IS NOT NULL").all().map((row) => row.audio);
+  check.close();
 
-// Проверяем копию до того, как считать её готовой.
-const check = new DatabaseSync(tmp);
-const tables = Number(check.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get().n);
-const users = Number(check.prepare("SELECT COUNT(*) AS n FROM users").get().n);
-check.close();
-if (tables < 3) { console.error("Копия пустая или повреждена, не сохраняю"); fs.rmSync(tmp, { force: true }); process.exit(1); }
-
-fs.writeFileSync(final, zlib.gzipSync(fs.readFileSync(tmp), { level: 9 }));
-fs.rmSync(tmp, { force: true });
-
-// Старые копии удаляем только по имени нашего формата.
-let removed = 0;
-const limit = Date.now() - KEEP_DAYS * 86400000;
-for (const f of fs.readdirSync(outDir)) {
-  if (!/^moment-\d{4}-\d{2}-\d{2}\.db\.gz$/.test(f)) continue;
-  const p = path.join(outDir, f);
-  if (fs.statSync(p).mtimeMs < limit) { fs.rmSync(p); removed++; }
+  fs.writeFileSync(path.join(temp, "moment.db.gz"), zlib.gzipSync(fs.readFileSync(rawDb), { level: 9 }), { mode: 0o600 });
+  fs.rmSync(rawDb);
+  const audioOut = path.join(temp, "audio");
+  fs.mkdirSync(audioOut, { mode: 0o700 });
+  const previous = fs.readdirSync(outDir).filter((name) => /^backup-\d{4}-\d{2}-\d{2}$/.test(name) && name !== path.basename(final)).sort().at(-1);
+  let copied = 0, linked = 0;
+  const missing = [];
+  for (const name of names) {
+    if (typeof name !== "string" || path.basename(name) !== name) throw new Error("Некорректное имя аудиофайла в базе");
+    const source = path.join(dataDir, "audio", name);
+    let stat;
+    try { stat = fs.statSync(source); if (!stat.isFile()) throw new Error("not a file"); }
+    catch { missing.push(name); continue; }
+    const dest = path.join(audioOut, name);
+    const prior = previous && path.join(outDir, previous, "audio", name);
+    if (prior) {
+      try {
+        const old = fs.statSync(prior);
+        if (old.size === stat.size && old.mtimeMs === stat.mtimeMs) { fs.linkSync(prior, dest); linked++; continue; }
+      } catch { /* нет прежней копии или жёсткие ссылки недоступны */ }
+    }
+    fs.copyFileSync(source, dest);
+    fs.utimesSync(dest, stat.atime, stat.mtime);
+    copied++;
+  }
+  fs.writeFileSync(path.join(temp, "manifest.json"), JSON.stringify({ created: new Date().toISOString(), referenced: names.length, copied, linked, missing }, null, 2), { mode: 0o600 });
+  if (fs.existsSync(final)) {
+    const replaced = path.join(outDir, `.backup-${day}-${process.pid}.old`);
+    fs.renameSync(final, replaced);
+    fs.renameSync(temp, final);
+    fs.rmSync(replaced, { recursive: true, force: true });
+  } else fs.renameSync(temp, final);
+  const cutoff = Date.now() - keepDays * 86400000;
+  for (const name of fs.readdirSync(outDir)) {
+    if (!/^backup-\d{4}-\d{2}-\d{2}$/.test(name)) continue;
+    if (fs.statSync(path.join(outDir, name)).mtimeMs < cutoff) fs.rmSync(path.join(outDir, name), { recursive: true, force: true });
+  }
+  console.log(`Резервная копия ${final}: аудио ${names.length - missing.length}/${names.length}, новых ${copied}, ссылок ${linked}, отсутствуют ${missing.length}`);
+  if (missing.length) console.warn(`Нет файлов для ${missing.length} записей; см. manifest.json`);
+} catch (error) {
+  fs.rmSync(temp, { recursive: true, force: true });
+  throw error;
 }
-console.log(`OK ${final} (${(fs.statSync(final).size / 1024).toFixed(0)} КБ, таблиц ${tables}, пользователей ${users}), удалено старых: ${removed}`);

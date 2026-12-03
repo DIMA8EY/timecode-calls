@@ -207,9 +207,17 @@ async function processCall(id: number, srcFile: string, filename: string) {
       await toMp3(srcFile, file);
       ext = ".mp3";
     }
-    // Запись хранится в каталоге данных (срок: AUDIO_RETENTION_DAYS) и доступна в кабинете по правам роли.
+    // Запись хранится в каталоге данных и доступна в кабинете по правам роли.
     const keep = `${id}${ext.toLowerCase()}`;
-    fs.copyFileSync(file, store.audioFile(keep));
+    const saved = store.audioFile(keep);
+    const pending = store.audioFile(`.${keep}.${process.pid}.tmp`);
+    try {
+      fs.copyFileSync(file, pending);
+      if (fs.statSync(pending).size === 0) throw new UserError("Пустая аудиозапись не сохранена");
+      const handle = fs.openSync(pending, "r");
+      try { fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
+      fs.renameSync(pending, saved);
+    } finally { fs.rmSync(pending, { force: true }); }
     store.setAudio(id, keep);
     const tr = pickTranscriber();
     const t = await assignRoles(await tr.run(file));
@@ -288,7 +296,7 @@ function fillTemplate(html: string, req: http.IncomingMessage): string {
   const verify = process.env.YANDEX_VERIFICATION ? `<meta name="yandex-verification" content="${esc(process.env.YANDEX_VERIFICATION)}">` : "";
   return html
     .replaceAll("{{OP_NAME}}", name).replaceAll("{{OP_INN}}", inn).replaceAll("{{OP_CONTACT}}", contact)
-    .replaceAll("{{AUDIO_DAYS}}", String(store.AUDIO_DAYS)).replaceAll("{{OP_EMAIL}}", esc(o.email || "")).replaceAll("{{OP_CITY}}", esc(o.city || ""))
+    .replaceAll("{{OP_EMAIL}}", esc(o.email || "")).replaceAll("{{OP_CITY}}", esc(o.city || ""))
     .replaceAll("{{SITE_URL}}", esc(siteUrl(req))).replaceAll("{{YANDEX_VERIFICATION}}", verify)
     .replaceAll("{{METRIKA}}", METRIKA)
     // Шрифты встраиваются прямо в страницу: на один блокирующий запрос меньше.
@@ -623,7 +631,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/me") {
       const company = (store.db.prepare("SELECT name FROM companies WHERE id = ?").get(user.company_id) as { name: string } | undefined)?.name ?? "";
       const op = operator();
-      return send(res, 200, { user, company, stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), audioDays: store.AUDIO_DAYS, recovery: store.hasRecoveryCode(user.id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
+      return send(res, 200, { user, company, stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), recovery: store.hasRecoveryCode(user.id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
     }
     if (req.method === "POST" && url === "/api/settings") {
       const b = await json<{ name?: unknown; company?: unknown; product?: unknown; avgCheck?: unknown; voice?: unknown; role?: unknown; speed?: unknown }>(req);
@@ -845,7 +853,7 @@ const server = http.createServer(async (req, res) => {
     const callAudio = url.match(/^\/api\/calls\/(\d+)\/audio$/);
     if (callAudio && req.method === "GET") {
       const a = store.audioOf(user, Number(callAudio[1]));
-      if (!a) throw new HttpError(404, "Записи нет: срок хранения истёк или файл не сохранялся");
+      if (!a) throw new HttpError(404, "Аудиофайл недоступен или звонок удалён");
       return serveAudio(req, res, a, new URL(req.url ?? "", "http://x").searchParams.get("download") === "1");
     }
     const callManager = url.match(/^\/api\/calls\/(\d+)\/manager$/);
@@ -1075,10 +1083,6 @@ const server = http.createServer(async (req, res) => {
     else res.end();
   }
 });
-
-// Старые записи удаляем при старте и раз в шесть часов.
-const purge = () => { try { const n = store.purgeAudio(); if (n) console.log(`Удалено записей по сроку хранения: ${n}`); } catch (e) { console.error("purgeAudio", e); } };
-purge(); setInterval(purge, 6 * 3600 * 1000).unref();
 
 export { server };
 if (!process.env.NO_LISTEN) server.listen(PORT, () => console.log(`Таймкод: http://localhost:${PORT}   (демо для встреч: /demo)`));

@@ -350,7 +350,7 @@ describe("аналитика", () => {
 });
 
 describe("записи звонков", () => {
-  it("отдаёт запись по правам, чистит по сроку и при удалении звонка", async () => {
+  it("отдаёт запись по правам и удаляет при удалении звонка", async () => {
     const fsm = await import("node:fs");
     const o = await s.registerCompany("Записи", "Рита", "r@rec.ru", "password123");
     const m1 = await s.addUser(o.company_id, "М1", "m1@rec.ru", "mgr", "password123");
@@ -369,8 +369,8 @@ describe("записи звонков", () => {
     expect(s.audioOf(m2, id)).toBeNull(); // чужая запись
     const other = await s.registerCompany("Чужая", "Ян", "y@other.ru", "password123");
     expect(s.audioOf(other, id)).toBeNull(); // чужая компания
-    expect(s.purgeAudio(-1)).toBeGreaterThanOrEqual(1);
-    expect(s.audioOf(o, id)).toBeNull();
+    expect(s.audioOf(o, id)).not.toBeNull();
+    expect(s.deleteCall(o, id)).toBe(true);
     expect(fsm.existsSync(s.audioFile(`${id}.mp3`))).toBe(false);
     const id2 = s.createCall(o.company_id, o.id, m1.id, "b.mp3");
     fsm.writeFileSync(s.audioFile(`${id2}.mp3`), "audio");
