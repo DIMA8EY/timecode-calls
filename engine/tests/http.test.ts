@@ -294,7 +294,7 @@ describe("статика", () => {
     expect(verified.cookie).toMatch(/^partner_sid=/);
     expect((await call("POST", "/api/partner/verify", { body: {token:issued.token} })).status).toBe(400);
     const root = await call("GET","/");
-    expect(root.text).toContain('"ref", "referral"');
+    expect(root.text).toContain('!out.ref && !out.referral');
     const created = await call("POST","/api/auth/register",{body:{company:"Payout test",name:"Клиент",email:"payout-client@example.ru",password:"password123",consent:true,consentVersion:"2.0",referralCode:partner.code}});
     expect(created.status).toBe(200);
     const referred = {company_id:created.json.user.company_id as number};

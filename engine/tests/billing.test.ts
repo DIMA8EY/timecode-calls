@@ -25,7 +25,8 @@ describe("платёж ЮKassa", () => {
 
     const home = fs.readFileSync(path.resolve("../web/index.html"),"utf8");
     const registration = fs.readFileSync(path.resolve("../web/app/app.js"),"utf8");
-    expect(home).toContain('"ref", "referral"');
+    expect(home).toContain('!out.ref && !out.referral');
+    expect(home).toContain('q.get("ref")');
     expect(registration).toContain("referralCode:");
     store.addLead({name:"Демо-клиент",contact:"ref-client@test.ru",company:"",teamSize:"",note:"",consentVersion:"2.0",referralCode:partner.code});
     const client = await store.registerCompany("Тестовая компания после демо","Тест","ref-client@test.ru","password123","","2.0");

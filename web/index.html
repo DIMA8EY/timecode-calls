@@ -417,7 +417,8 @@ footer a:hover { color: var(--ash); }
 (function () {
   try {
     var q = new URLSearchParams(location.search), out = JSON.parse(localStorage.getItem("timecode_utm") || "null") || {};
-    ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "ref", "referral"].forEach(function (k) { if (q.get(k)) out[k] = q.get(k); });
+    ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"].forEach(function (k) { if (q.get(k)) out[k] = q.get(k); });
+    if (!out.ref && !out.referral) { if (q.get("ref")) out.ref = q.get("ref"); else if (q.get("referral")) out.referral = q.get("referral"); }
     localStorage.setItem("timecode_utm", JSON.stringify(out));
   } catch (e) {}
 })();
