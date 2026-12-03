@@ -2171,20 +2171,33 @@
         kpi("Заявки", String(d.leads.length), "")
       ]));
       api("/api/admin/storage-integrity").then(function (inv) {
-        var rows=inv.items||[];
-        var table=h("table",{style:"min-width:920px"},[
-          h("thead",{},[h("tr",{},["Компания ID","Тип","ID объекта","Создан","Аудио","Транскрипция","Результат","Legacy hold","Legal hold"].map(function(t){return h("th",{},[t]);}))]),
-          h("tbody",{},rows.map(function(x){return h("tr",{},[
-            h("td",{class:"mono"},[String(x.company_id)]),h("td",{},[x.entity_type==="call"?"Звонок":"Тренажёр"]),h("td",{class:"mono"},[String(x.entity_id)]),
-            h("td",{},[when(x.created)]),h("td",{},[x.entity_type!=="call"?"не хранится":x.audio_exists?"есть":"отсутствует"]),
-            h("td",{},[x.transcript_present?"есть":"нет"]),h("td",{},[x.result_present?"есть":"нет"]),h("td",{},[x.legacy_hold?"да":"нет"]),h("td",{},[x.legal_hold?"да":"нет"])
-          ]);}))
-        ]);
-        box.insertBefore(h("div",{class:"card p"},[
-          h("b",{},["Инвентаризация хранения — только метаданные"]),
-          h("p",{class:"sub2"},["Ссылок на аудио: "+inv.references+"; файлов отсутствует: "+inv.missingReferences+"; осиротевших файлов: "+inv.orphanFiles+". Показаны "+rows.length+" из "+inv.totalObjects+" объектов. Этот экран ничего не удаляет."]),
-          h("div",{class:"tw"},[table])
-        ]),box.children[1]||null);
+        function inventoryCard(data) {
+          var rows=data.items||[];
+          var table=h("table",{style:"min-width:920px"},[
+            h("thead",{},[h("tr",{},["Компания ID","Тип","ID объекта","Создан","Аудио","Транскрипция","Результат","Legacy hold","Legal hold"].map(function(t){return h("th",{},[t]);}))]),
+            h("tbody",{},rows.map(function(x){return h("tr",{},[
+              h("td",{class:"mono"},[String(x.company_id)]),h("td",{},[x.entity_type==="call"?"Звонок":"Тренажёр"]),h("td",{class:"mono"},[String(x.entity_id)]),
+              h("td",{},[when(x.created)]),h("td",{},[x.entity_type!=="call"?"не хранится":x.audio_exists?"есть":"отсутствует"]),
+              h("td",{},[x.transcript_present?"есть":"нет"]),h("td",{},[x.result_present?"есть":"нет"]),h("td",{},[x.legacy_hold?"да":"нет"]),h("td",{},[x.legal_hold?"да":"нет"])
+            ]);}))
+          ]);
+          var nav=h("div",{style:"display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px"},[
+            h("span",{class:"sub2"},["Страница "+(Math.floor(data.offset/data.limit)+1)+" из "+Math.max(1,Math.ceil(data.totalObjects/data.limit))]),
+            h("div",{style:"display:flex;gap:8px"},[
+              h("button",{class:"btn ghost sm",type:"button",disabled:data.offset<=0},["Назад"]),
+              h("button",{class:"btn ghost sm",type:"button",disabled:data.offset+data.limit>=data.totalObjects},["Дальше"])
+            ])
+          ]);
+          var navButtons=nav.querySelectorAll("button");
+          [[navButtons[0],Math.max(0,data.offset-data.limit)],[navButtons[1],data.offset+data.limit]].forEach(function(pair){pair[0].addEventListener("click",function(){api("/api/admin/storage-integrity?offset="+pair[1]+"&limit="+data.limit).then(function(next){var replacement=inventoryCard(next);box.replaceChild(replacement,card);card=replacement;}).catch(function(){});});});
+          return h("div",{class:"card p"},[
+            h("b",{},["Инвентаризация хранения — только метаданные"]),
+            h("p",{class:"sub2"},["Ссылок на аудио: "+data.references+"; файлов отсутствует: "+data.missingReferences+"; осиротевших файлов: "+data.orphanFiles+". Показаны "+rows.length+" из "+data.totalObjects+" объектов. Этот экран ничего не удаляет."]),
+            h("div",{class:"tw"},[table]),nav
+          ]);
+        }
+        var card=inventoryCard(inv);
+        box.insertBefore(card,box.children[1]||null);
       }).catch(function () {});
       box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Компании"]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
