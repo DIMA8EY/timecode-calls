@@ -31,20 +31,20 @@ describe("платёж ЮKassa", () => {
     expect(store.db.prepare("SELECT code FROM company_referrals WHERE company_id=?").get(client.company_id)).toEqual({code:partner.code});
 
     store.db.prepare("INSERT INTO payments (id,company_id,plan,amount,status,created) VALUES (?,?,?,?,'pending',?)")
-      .run("partner-flow-payment",client.company_id,"start",30000,Date.now());
+      .run("partner-flow-payment",client.company_id,"start",29990,Date.now());
     let providerLookups=0;
-    globalThis.fetch=(async()=>{providerLookups++;return new Response(JSON.stringify({id:"partner-flow-payment",status:"succeeded",paid:true,amount:{value:"30000.00",currency:"RUB"}}),{status:200});}) as typeof fetch;
+    globalThis.fetch=(async()=>{providerLookups++;return new Response(JSON.stringify({id:"partner-flow-payment",status:"succeeded",paid:true,amount:{value:"29990.00",currency:"RUB"}}),{status:200});}) as typeof fetch;
     await billing.handleWebhook({event:"payment.succeeded",object:{id:"partner-flow-payment"}});
     await billing.handleWebhook({event:"payment.succeeded",object:{id:"partner-flow-payment"}});
     const commission=store.db.prepare("SELECT rate,amount,status FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment");
-    expect(commission).toEqual({rate:20,amount:6000,status:"available"});
+    expect(commission).toEqual({rate:20,amount:5998,status:"available"});
     expect(providerLookups).toBe(1);
     expect(store.db.prepare("SELECT COUNT(*) AS n FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment")).toEqual({n:1});
-    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:30000,accrued:6000,available:6000,tierRate:25});
+    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:29990,accrued:5998,available:5998,tierRate:20});
 
     const request1=store.createPartnerPayoutRequest(partner.code), request2=store.createPartnerPayoutRequest(partner.code);
-    expect(request1).toMatchObject({created:true,request:{amount:6000,status:"pending"}});
-    expect(request2).toMatchObject({created:false,request:{id:request1.request.id,amount:6000}});
+    expect(request1).toMatchObject({created:true,request:{amount:5998,status:"pending"}});
+    expect(request2).toMatchObject({created:false,request:{id:request1.request.id,amount:5998}});
     expect(store.db.prepare("SELECT status FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment")).toEqual({status:"requested"});
     expect(store.setPartnerPayoutRequestStatus(request1.request.id,"paid","test-bank-reference")).toBe(true);
     expect(store.setPartnerPayoutRequestStatus(request1.request.id,"paid","test-bank-reference")).toBe(false);
@@ -65,7 +65,7 @@ describe("платёж ЮKassa", () => {
   it("сохраняет URL из повторно полученного pending-платежа", async () => {
     const user = await store.registerCompany("Ссылка pending", "Тест", "pending-url@test.ru", "password123");
     store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created) VALUES (?, ?, ?, ?, 'pending', ?)")
-      .run("test-payment-pending-url", user.company_id, "start", 30000, Date.now());
+      .run("test-payment-pending-url", user.company_id, "start", 29990, Date.now());
     const url = "https://yoomoney.ru/checkout/payments/v2/contract?orderId=test-payment-pending-url";
     globalThis.fetch = (async () => new Response(JSON.stringify({ id: "test-payment-pending-url", status: "pending", confirmation: { confirmation_url: url } }), { status: 200 })) as typeof fetch;
     expect(await billing.syncPayment("test-payment-pending-url")).toBe("pending");
@@ -75,11 +75,11 @@ describe("платёж ЮKassa", () => {
   it("вебхук перепроверяет платёж у API и повторная доставка активирует тариф один раз", async () => {
     const user = await store.registerCompany("Оплата", "Тест", "billing@test.ru", "password123");
     store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created) VALUES (?, ?, ?, ?, 'pending', ?)")
-      .run("test-payment-1", user.company_id, "start", 30000, Date.now());
+      .run("test-payment-1", user.company_id, "start", 29990, Date.now());
     let apiCalls = 0;
     globalThis.fetch = (async () => {
       apiCalls++;
-      return new Response(JSON.stringify({ id: "test-payment-1", status: "succeeded", paid: true, amount: { value: "30000.00", currency: "RUB" } }), { status: 200 });
+      return new Response(JSON.stringify({ id: "test-payment-1", status: "succeeded", paid: true, amount: { value: "29990.00", currency: "RUB" } }), { status: 200 });
     }) as typeof fetch;
 
     await billing.handleWebhook({ event: "payment.succeeded", object: { id: "test-payment-1" } });
@@ -95,7 +95,7 @@ describe("платёж ЮKassa", () => {
   it("не активирует тариф при несовпадающей сумме", async () => {
     const user = await store.registerCompany("Сумма", "Тест", "amount@test.ru", "password123");
     store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created) VALUES (?, ?, ?, ?, 'pending', ?)")
-      .run("test-payment-2", user.company_id, "start", 30000, Date.now());
+      .run("test-payment-2", user.company_id, "start", 29990, Date.now());
     globalThis.fetch = (async () => new Response(JSON.stringify({ id: "test-payment-2", status: "succeeded", paid: true, amount: { value: "1.00", currency: "RUB" } }), { status: 200 })) as typeof fetch;
     await billing.handleWebhook({ object: { id: "test-payment-2" } });
     expect(store.db.prepare("SELECT status FROM payments WHERE id = ?").get("test-payment-2")).toEqual({ status: "mismatch" });

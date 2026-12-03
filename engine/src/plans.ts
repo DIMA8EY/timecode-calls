@@ -9,9 +9,9 @@ export type Plan = { id: PlanId; name: string; price: number; minutes: number; m
  * (смесь из недозвонов и качественных разговоров) маржа была не ниже 70%.
  */
 export const PLANS: Plan[] = [
-  { id: "start", name: "Старт", price: 30000, minutes: 6000, managers: 10 },
-  { id: "growth", name: "Рост", price: 60000, minutes: 15000, managers: 25 },
-  { id: "team", name: "Команда", price: 100000, minutes: 30000, managers: 50 },
+  { id: "start", name: "Старт", price: 29990, minutes: 6000, managers: 10 },
+  { id: "growth", name: "Рост", price: 59870, minutes: 15000, managers: 25 },
+  { id: "team", name: "Команда", price: 99490, minutes: 30000, managers: 50 },
 ];
 export const planById = (id: unknown): Plan | undefined => PLANS.find((p) => p.id === id);
 

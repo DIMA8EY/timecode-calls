@@ -82,7 +82,7 @@ describe("вход и CSRF", () => {
     const owner = await signup("pending-notice@h.ru"), rop = await addStaff(owner,"rop","pending-notice-rop@h.ru"), mgr = await addStaff(owner,"mgr","pending-notice-mgr@h.ru");
     const companyId = (store.db.prepare("SELECT company_id FROM users WHERE id=?").get(owner.id) as {company_id:number}).company_id;
     store.db.prepare("INSERT INTO payments (id,company_id,plan,amount,status,created,confirmation_url) VALUES (?,?,?,?,?,?,?)")
-      .run("pending-notice-payment",companyId,"start",30000,"pending",Date.now(),"https://yoomoney.ru/checkout/test");
+      .run("pending-notice-payment",companyId,"start",29990,"pending",Date.now(),"https://yoomoney.ru/checkout/test");
     const ownerMe = await call("GET","/api/me",{cookie:owner.cookie}), ropMe = await call("GET","/api/me",{cookie:rop.cookie}), mgrMe = await call("GET","/api/me",{cookie:mgr.cookie});
     expect(ownerMe.json.pendingPayment).toMatchObject({id:"pending-notice-payment",planName:"Старт",confirmationUrl:"https://yoomoney.ru/checkout/test"});
     expect(ropMe.json.pendingPayment).toBeNull(); expect(mgrMe.json.pendingPayment).toBeNull();
