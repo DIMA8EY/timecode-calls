@@ -382,15 +382,12 @@ describe("статика", () => {
     expect((await call("POST","/api/v1/calls",{headers:{...headers,"x-crm-source":"../bad"},raw:Buffer.from("audio")})).status).toBe(400);
     expect(mgr2.id).not.toBe(mgr.id);
   });
-  it("тренажёр принимает запросы до пяти сохранённых разборов и блокирует прямой API на лимите", async () => {
+  it("общий минутный лимит блокирует тренажёр после его исчерпания", async () => {
     const u0=await signup("trainer-zero@h.ru"),user0=store.userBySession(u0.cookie.split("=")[1]!)!;
     expect((await call("POST","/api/trainer/reply",{cookie:u0.cookie,body:{history:[]}})).status).toBe(503);
-    const u4=await signup("trainer-four@h.ru"),user4=store.userBySession(u4.cookie.split("=")[1]!)!;
-    for(let i=0;i<4;i++) store.saveTraining(user4,{score:70,model:"test",transcript:[],findings:[]});
-    expect((await call("POST","/api/trainer/reply",{cookie:u4.cookie,body:{history:[]}})).status).toBe(503);
     const u5=await signup("trainer-five@h.ru"),user5=store.userBySession(u5.cookie.split("=")[1]!)!;
-    for(let i=0;i<5;i++) store.saveTraining(user5,{score:70,model:"test",transcript:[],findings:[]});
+    store.saveTraining(user5,{score:70,model:"test",transcript:[],findings:[],durationSec:6000});
     const blocked=await call("POST","/api/trainer/reply",{cookie:u5.cookie,body:{history:[]}});
-    expect(blocked.status).toBe(403); expect(blocked.text).toContain("Пробных звонков");
+    expect(blocked.status).toBe(403); expect(blocked.text).toContain("Пробные минуты");
   });
 });

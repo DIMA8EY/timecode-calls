@@ -187,20 +187,22 @@ describe("изоляция данных", () => {
   });
 });
 
-describe("лимит пробных тренировок", () => {
-  it("доступно 5 из 5 при нуле сохранённых разборов", async () => {
+describe("общий минутный лимит пробного режима", () => {
+  it("доступны 100 минут, пока не было звонков и тренировок", async () => {
     const u = await s.registerCompany("Trial 0", "Тест", "trial0@example.ru", "password123");
-    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 5, left: 5 });
+    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 100, left: 100 });
   });
-  it("после четырёх сохранённых разборов остаётся одна тренировка", async () => {
+  it("минуты завершённых тренировок списываются из общего баланса", async () => {
     const u = await s.registerCompany("Trial 4", "Тест", "trial4@example.ru", "password123");
-    for (let i = 0; i < 4; i++) s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [] });
-    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 5, left: 1 });
+    s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [], durationSec: 120 });
+    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 100, left: 98 });
   });
-  it("после пяти сохранённых разборов лимит исчерпан", async () => {
+  it("тренировки и загруженные звонки расходуют один баланс", async () => {
     const u = await s.registerCompany("Trial 5", "Тест", "trial5@example.ru", "password123");
-    for (let i = 0; i < 5; i++) s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [] });
-    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 5, left: 0 });
+    s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [], durationSec: 120 });
+    const id = s.createCall(u.company_id, u.id, null, "trial.mp3", 180);
+    s.finishCall(id, { duration: 180, score: 70, lossAt: null, rejected: 0, model: "test", mock: false, transcript: { duration: 180, lines: [] }, findings: [] });
+    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 100, left: 95 });
   });
 });
 

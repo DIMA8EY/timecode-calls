@@ -385,26 +385,27 @@ export function companyPlan(companyId: number): CompanyPlan {
   if (!plan || !r?.plan_until || r.plan_until <= now()) return { plan: null, until: r?.plan_until ?? null };
   return { plan, until: r.plan_until };
 }
-/**
- * Лимит — в минутах распознанного аудио: на тарифе за последние 30 дней, в пробном режиме за всё время.
- * Длительность известна только у обработанных звонков (SUM игнорирует ещё не готовые и неудачные —
- * у них duration не задан), поэтому новая загрузка не вычитается из остатка заранее.
- */
-export function quota(companyId: number): { limit: number; used: number; left: number; trial: boolean } {
+/** Точное число оставшихся секунд общего лимита; в trial входят звонки и завершённые тренировки. */
+function quotaSecondsLeft(companyId: number): number {
   const { plan } = companyPlan(companyId);
   const since = plan ? now() - PERIOD_MS : 0;
-  const sec = Number((db.prepare("SELECT COALESCE(SUM(duration), 0) as sec FROM calls WHERE company_id = ? AND status != 'error' AND created > ?").get(companyId, since) as { sec: number }).sec);
-  const used = Math.round(sec / 60);
-  const limit = plan ? plan.minutes : TRIAL.minutes;
-  return { limit, used, left: limit - used, trial: !plan };
+  const callsSec = Number((db.prepare("SELECT COALESCE(SUM(duration), 0) as sec FROM calls WHERE company_id = ? AND status != 'error' AND created > ?").get(companyId, since) as { sec: number }).sec);
+  const trainerSec = plan ? 0 : Number((db.prepare("SELECT COALESCE(SUM(duration), 0) as sec FROM trainings WHERE company_id = ?").get(companyId) as { sec: number }).sec);
+  return Math.max(0, (plan?.minutes ?? TRIAL.minutes) * 60 - callsSec - trainerSec);
+}
+/** Минуты тарифа: в пробном режиме это общий баланс загруженных звонков и тренажёра. */
+export function quota(companyId: number): { limit: number; used: number; left: number; trial: boolean } {
+  const { plan } = companyPlan(companyId);
+  const limit = plan?.minutes ?? TRIAL.minutes;
+  const left = Math.floor(quotaSecondsLeft(companyId) / 60);
+  return { limit, used: limit - left, left, trial: !plan };
 }
 export function managerLimit(companyId: number): number { return companyPlan(companyId).plan?.managers ?? TRIAL.managers; }
 
-/** Тренажёр лимитом минут не ограничен — платных звонков нет, но LLM/TTS всё равно стоят денег. */
+/** В пробном режиме тренажёр расходует тот же минутный баланс, что и загруженные звонки. */
 export function trainerQuota(companyId: number): { limit: number | null; left: number | null } {
   if (companyPlan(companyId).plan) return { limit: null, left: null };
-  const used = Number((db.prepare("SELECT COUNT(*) as n FROM trainings WHERE company_id = ?").get(companyId) as { n: number }).n);
-  return { limit: TRIAL.trainerCalls, left: Math.max(0, TRIAL.trainerCalls - used) };
+  return { limit: TRIAL.minutes, left: quota(companyId).left };
 }
 
 /** Включает тариф на 30 дней от конца текущего (или от сейчас). */
@@ -423,8 +424,8 @@ export function createCall(companyId: number, uploadedBy: number, managerId: num
   db.exec("BEGIN IMMEDIATE"); // проверка лимита и вставка — одним шагом, иначе параллельные загрузки обходят лимит
   try {
     const q = quota(companyId);
-    const required = Math.ceil(Math.max(0, reservedSeconds) / 60);
-    if (q.left <= 0 || (required > 0 && q.left < required)) throw new UserError(q.trial ? `Пробных минут распознавания недостаточно для этого файла. Выберите тариф в разделе «Тарифы».` : "Оставшихся минут тарифа недостаточно для этого файла. Перейдите на старший тариф в разделе «Тарифы».");
+    const required = Math.max(0, reservedSeconds);
+    if (quotaSecondsLeft(companyId) <= 0 || (required > 0 && quotaSecondsLeft(companyId) < required)) throw new UserError(q.trial ? `Общего пробного лимита минут недостаточно для этого файла. Минуты расходуются и на звонки, и на тренажёр.` : "Оставшихся минут тарифа недостаточно для этого файла. Перейдите на старший тариф в разделе «Тарифы».");
     const r = db.prepare(
       "INSERT INTO calls (company_id, manager_id, uploaded_by, filename, created, status, duration, crm_source, crm_manager_id, external_id) VALUES (?, ?, ?, ?, ?, 'processing', ?, ?, ?, ?)"
     ).run(companyId, managerId, uploadedBy, filename, now(), reservedSeconds || null, crm?.source ?? null, crm?.employeeId || null, crm?.callId ?? null);
@@ -533,6 +534,10 @@ export const MIGRATIONS: string[][] = [
     )`,
     "CREATE INDEX IF NOT EXISTS partner_payout_requests_partner ON partner_payout_requests(partner_id, created)",
     "ALTER TABLE partner_commissions ADD COLUMN payout_request_id INTEGER REFERENCES partner_payout_requests(id)",
+  ],
+  [ // 13: минуты тренажёра входят в общий пробный баланс
+    "ALTER TABLE trainings ADD COLUMN duration INTEGER NOT NULL DEFAULT 0",
+    "UPDATE trainings SET duration = CASE WHEN json_valid(transcript) THEN MAX(1, COALESCE(CAST(json_extract(transcript, '$.duration') AS INTEGER), 1)) ELSE 1 END WHERE duration = 0",
   ],
 ];
 export function migrate(): number {
@@ -785,9 +790,18 @@ export function managerBelongs(companyId: number, userId: number): boolean {
 }
 
 /* ---------- тренировки ---------- */
-export function saveTraining(user: User, d: { score: number; model: string; transcript: unknown; findings: unknown }) {
-  db.prepare("INSERT INTO trainings (company_id, user_id, created, score, model, transcript, findings) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .run(user.company_id, user.id, now(), d.score, d.model, JSON.stringify(d.transcript), JSON.stringify(d.findings));
+export function saveTraining(user: User, d: { score: number; model: string; transcript: unknown; findings: unknown; durationSec?: number }) {
+  const transcript = d.transcript as { duration?: unknown } | null;
+  const requested = Math.max(1, Math.min(7200, Math.ceil(Math.max(Number(d.durationSec) || 0, Number(transcript?.duration) || 0))));
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const billable = companyPlan(user.company_id).plan ? requested : Math.min(requested, quotaSecondsLeft(user.company_id));
+    if (billable <= 0) throw new UserError("Пробные минуты закончились. Минуты общие для загрузки звонков и тренажёра.");
+    db.prepare("INSERT INTO trainings (company_id, user_id, created, score, model, transcript, findings, duration) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(user.company_id, user.id, now(), d.score, d.model, JSON.stringify(d.transcript), JSON.stringify(d.findings), billable);
+    db.exec("COMMIT");
+    return billable;
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
 }
 export function listTrainings(user: User) {
   const scope = user.role === "mgr" ? " AND t.user_id = ?" : "";

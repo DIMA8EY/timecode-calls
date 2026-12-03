@@ -977,7 +977,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/api/trainer/reply") {
       throttle("train:" + user.id, 400);
       const tq = store.trainerQuota(user.company_id);
-      if (tq.left !== null && tq.left <= 0) throw new HttpError(403, `Пробных звонков в тренажёре (${tq.limit}) больше нет. Выберите тариф в разделе «Тарифы».`);
+      if (tq.left !== null && tq.left <= 0) throw new HttpError(403, "Пробные минуты закончились. Это общий лимит для загруженных звонков и тренажёра.");
       const b = await json<{ history: unknown; interjected?: unknown; clientId?: unknown; objections?: unknown; state?: unknown; talkSec?: unknown }>(req);
       const h = cleanHistory(b.history);
       if (!llmName()) throw new HttpError(503, "Не задан ключ модели");
@@ -992,18 +992,22 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/api/trainer/grade") {
       throttle("train:" + user.id, 80);
       const tq = store.trainerQuota(user.company_id);
-      if (tq.left !== null && tq.left <= 0) throw new HttpError(403, `Пробных звонков в тренажёре (${tq.limit}) больше нет. Выберите тариф в разделе «Тарифы».`);
-      const { history } = await json<{ history: unknown }>(req);
+      if (tq.left !== null && tq.left <= 0) throw new HttpError(403, "Пробные минуты закончились. Это общий лимит для загруженных звонков и тренажёра.");
+      const { history, durationSec } = await json<{ history: unknown; durationSec?: unknown }>(req);
       const h = cleanHistory(history);
       if (!llmName()) throw new HttpError(503, "Не задан ключ модели");
       const a = shapeAnalysis(await gradeTraining(h));
-      store.saveTraining(user, { score: a.score, model: a.model, transcript: a.transcript, findings: a.findings });
-      return send(res, 200, a);
+      const elapsed = typeof durationSec === "number" && Number.isFinite(durationSec) ? Math.max(1, Math.min(7200, Math.ceil(durationSec))) : undefined;
+      try { store.saveTraining(user, { score: a.score, model: a.model, transcript: a.transcript, findings: a.findings, durationSec: elapsed }); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось сохранить разбор тренировки")); }
+      return send(res, 200, { ...a, trialQuota: store.quota(user.company_id) });
     }
     if (req.method === "GET" && url === "/api/trainings") return send(res, 200, { trainings: store.listTrainings(user) });
 
     /* Голос */
     if (req.method === "POST" && url === "/api/voice/stt") {
+      const trainerQuota = store.trainerQuota(user.company_id);
+      if (trainerQuota.left !== null && trainerQuota.left <= 0) throw new HttpError(403, "Пробные минуты закончились. Это общий лимит для загруженных звонков и тренажёра.");
       const key = process.env.YANDEX_STT_KEY || process.env.YANDEX_API_KEY;
       const folder = process.env.YANDEX_FOLDER_ID;
       if (!key || !folder) throw new HttpError(503, "Нет YANDEX_STT_KEY");
@@ -1017,6 +1021,8 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { text: d.result ?? "" });
     }
     if (req.method === "POST" && url === "/api/voice/tts") {
+      const trainerQuota = store.trainerQuota(user.company_id);
+      if (trainerQuota.left !== null && trainerQuota.left <= 0) throw new HttpError(403, "Пробные минуты закончились. Это общий лимит для загруженных звонков и тренажёра.");
       const key = process.env.YANDEX_TTS_KEY;
       const folder = process.env.YANDEX_FOLDER_ID;
       if (!key || !folder) throw new HttpError(503, "no-tts");
