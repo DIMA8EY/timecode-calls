@@ -359,6 +359,12 @@ describe("записи звонков", () => {
     fsm.writeFileSync(s.audioFile(`${id}.mp3`), "audio");
     s.setAudio(id, `${id}.mp3`);
     expect(s.audioOf(o, id)?.name).toBe(`${id}.mp3`);
+    expect(s.getCall(o, id)?.audio).toBe(`${id}.mp3`);
+    expect(s.listCalls(o).find((c) => c.id === id)?.audio).toBe(`${id}.mp3`);
+    fsm.rmSync(s.audioFile(`${id}.mp3`));
+    expect(s.getCall(o, id)).toMatchObject({ audio: null, audio_missing: true });
+    expect(s.listCalls(o).find((c) => c.id === id)?.audio).toBeNull();
+    fsm.writeFileSync(s.audioFile(`${id}.mp3`), "audio");
     expect(s.audioOf(m1, id)).not.toBeNull();
     expect(s.audioOf(m2, id)).toBeNull(); // чужая запись
     const other = await s.registerCompany("Чужая", "Ян", "y@other.ru", "password123");

@@ -371,7 +371,7 @@ export async function changePassword(userId: number, current: string, next: stri
 type CallRow = {
   id: number; manager_id: number | null; manager_name?: string | null; filename: string; created: number; status: string;
   error: string | null; duration: number | null; score: number | null; loss_at: number | null;
-  rejected: number | null; model: string | null; mock: number; transcript: string | null; findings: string | null;
+  rejected: number | null; model: string | null; mock: number; audio: string | null; transcript: string | null; findings: string | null;
 };
 
 export const FREE_MINUTES_LIMIT = TRIAL.minutes;
@@ -584,6 +584,10 @@ export const audioDir = path.join(dir, "audio");
 fs.mkdirSync(audioDir, { recursive: true });
 export const AUDIO_DAYS = Math.max(1, Number(process.env.AUDIO_RETENTION_DAYS) || 30);
 export const audioFile = (name: string) => path.join(audioDir, path.basename(name));
+function audioAvailable(name: string | null): boolean {
+  if (!name) return false;
+  try { return fs.statSync(audioFile(name)).isFile(); } catch { return false; }
+}
 export function setAudio(id: number, name: string) { db.prepare("UPDATE calls SET audio = ? WHERE id = ?").run(name, id); }
 export function audioOf(user: User, id: number): { file: string; name: string; filename: string } | null {
   const row = db.prepare("SELECT audio, manager_id, filename FROM calls WHERE id = ? AND company_id = ?").get(id, user.company_id) as
@@ -591,7 +595,7 @@ export function audioOf(user: User, id: number): { file: string; name: string; f
   if (!row?.audio) return null;
   if (user.role === "mgr" && row.manager_id !== user.id) return null;
   const file = audioFile(row.audio);
-  return fs.existsSync(file) ? { file, name: row.audio, filename: row.filename } : null;
+  return audioAvailable(row.audio) ? { file, name: row.audio, filename: row.filename } : null;
 }
 /** Удаляет записи старше срока хранения. Текст разговора и оценка остаются. */
 export function purgeAudio(days = AUDIO_DAYS): number {
@@ -626,7 +630,7 @@ function callWhere(user: User, f: CallFilters) {
 export function listCalls(user: User, offset = 0, limit = 50, filters: CallFilters = {}): (Omit<CallRow, "transcript" | "findings"> & {criteria:{code:string;verdict:string}[]})[] {
   const { where, args } = callWhere(user, filters);
   const rows = db.prepare(`${CALL_SELECT} WHERE ${where} ORDER BY c.created DESC LIMIT ? OFFSET ?`).all(...args, Math.min(Math.max(1, limit | 0), 100), Math.max(0, offset | 0)) as CallRow[];
-  return rows.map(({ transcript: _t, findings, ...rest }) => ({ ...rest, criteria: ((safeParse(findings) ?? []) as {code:string;verdict:string}[]).map((f)=>({code:f.code,verdict:f.verdict})) }));
+  return rows.map(({ transcript: _t, findings, ...rest }) => ({ ...rest, audio: audioAvailable(rest.audio) ? rest.audio : null, criteria: ((safeParse(findings) ?? []) as {code:string;verdict:string}[]).map((f)=>({code:f.code,verdict:f.verdict})) }));
 }
 export function countCalls(user: User, filters: CallFilters = {}): number {
   const { where, args } = callWhere(user, filters);
@@ -649,7 +653,8 @@ export function getCall(user: User, id: number) {
   const row = db.prepare(`${CALL_SELECT} WHERE c.id = ? AND c.company_id = ?`).get(id, user.company_id) as CallRow | undefined;
   if (!row) return null;
   if (user.role === "mgr" && row.manager_id !== user.id) return null;
-  return { ...row, transcript: safeParse(row.transcript), findings: safeParse(row.findings) };
+  const available = audioAvailable(row.audio);
+  return { ...row, audio: available ? row.audio : null, audio_missing: !!row.audio && !available, transcript: safeParse(row.transcript), findings: safeParse(row.findings) };
 }
 /** Привязка уже загруженного звонка к менеджеру без повторного распознавания. */
 export function assignCallManager(actor: User, callId: number, managerId: number | null) {

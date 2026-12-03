@@ -869,6 +869,7 @@
           back
         ]));
         if (c.audio) box.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Запись звонка"]), h("audio", { controls: "", preload: "metadata", src: "/api/calls/" + c.id + "/audio", style: "width:100%;margin-top:10px" })]));
+        else if (c.audio_missing) box.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Запись звонка"]), h("p", { class: "sub2" }, ["Аудиофайл сейчас недоступен. Расшифровка сохранена. Обратитесь в поддержку, если у вас остался исходный файл записи."])]));
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"])]), transcriptBox(c.transcript, null)]));
         return;
       }
@@ -884,6 +885,10 @@
           h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Запись хранится до " + until + ", затем удаляется. Текст разговора и оценка остаются."])
         ]));
       }
+      else if (c.audio_missing) box.appendChild(h("div", { class: "card p" }, [
+        h("b", {}, ["Запись звонка"]),
+        h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Аудиофайл сейчас недоступен. Расшифровка и оценка сохранены. Если исходный файл остался у вас, обратитесь в поддержку."])
+      ]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Проверка по оценочной карте"])]), findingsList(c.findings)]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), h("span", { class: "hint" }, ["отметка в конце: следующий шаг не подтверждён; это сигнал риска"])]), transcriptBox(c.transcript, c.loss_at)]));
     }).catch(function (e) { fail(box, e); });
