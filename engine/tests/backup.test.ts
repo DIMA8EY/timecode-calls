@@ -39,9 +39,12 @@ describe("резервная копия записей", () => {
       const data=path.join(root,"data"),backups=path.join(root,"backups"); fs.mkdirSync(path.join(data,"audio"),{recursive:true});
       const db=new DatabaseSync(path.join(data,"moment.db")); db.exec("CREATE TABLE calls (audio TEXT); INSERT INTO calls VALUES ('lost.mp3')"); db.close();
       const day=new Date().toISOString().slice(0,10),final=path.join(backups,`backup-${day}`); fs.mkdirSync(final,{recursive:true}); fs.writeFileSync(path.join(final,"marker"),"last-known-good");
+      const stale=path.join(backups,`incomplete-${day}-1`); fs.mkdirSync(stale,{recursive:true}); fs.writeFileSync(path.join(stale,"marker"),"old diagnostic");
+      const old=new Date(Date.now()-15*86400000); fs.utimesSync(stale,old,old);
       const script=path.resolve("scripts/backup.mjs");
       expect(()=>execFileSync(process.execPath,[script],{env:{...process.env,DATA_DIR:data,BACKUP_DIR:backups},timeout:30_000,stdio:"pipe"})).toThrow();
       expect(fs.readFileSync(path.join(final,"marker"),"utf8")).toBe("last-known-good");
+      expect(fs.existsSync(stale)).toBe(false);
       const partial=fs.readdirSync(backups).find(name=>name.startsWith("incomplete-"));
       expect(partial).toBeTruthy();
       expect(JSON.parse(fs.readFileSync(path.join(backups,partial!,"manifest.json"),"utf8"))).toMatchObject({complete:false,referenced:1,missingCount:1});

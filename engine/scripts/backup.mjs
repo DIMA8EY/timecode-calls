@@ -68,6 +68,12 @@ try {
     // Keep diagnostic value, but never let a partial snapshot replace or rotate a complete one.
     const incomplete=path.join(outDir,`incomplete-${day}-${Date.now()}`);
     fs.renameSync(temp,incomplete);
+    const incompleteCutoff=Date.now()-keepDays*86400000;
+    for(const name of fs.readdirSync(outDir)) {
+      if(!/^incomplete-\d{4}-\d{2}-\d{2}-\d+$/.test(name)) continue;
+      const stale=path.join(outDir,name);
+      if(fs.statSync(stale).mtimeMs<incompleteCutoff) fs.rmSync(stale,{recursive:true,force:true});
+    }
     console.error(`Неполная резервная копия сохранена отдельно: аудио ${names.length-missing.length}/${names.length}; штатная копия не заменена`);
     throw new Error(`Резервная копия неполная: отсутствуют аудиофайлы для ${missing.length} ссылок`);
   }
