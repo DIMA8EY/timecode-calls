@@ -123,7 +123,7 @@ describe("отчёт", () => {
     transcript: t,
     findings: [{ code: "B1", verdict: "bad" as const, quote: "", at: 8, why: "цена до вопросов" }],
     scored: score([{ code: "B1", verdict: "bad" as const, quote: "", at: 8, why: "" }]),
-    lossAt: 8, rejected: 1, model: "claude-opus-5-5",
+    lossAt: 8, rejected: 1, model: "yandexgpt",
   };
 
   it("собирается и содержит оценку", () => {

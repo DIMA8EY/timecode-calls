@@ -1126,14 +1126,28 @@
       h("div", { class: "phkeys" }, [callBtn, hangBtn]),
       callLabel, note
     ]);
-    var clockTimer = null, callStart = 0, trainingStartedAt = 0;
+    var clockTimer = null, callStart = 0, responseWaitTimer = null, responseTimedOut = false;
+    function clearResponseWait() {
+      if (responseWaitTimer) { clearTimeout(responseWaitTimer); responseWaitTimer = null; }
+    }
+    function waitForResponse() {
+      clearResponseWait();
+      if (done || busy || hangup) return;
+      hint.textContent = "Клиент ждёт ответа — до 60 секунд";
+      responseWaitTimer = setTimeout(function () {
+        responseWaitTimer = null;
+        if (done || busy || hangup) return;
+        responseTimedOut = true; hangup = true;
+        if (call) endCall(true); else finish();
+      }, 60000);
+    }
     function paintClock() {
       var now = new Date();
       phClock.textContent = now.getHours() + ":" + (now.getMinutes() < 10 ? "0" : "") + now.getMinutes();
       if (callStart) phTimer.textContent = mmss(Math.floor((Date.now() - callStart) / 1000));
     }
     function startCallClock() {
-      callStart = Date.now(); if (!trainingStartedAt) trainingStartedAt = callStart; convTitle.textContent = "Расшифровка звонка";
+      callStart = Date.now(); convTitle.textContent = "Расшифровка звонка";
       phTimer.style.display = ""; phStatus.textContent = "Идёт разговор"; phStatus.className = "phstat live";
       phAv.classList.add("ring"); callBtn.disabled = true; hangBtn.disabled = false;
       paintClock(); clockTimer = setInterval(paintClock, 1000);
@@ -1146,12 +1160,12 @@
     }
 
     if (!info.llm) {
-      r.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Тренажёр не подключён"]), h("p", { class: "sub2", style: "margin-top:6px" }, ["Нужен ключ модели (YANDEX_GPT_KEY или ANTHROPIC_API_KEY) в настройках сервера."])]));
+      r.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Тренажёр не подключён"]), h("p", { class: "sub2", style: "margin-top:6px" }, ["Не настроен ключ YandexGPT в настройках сервера."])]));
       return;
     }
     r.appendChild(h("div", { class: "card p" }, [
       h("b", { style: "font-size:15px" }, [client.name + " · " + client.role]),
-      h("p", { class: "sub2", style: "margin-top:6px" }, ["Вы звоните вымышленному клиенту вхолодную. У него свой характер: он может торопиться, отговариваться и перебивать. Его доверие и терпение меняются от ваших слов: вопросы и точные формулировки их повышают, монологи и давление понижают. Можно писать или позвонить голосом. Разговор идёт без ограничений: пока клиент не бросит трубку или вы не завершите звонок. После этого система проверит его по оценочной карте. Голос клиента настраивается в «Настройках»."]),
+      h("p", { class: "sub2", style: "margin-top:6px" }, ["Вы звоните вымышленному клиенту вхолодную. У него свой характер: он может торопиться, отговариваться и перебивать. Его доверие и терпение меняются от ваших слов: вопросы и точные формулировки их повышают, монологи и давление понижают. Можно писать или позвонить голосом. После каждой реплики клиент ждёт ответ не больше минуты, затем завершает звонок. Паузы ожидания не входят в пробные минуты. После звонка система проверит разговор по оценочной карте. Голос клиента настраивается в «Настройках»."]),
       h("div", { style: "margin-top:10px" }, [h("button", { class: "btn ghost sm", type: "button", onclick: function () { if (hist.length > 1 || call) { hint.textContent = "клиента можно сменить до начала разговора"; return; } trainCfg = null; go("train"); } }, ["Выбрать другого клиента"])])
     ]));
     r.appendChild(h("div", { class: "callwrap" }, [
@@ -1165,26 +1179,26 @@
     ]));
     r.appendChild(after);
     paintClock();
-    hint.textContent = "без ограничения реплик";
+    hint.textContent = "ответьте клиенту в течение минуты";
     note.textContent = info.tts ? "клиент говорит голосом Яндекса" : "клиент говорит голосом браузера";
 
     function scroll() { chat.scrollTop = chat.scrollHeight; }
     function clientSays(txt) { chat.appendChild(h("div", { class: "msg cli" }, [h("span", { class: "who" }, ["Клиент"]), txt])); hist.push({ role: "assistant", text: txt }); scroll(); }
-    function iSay(txt) { if (!trainingStartedAt) trainingStartedAt = Date.now(); chat.appendChild(h("div", { class: "msg me" }, [h("span", { class: "who" }, ["Вы"]), txt])); hist.push({ role: "user", text: txt }); hangBtn.disabled = false; scroll(); }
+    function iSay(txt) { clearResponseWait(); chat.appendChild(h("div", { class: "msg me" }, [h("span", { class: "who" }, ["Вы"]), txt])); hist.push({ role: "user", text: txt }); hangBtn.disabled = false; scroll(); }
     function userTurns() { return hist.filter(function (m) { return m.role === "user"; }).length; }
     function finish() {
       if (done) return; done = true;
-      var durationSec = trainingStartedAt ? Math.max(1, Math.ceil((Date.now() - trainingStartedAt) / 1000)) : 1;
+      clearResponseWait();
       endCall(false);
       input.disabled = true; send.disabled = true; callBtn.disabled = true; hangBtn.disabled = true; hint.textContent = "проверяю разговор…";
-      jpost("/api/trainer/grade", { history: hist, durationSec: durationSec }).then(function (a) {
+      jpost("/api/trainer/grade", { history: hist }).then(function (a) {
         if (a.trialQuota && info.plan && info.plan.trial) {
           info.plan.limit = a.trialQuota.limit; info.plan.used = a.trialQuota.used; info.plan.left = a.trialQuota.left;
           info.trainerQuota = { limit: a.trialQuota.limit, left: a.trialQuota.left };
           addQuota();
         }
         hint.textContent = "разговор завершён";
-        after.appendChild(h("div", { class: "card p" }, [h("b", {}, [hangup ? "Клиент бросил трубку" : "Вы завершили звонок"]), h("p", { class: "sub2", style: "margin:6px 0 0" }, [hangup ? "Терпение клиента закончилось раньше, чем вы договорились о шаге. Посмотрите, где оно упало." : "Звонок закончили вы. Важно, чтобы к этому моменту был назван следующий шаг с датой."])]));
+        after.appendChild(h("div", { class: "card p" }, [h("b", {}, [responseTimedOut ? "Клиент завершил звонок" : hangup ? "Клиент бросил трубку" : "Вы завершили звонок"]), h("p", { class: "sub2", style: "margin:6px 0 0" }, [responseTimedOut ? "Вы не ответили в течение минуты. Время ожидания не списано из пробных минут." : hangup ? "Терпение клиента закончилось раньше, чем вы договорились о шаге. Посмотрите, где оно упало." : "Звонок закончили вы. Важно, чтобы к этому моменту был назван следующий шаг с датой."])]));
         var tk2 = a.transcript ? talkCard(a.transcript, true) : null; if (tk2) after.appendChild(tk2);
         after.appendChild(h("div", { class: "card" }, [
           h("div", { class: "ch" }, [h("h2", {}, ["Разбор тренировки"]), h("span", { class: "big-score" }, [a.score + " из 100"])]),
@@ -1208,7 +1222,7 @@
       busy = true; hint.textContent = "клиент отвечает…";
       return jpost("/api/trainer/reply", { history: hist, interjected: interjected || "", clientId: client.id, objections: trainCfg.queue, state: cState, talkSec: talkSec || 0 }).then(function (d) {
         busy = false; cState = d.state; paintMeters(); clientSays(d.reply); hangup = !!d.ended;
-        hint.textContent = hangup ? "клиент положил трубку" : "без ограничения реплик"; return d.reply;
+        hint.textContent = hangup ? "клиент положил трубку" : "жду ваш ответ — до 60 секунд"; return d.reply;
       }).catch(function (e) { busy = false; hint.textContent = "ошибка: " + e.message; throw e; });
     }
     function submit() {
@@ -1216,12 +1230,13 @@
       var v = input.value.trim(); if (!v) return input.focus();
       input.value = ""; iSay(v);
       // Для текста длительность речи прикидываем по длине: около 14 знаков в секунду.
-      reply("", v.length / 14).then(function () { if (hangup) finish(); }).catch(function () {});
+    reply("", v.length / 14).then(function () { if (hangup) finish(); else waitForResponse(); }).catch(function () { if (!done) waitForResponse(); });
     }
-    leaveHook = function () { done = true; endCall(false); };
+    leaveHook = function () { clearResponseWait(); done = true; endCall(false); };
     send.addEventListener("click", submit);
     input.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); });
-    clientSays(character.opening); paintMeters();
+    input.addEventListener("input", function () { if (!call && !busy && !done) waitForResponse(); });
+    clientSays(character.opening); paintMeters(); waitForResponse();
 
     /* ---- голосовой звонок: микрофон → SpeechKit → модель → голос клиента ---- */
     function speak(text) {
@@ -1243,6 +1258,7 @@
       });
     }
     function endCall(grade) {
+      clearResponseWait();
       if (!call) return;
       var c = call; call = null;
       try { c.proc.disconnect(); c.stream.getTracks().forEach(function (t) { t.stop(); }); c.ctx.close(); } catch (e) {}
@@ -1261,6 +1277,7 @@
         return;
       }
       if (!navigator.mediaDevices) { hint.textContent = "Микрофон доступен только на https или localhost"; return; }
+      clearResponseWait();
       navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
         var ctx = new (window.AudioContext || window.webkitAudioContext)();
         var proc = ctx.createScriptProcessor(4096, 1, 1);
@@ -1295,14 +1312,14 @@
             return;
           }
           if (!c.listening) return;
-          if (rms > 0.015) { c.voiced += dur; c.lastVoice = now; }
+          if (rms > 0.015) { if (!c.voiced) clearResponseWait(); c.voiced += dur; c.lastVoice = now; }
           if (c.voiced > 0) c.chunks.push(new Float32Array(d));
           if (c.voiced > 0.4 && now - c.lastVoice > 1000) { c.listening = false; recognise(); }
           else if (c.voiced > MAX_TALK) { c.listening = false; recognise(); }
           else if (c.voiced > c.cutAt && !c.interjected) cutIn();
         };
         ctx.createMediaStreamSource(stream).connect(proc); proc.connect(ctx.destination);
-        function listen() { if (call !== c || c.listening) return; c.chunks = []; c.voiced = 0; c.interjected = ""; c.cutAt = cState.patience <= 3 ? 3 + Math.random() * 2 : cState.patience >= 7 ? 8 + Math.random() * 4 : 5 + Math.random() * 3; c.lastVoice = Date.now(); c.listening = true; hint.textContent = "🎤 говорите…"; }
+        function listen() { if (call !== c || c.listening) return; c.chunks = []; c.voiced = 0; c.interjected = ""; c.cutAt = cState.patience <= 3 ? 3 + Math.random() * 2 : cState.patience >= 7 ? 8 + Math.random() * 4 : 5 + Math.random() * 3; c.lastVoice = Date.now(); c.listening = true; waitForResponse(); hint.textContent = "🎤 говорите… · ответьте в течение минуты"; }
         function recognise() {
           hint.textContent = "распознаю…";
           var interjected = c.interjected, talk = c.voiced;
@@ -1456,7 +1473,7 @@
   }
   function scrTrainHub(r) {
     if (!info.llm) {
-      r.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Тренажёр не подключён"]), h("p", { class: "sub2", style: "margin-top:6px" }, ["Нужен ключ модели (YANDEX_GPT_KEY или ANTHROPIC_API_KEY) в настройках сервера."])]));
+      r.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Тренажёр не подключён"]), h("p", { class: "sub2", style: "margin-top:6px" }, ["Не настроен ключ YandexGPT в настройках сервера."])]));
       return;
     }
     var tq = info.trainerQuota, trainerOut = tq && tq.left !== null && tq.left <= 0;

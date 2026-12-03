@@ -8,7 +8,6 @@ import zlib from "node:zlib";
 import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { pickTranscriber } from "./transcribe/index.js";
-import { analyze } from "./analyze.js";
 import { analyzeYandex } from "./analyze-yandex.js";
 import { RUBRIC } from "./rubric.js";
 import { llmName, complete } from "./llm.js";
@@ -180,7 +179,7 @@ async function assignRoles(t: Transcript): Promise<Transcript> {
   } catch { return t; }
 }
 
-function shapeAnalysis(a: Awaited<ReturnType<typeof analyze>>) {
+function shapeAnalysis(a: Awaited<ReturnType<typeof analyzeYandex>>) {
   const titles = Object.fromEntries(RUBRIC.map((c) => [c.code, { title: c.title, block: c.block }]));
   return {
     score: a.scored.score, max: a.scored.max, byBlock: a.scored.byBlock, counts: a.scored.counts,
@@ -188,7 +187,7 @@ function shapeAnalysis(a: Awaited<ReturnType<typeof analyze>>) {
     findings: a.findings.map((f) => ({ ...f, ...(titles[f.code] ?? { title: f.code, block: "" }) })),
   };
 }
-const runAnalysis = (t: Transcript) => (llmName() === "claude" ? analyze(t) : analyzeYandex(t));
+const runAnalysis = (t: Transcript) => analyzeYandex(t);
 
 /** Приём записи: проверки, поток в файл, постановка в очередь. Общий для кабинета и для API с ключом. */
 async function acceptUpload(req: http.IncomingMessage, user: store.User, name: string, managerId: number | null, externalId?: string, crm?: { source: string; employeeId: string; callId: string }, trustedIntegration = false): Promise<number> {
@@ -240,7 +239,7 @@ async function processCall(id: number, srcFile: string, filename: string) {
     const tr = pickTranscriber();
     const t = await assignRoles(await tr.run(file));
     const transcriptCreatedAt = Date.now();
-    if (!llmName()) throw new Error("Не задан ключ модели для разбора (YANDEX_GPT_KEY или ANTHROPIC_API_KEY)");
+    if (!llmName()) throw new Error("Не задан ключ модели для разбора (YANDEX_GPT_KEY)");
     // Если до ЛПР не дозвонились (секретарь, автоответчик), звонок не оцениваем и в статистику не берём.
     const oc = await classifyOutcome(t);
     if (oc.kind === "no_contact") {
@@ -842,7 +841,7 @@ const server = http.createServer(async (req, res) => {
       const envPath = path.resolve(here, "../.env");
       const raw = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
       // Читаем только известные ключи — не отдаём произвольное содержимое файла
-      const known = ["YANDEX_API_KEY","YANDEX_STT_KEY","YANDEX_GPT_KEY","YANDEX_FOLDER_ID","YANDEX_GPT_MODEL","YANDEX_TTS_KEY","YANDEX_TTS_VOICE","YANDEX_TTS_SPEED","ANTHROPIC_API_KEY","YOOKASSA_SHOP_ID","YOOKASSA_SECRET_KEY","YOOKASSA_RECEIPT","YOOKASSA_VAT_CODE","SMTP_HOST","SMTP_PORT","SMTP_USER","SMTP_PASS","SMTP_FROM","SITE_URL","TG_TOKEN","TG_CHAT","PORT"];
+      const known = ["YANDEX_API_KEY","YANDEX_STT_KEY","YANDEX_GPT_KEY","YANDEX_FOLDER_ID","YANDEX_GPT_MODEL","YANDEX_GPT_FAST_MODEL","YANDEX_TTS_KEY","YANDEX_TTS_VOICE","YANDEX_TTS_SPEED","YOOKASSA_SHOP_ID","YOOKASSA_SECRET_KEY","YOOKASSA_RECEIPT","YOOKASSA_VAT_CODE","SMTP_HOST","SMTP_PORT","SMTP_USER","SMTP_PASS","SMTP_FROM","SITE_URL","TG_TOKEN","TG_CHAT","PORT"];
       const vals: Record<string, string> = {};
       for (const line of raw.split(/\r?\n/)) {
         const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
@@ -854,7 +853,7 @@ const server = http.createServer(async (req, res) => {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
       const b = await json<Record<string, unknown>>(req);
       const envPath = path.resolve(here, "../.env");
-      const known = ["YANDEX_API_KEY","YANDEX_STT_KEY","YANDEX_GPT_KEY","YANDEX_FOLDER_ID","YANDEX_GPT_MODEL","YANDEX_TTS_KEY","YANDEX_TTS_VOICE","YANDEX_TTS_SPEED","ANTHROPIC_API_KEY","YOOKASSA_SHOP_ID","YOOKASSA_SECRET_KEY","YOOKASSA_RECEIPT","YOOKASSA_VAT_CODE","SMTP_HOST","SMTP_PORT","SMTP_USER","SMTP_PASS","SMTP_FROM","SITE_URL","TG_TOKEN","TG_CHAT","PORT"];
+      const known = ["YANDEX_API_KEY","YANDEX_STT_KEY","YANDEX_GPT_KEY","YANDEX_FOLDER_ID","YANDEX_GPT_MODEL","YANDEX_GPT_FAST_MODEL","YANDEX_TTS_KEY","YANDEX_TTS_VOICE","YANDEX_TTS_SPEED","YOOKASSA_SHOP_ID","YOOKASSA_SECRET_KEY","YOOKASSA_RECEIPT","YOOKASSA_VAT_CODE","SMTP_HOST","SMTP_PORT","SMTP_USER","SMTP_PASS","SMTP_FROM","SITE_URL","TG_TOKEN","TG_CHAT","PORT"];
       // Читаем существующий файл и обновляем только переданные ключи
       const raw = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
       const lines: string[] = raw ? raw.split(/\r?\n/) : [];
@@ -1129,12 +1128,11 @@ const server = http.createServer(async (req, res) => {
       throttle("train:" + user.id, 80);
       const tq = store.trainerQuota(user.company_id);
       if (tq.left !== null && tq.left <= 0) throw new HttpError(403, "Пробные минуты закончились. Это общий лимит для загруженных звонков и тренажёра.");
-      const { history, durationSec } = await json<{ history: unknown; durationSec?: unknown }>(req);
+      const { history } = await json<{ history: unknown }>(req);
       const h = cleanHistory(history);
-      if (!llmName()) throw new HttpError(503, "Не задан ключ модели");
+      if (!llmName()) throw new HttpError(503, "Не задан ключ модели YandexGPT");
       const a = shapeAnalysis(await gradeTraining(h));
-      const elapsed = typeof durationSec === "number" && Number.isFinite(durationSec) ? Math.max(1, Math.min(7200, Math.ceil(durationSec))) : undefined;
-      try { store.saveTraining(user, { score: a.score, model: a.model, transcript: a.transcript, findings: a.findings, durationSec: elapsed }); }
+      try { store.saveTraining(user, { score: a.score, model: a.model, transcript: a.transcript, findings: a.findings }); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось сохранить разбор тренировки")); }
       return send(res, 200, { ...a, trialQuota: store.quota(user.company_id) });
     }

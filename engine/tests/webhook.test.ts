@@ -27,7 +27,7 @@ beforeAll(async () => {
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "moment-wh-"));
   process.env.NO_LISTEN = "1"; process.env.SKIP_DOTENV = "1";
   process.env.TRUST_PROXY = "1"; process.env.WEBHOOK_ALLOW_PRIVATE = "1";
-  delete process.env.YANDEX_GPT_KEY; delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.YANDEX_GPT_KEY;
   store = await import("../src/store.js");
   server = (await import("../src/server.js")).server;
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));

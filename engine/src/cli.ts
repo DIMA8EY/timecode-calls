@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pickTranscriber } from "./transcribe/index.js";
-import { analyze } from "./analyze.js";
 import { analyzeYandex } from "./analyze-yandex.js";
 import { report } from "./report.js";
 
@@ -19,19 +18,15 @@ async function main() {
   const transcript = await tr.run(file);
   console.log(`  реплик: ${transcript.lines.length}, длительность: ${transcript.duration} с`);
 
-  // Claude точнее, YandexGPT дешевле и остаётся внутри страны.
-  // Берём то, на что есть ключ; если есть оба — Claude.
-  const useClaude = !!process.env.ANTHROPIC_API_KEY;
   const hasYa = !!(process.env.YANDEX_GPT_KEY || process.env.YANDEX_API_KEY) && !!process.env.YANDEX_FOLDER_ID;
-  if (!useClaude && !hasYa) {
+  if (!hasYa) {
     console.error(
-      "Разбирать нечем. Задайте в .env либо ANTHROPIC_API_KEY,\n" +
-      "либо YANDEX_GPT_KEY (область yc.ai.languageModels.execute) вместе с YANDEX_FOLDER_ID."
+      "Разбирать нечем. Задайте YANDEX_GPT_KEY (область yc.ai.languageModels.execute) вместе с YANDEX_FOLDER_ID."
     );
     process.exit(1);
   }
-  console.log(`Разбор (${useClaude ? "Claude" : "YandexGPT"})…`);
-  const a = useClaude ? await analyze(transcript) : await analyzeYandex(transcript);
+  console.log("Разбор (YandexGPT)…");
+  const a = await analyzeYandex(transcript);
 
   const out = path.join("out", path.basename(file, path.extname(file)) + ".html");
   fs.mkdirSync("out", { recursive: true });

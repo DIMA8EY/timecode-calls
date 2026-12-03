@@ -1,5 +1,4 @@
 import { complete, type Msg } from "./llm.js";
-import { analyze } from "./analyze.js";
 import { analyzeYandex } from "./analyze-yandex.js";
 import type { Analysis, Transcript } from "./types.js";
 import { personaById, type Persona } from "./personas.js";
@@ -141,9 +140,14 @@ export async function stepClient(history: Msg[], client: ClientDef, product: str
 /** Тренировка оценивается той же картой и той же защитой от выдумок, что и реальный звонок. */
 export async function gradeTraining(history: Msg[]): Promise<Analysis> {
   const opening = startsWithOpening(history) ? history[0]!.text : SCENARIO.opening;
-  const lines: Transcript["lines"] = [{ at: 0, who: "client", text: opening }];
-  if (startsWithOpening(history)) history = history.slice(1);
-  history.forEach((m, i) => lines.push({ at: (i + 1) * 6, who: m.role === "user" ? "manager" : "client", text: m.text }));
-  const t: Transcript = { duration: (history.length + 1) * 6 + 5, lines, engine: "тренажёр (текстовый)" };
-  return process.env.ANTHROPIC_API_KEY ? analyze(t) : analyzeYandex(t);
+  const exchanges = startsWithOpening(history) ? history : [{ role: "assistant" as const, text: opening }, ...history];
+  let at = 0;
+  const lines: Transcript["lines"] = exchanges.map((m) => {
+    const line = { at, who: m.role === "user" ? "manager" as const : "client" as const, text: m.text };
+    // Estimate active speaking time from recognized text; idle time between turns is excluded.
+    at += Math.max(1, Math.ceil(Array.from(m.text).length / 14));
+    return line;
+  });
+  const t: Transcript = { duration: Math.max(1, at), lines, engine: "тренажёр (текстовый)" };
+  return analyzeYandex(t);
 }
