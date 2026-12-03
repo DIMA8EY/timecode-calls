@@ -21,16 +21,24 @@ function norm(s: string): string {
  * молча: пользователь должен видеть, что здесь система отказалась утверждать.
  */
 /** Цитата должна целиком лежать в одной реплике и совпадать по границам слов: «нет» не найдётся внутри «интернет», а фраза не склеится из двух говорящих. */
-function inLine(q: string, lines: string[]): boolean {
+function quoteAt(q: string, t: Transcript, managerOnly: boolean): number | null {
   const needle = ` ${q} `;
-  return lines.some((l) => l.includes(needle));
+  // Сначала проверяем отдельные сегменты, затем фразы, разделённые на 2–3
+  // соседних сегмента. Так timestamp указывает на начало самой цитаты.
+  for (let span = 1; span <= 3; span++) {
+    for (let i = 0; i + span <= t.lines.length; i++) {
+      const first = t.lines[i]!;
+      if (managerOnly && first.who !== "manager") continue;
+      const group = t.lines.slice(i, i + span);
+      if (group.some((line) => line.who !== first.who)) continue;
+      const text = group.map((line) => norm(line.text)).join(" ");
+      if (` ${text.trim()} `.includes(needle)) return first.at;
+    }
+  }
+  return null;
 }
 
 export function guard(raw: unknown[], t: Transcript): { findings: Finding[]; rejected: number } {
-  const padded = (s: string) => ` ${norm(s)} `;
-  const all = t.lines.map((l) => padded(l.text));
-  // Похвалу («выполнил», «частично») подтверждают только слова менеджера: фразой клиента или подставленным в реплику текстом оценку не получить.
-  const mgr = t.lines.filter((l) => l.who !== "client").map((l) => padded(l.text));
   const seen = new Set<string>();
   const findings: Finding[] = [];
   let rejected = 0;
@@ -49,7 +57,6 @@ export function guard(raw: unknown[], t: Transcript): { findings: Finding[]; rej
     // «Как надо было» нужен только там, где менеджер сделал не так или не сделал.
     const better = (verdict === "bad" || verdict === "warn") && typeof f.better === "string" ? f.better.trim().slice(0, 300) : "";
     const extra = better ? { better } : {};
-    const at = typeof f.at === "number" && f.at >= 0 && f.at <= t.duration ? Math.round(f.at) : null;
 
     // na не требует цитаты: это честное «данных нет».
     if (verdict === "na") {
@@ -61,7 +68,7 @@ export function guard(raw: unknown[], t: Transcript): { findings: Finding[]; rej
     // но тогда и ссылаться на слова нельзя: пустая цитата допустима только здесь.
     if (!quote) {
       if (verdict === "bad") {
-        findings.push({ code, verdict, quote: "", at, why: why || "нужного в разговоре не прозвучало", ...extra });
+        findings.push({ code, verdict, quote: "", at: null, why: why || "нужного в разговоре не прозвучало", ...extra });
       } else {
         rejected++;
         findings.push({ code, verdict: "na", quote: "", at: null, why: why,
@@ -71,15 +78,16 @@ export function guard(raw: unknown[], t: Transcript): { findings: Finding[]; rej
     }
 
     const q = norm(quote);
-    const pool = verdict === "bad" ? all : mgr;
-    if (q.length < 3 || !inLine(q, pool)) {
+    const matchedAt = q.length >= 3 ? quoteAt(q, t, verdict !== "bad") : null;
+    if (matchedAt == null) {
       rejected++;
       findings.push({ code, verdict: "na", quote: "", at: null, why,
-        demoted: verdict === "bad" || inLine(q, all) ? "вывод снят: фраза не подтверждается словами менеджера" : "вывод снят: такой фразы в расшифровке нет" });
+        demoted: verdict !== "bad" && quoteAt(q, t, false) != null ? "вывод снят: фраза не подтверждается словами менеджера" : "вывод снят: такая фраза не найдена в расшифровке" });
       continue;
     }
 
-    findings.push({ code, verdict, quote, at, why, ...extra });
+    // Время берём из самой расшифровки, а не из числа, предложенного моделью.
+    findings.push({ code, verdict, quote, at: Math.max(0, Math.round(matchedAt)), why, ...extra });
   }
 
   return { findings, rejected };

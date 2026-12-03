@@ -41,6 +41,15 @@ describe("guard: проверка цитат", () => {
     const r = guard([f("A1", "ok", "компании Ромашка У нас нет интернета")], t);
     expect(r.findings[0]!.verdict).toBe("na");
   });
+  it("склеивает короткие соседние сегменты одной реплики и берёт её время из расшифровки", () => {
+    const split: Transcript = { ...t, lines: [
+      { at: 4, who: "manager", text: "Добрый день, меня зовут" },
+      { at: 5, who: "manager", text: "Пётр, компания Ромашка." },
+    ] };
+    const result = guard([f("A1", "ok", "Добрый день меня зовут Пётр компания Ромашка")], split);
+    expect(result.findings[0]!.verdict).toBe("ok");
+    expect(result.findings[0]!.at).toBe(4);
+  });
   it("слишком короткая цитата отклоняется", () => {
     expect(guard([f("A1", "ok", "до")], t).findings[0]!.verdict).toBe("na");
   });
@@ -59,7 +68,18 @@ describe("score: полнота разбора", () => {
   it("полный разбор проходит, явное «нет данных» считается ответом", () => {
     const na = RUBRIC.map((c) => ({ code: c.code, verdict: "na" as const, quote: "", at: null, why: "нет данных" }));
     expect(() => assertComplete(score(na))).not.toThrow();
+    expect(score(na).evaluated).toBe(0);
+    expect(score(na).evidenceCoverage).toBe(0);
     expect(() => assertComplete(score(fnd(RUBRIC.length)))).not.toThrow();
+  });
+  it("показывает фактическое покрытие веса, не включая na", () => {
+    const mixed = [
+      { code: "E1", verdict: "bad" as const, quote: "", at: null, why: "нет шага" },
+      ...RUBRIC.filter((c) => c.code !== "E1").map((c) => ({ code: c.code, verdict: "na" as const, quote: "", at: null, why: "нет данных" })),
+    ];
+    const result = score(mixed);
+    expect(result.evaluated).toBe(1);
+    expect(result.evidenceCoverage).toBe(RUBRIC.find((c) => c.code === "E1")!.weight / result.max);
   });
 });
 
@@ -70,6 +90,18 @@ describe("схема БД", () => {
     const v = Number((s.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
     expect(v).toBe(s.MIGRATIONS.length);
     expect(s.migrate()).toBe(s.MIGRATIONS.length);
+  });
+  it("миграция переносит риск E1 на конец разговора и убирает старые отметки по другим критериям", async () => {
+    const s = await import("../src/store.js");
+    const owner = await s.registerCompany("Миграция риска", "Тест", "risk-migration@example.ru", "password123");
+    const transcript = JSON.stringify({ duration: 60, lines: [{ at: 2, who: "manager", text: "Алло" }, { at: 54, who: "client", text: "До свидания" }] });
+    const insert = s.db.prepare("INSERT INTO calls(company_id,filename,created,status,duration,score,loss_at,rejected,model,mock,transcript,findings,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    const e1 = insert.run(owner.company_id, "e1.mp3", 1, "done", 60, 40, 8, 0, "test", 0, transcript, JSON.stringify([{ code: "E1", verdict: "bad" }]), "talk");
+    const other = insert.run(owner.company_id, "b1.mp3", 1, "done", 60, 40, 8, 0, "test", 0, transcript, JSON.stringify([{ code: "B1", verdict: "bad" }]), "talk");
+    s.db.exec("PRAGMA user_version = 13");
+    s.migrate();
+    expect((s.db.prepare("SELECT loss_at FROM calls WHERE id=?").get(Number(e1.lastInsertRowid)) as { loss_at: number }).loss_at).toBe(54);
+    expect((s.db.prepare("SELECT loss_at FROM calls WHERE id=?").get(Number(other.lastInsertRowid)) as { loss_at: number | null }).loss_at).toBeNull();
   });
 });
 

@@ -1,5 +1,5 @@
 import { UserError } from "./errors.js";
-import { RUBRIC, MAX_SCORE, byCode } from "./rubric.js";
+import { RUBRIC, MAX_SCORE } from "./rubric.js";
 import type { Finding, Scored, Transcript, Verdict } from "./types.js";
 
 /** Доля веса, которую даёт каждый вердикт. */
@@ -36,12 +36,20 @@ export function score(findings: Finding[]): Scored {
   }
 
   const answered = RUBRIC.filter((c) => map.has(c.code)).length / RUBRIC.length;
+  const evaluatedCriteria = RUBRIC.filter((c) => {
+    const f = map.get(c.code);
+    return !!f && f.verdict !== "na" && !f.demoted;
+  });
+  const evaluatedWeight = evaluatedCriteria.reduce((sum, c) => sum + c.weight, 0);
   return {
     score: max === 0 ? 0 : Math.round((got / max) * 100),
     max: MAX_SCORE,
     byBlock: [...blocks].map(([block, b]) => ({ block, got: Math.round(b.got), max: b.max })),
     counts,
     answered,
+    evaluated: evaluatedCriteria.length,
+    totalCriteria: RUBRIC.length,
+    evidenceCoverage: MAX_SCORE === 0 ? 0 : evaluatedWeight / MAX_SCORE,
   };
 }
 
@@ -51,18 +59,10 @@ export function assertComplete(s: Scored): void {
   if (s.answered < MIN_ANSWERED) throw new UserError("Разбор получился неполным: модель ответила не по всем пунктам карты. Загрузите запись ещё раз.");
 }
 
-/**
- * Момент потери — первая секунда, где провален тяжёлый пункт.
- * Это эвристика по весу, а не вывод модели: её легко объяснить клиенту.
- */
+/** Риск на завершении разговора: следующий шаг не подтверждён. Это не доказательство потери сделки. */
 export function lossMoment(findings: Finding[], t: Transcript): number | null {
-  // A confirmed next step means this call did not end in a loss. Timestamp 0
-  // on a missing-item finding is a model placeholder, not a located event.
-  if (findings.some((f) => f.code === "E1" && f.verdict === "ok")) return null;
-  const heavy = findings
-    .filter((f) => f.verdict === "bad" && f.at != null && f.at > 0 && (byCode.get(f.code)?.weight ?? 0) >= 8)
-    .sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-  const first = heavy[0];
-  if (!first || first.at == null) return null;
-  return Math.min(first.at, Math.max(0, t.duration - 1));
+  const nextStep = findings.find((f) => f.code === "E1");
+  if (!nextStep || nextStep.verdict !== "bad") return null;
+  const lastAt = t.lines.reduce((max, line) => Math.max(max, line.at), 0);
+  return Math.min(Math.max(0, Math.round(lastAt)), Math.max(0, t.duration - 1));
 }

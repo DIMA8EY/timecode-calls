@@ -541,6 +541,19 @@ export const MIGRATIONS: string[][] = [
     "ALTER TABLE trainings ADD COLUMN duration INTEGER NOT NULL DEFAULT 0",
     "UPDATE trainings SET duration = CASE WHEN json_valid(transcript) THEN MAX(1, COALESCE(CAST(json_extract(transcript, '$.duration') AS INTEGER), 1)) ELSE 1 END WHERE duration = 0",
   ],
+  [ // 14: риск помечается только при отсутствии следующего шага, на конце разговора
+    "UPDATE calls SET loss_at = NULL WHERE COALESCE(kind,'talk')='talk'",
+    `UPDATE calls
+      SET loss_at = MAX(0, MIN(
+        COALESCE((SELECT CAST(json_extract(line.value, '$.at') AS INTEGER)
+          FROM json_each(CASE WHEN json_valid(calls.transcript) THEN calls.transcript ELSE '{}' END, '$.lines') AS line
+          ORDER BY CAST(line.key AS INTEGER) DESC LIMIT 1), duration - 1),
+        duration - 1))
+      WHERE status='done' AND COALESCE(kind,'talk')='talk' AND mock=0 AND duration>0
+        AND json_valid(transcript) AND json_valid(findings)
+        AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(calls.findings) THEN calls.findings ELSE '[]' END) AS f
+          WHERE json_extract(f.value, '$.code')='E1' AND json_extract(f.value, '$.verdict')='bad')`,
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);

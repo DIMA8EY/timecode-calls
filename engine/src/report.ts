@@ -29,7 +29,7 @@ export function report(a: Analysis, title: string): string {
     .join("");
 
   const lines = a.transcript.lines
-    .map((l) => `<div class="l${l.who === "manager" ? " m" : ""}"><i>${mmss(l.at)}</i><span>${
+    .map((l, i) => `<div class="l${l.who === "manager" ? " m" : ""}${a.lossAt != null && i === a.transcript.lines.length - 1 ? " risk" : ""}"><i>${mmss(l.at)}</i><span>${
       l.who === "manager" ? "Менеджер" : l.who === "client" ? "Клиент" : "—"}</span><p>${esc(l.text)}</p></div>`)
     .join("");
 
@@ -65,6 +65,7 @@ tr:last-child td{border-bottom:0}
 .l i{font-style:normal;font-family:ui-monospace,monospace;font-size:12px;color:var(--ink3)}
 .l span{color:var(--ink3);font-size:12.5px}
 .l.m span{color:var(--acc);font-weight:600}
+.l.risk{background:#fff7ed;border-left:3px solid #b54708;padding-left:7px}
 .l p{margin:0}
 .note{font-size:12.5px;color:var(--ink3);padding:14px 18px;background:#fff;border:1px solid var(--line);border-radius:12px}
 @media(max-width:560px){.l{grid-template-columns:44px minmax(0,1fr);}.l span{grid-column:2}.l p{grid-column:2}}
@@ -74,7 +75,8 @@ tr:last-child td{border-bottom:0}
 
 <div class="card"><div class="pad">
   <div class="big">${s.score}<span> из 100</span></div>
-  ${a.lossAt != null ? `<p style="margin:10px 0 0;color:#b42318">Разговор перестал двигаться к сделке на ${mmss(a.lossAt)}.</p>` : ""}
+  ${a.lossAt != null ? `<p style="margin:10px 0 0;color:#b54708">Риск-сигнал: следующий шаг не подтверждён к завершению разговора (${mmss(a.lossAt)}). Это не доказывает, что клиент потерян.</p>` : ""}
+  <p style="margin:4px 0 0;color:#6b7280">Оценено ${s.evaluated} из ${s.totalCriteria} пунктов карты · учтено ${Math.round(s.evidenceCoverage * 100)}% её веса. «Нет данных» не входит в балл.</p>
   <ul>${blocks}</ul>
 </div></div>
 
@@ -86,6 +88,6 @@ tr:last-child td{border-bottom:0}
 Каждый положительный вывод подтверждён дословной цитатой — утверждения без цитаты система снимает сама${
   a.rejected ? ` (в этом разборе снято: ${a.rejected})` : ""}.
 Пункты с «·» означают, что по записи судить нельзя, а не что менеджер ошибся.
-Запись разговора — персональные данные: храните и передавайте её по тем же правилам, что и остальные данные клиента.</div>
+Запись разговора — персональные данные: храните и передавайте её по тем же правилам, что и остальные данные клиента. Снятые защитой выводы и пункты «нет данных» в оценку не входят.</div>
 </div></body></html>`;
 }

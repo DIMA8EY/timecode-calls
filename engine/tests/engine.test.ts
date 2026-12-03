@@ -22,7 +22,7 @@ describe("защита от выдумок", () => {
       [{ code: "A1", verdict: "ok", quote: "Меня зовут Пётр, компания Ромашка", at: 1, why: "представился" }], t);
     expect(rejected).toBe(1);
     expect(findings[0]?.verdict).toBe("na");
-    expect(findings[0]?.demoted).toMatch(/нет/);
+    expect(findings[0]?.demoted).toMatch(/не найдена/);
   });
 
   it("сверяет цитату без учёта регистра, ё и пунктуации", () => {
@@ -91,22 +91,23 @@ describe("оценка", () => {
   });
 });
 
-describe("момент потери", () => {
-  it("берёт первый проваленный тяжёлый пункт", () => {
+describe("риск отсутствия следующего шага", () => {
+  it("ставит отметку в конце звонка, когда E1 провален", () => {
+    const lines = [...t.lines, { at: 53, who: "manager" as const, text: "Всего доброго." }];
     const f = [
       { code: "A1", verdict: "bad" as const, quote: "", at: 0, why: "" },
       { code: "B1", verdict: "bad" as const, quote: "", at: 8, why: "" },
-      { code: "E1", verdict: "bad" as const, quote: "", at: 37, why: "" },
+      { code: "E1", verdict: "bad" as const, quote: "", at: null, why: "" },
     ];
-    expect(lossMoment(f, t)).toBe(8);
+    expect(lossMoment(f, { ...t, lines })).toBe(51);
   });
 
-  it("нет тяжёлых провалов — нет момента", () => {
-    expect(lossMoment([{ code: "A1", verdict: "bad", quote: "", at: 0, why: "" }], t)).toBeNull();
+  it("провал других тяжёлых пунктов сам по себе не ставит риск потери", () => {
+    expect(lossMoment([{ code: "B1", verdict: "bad", quote: "", at: 8, why: "" }], t)).toBeNull();
   });
 
-  it("не ставит момент на нулевой секунде", () => {
-    expect(lossMoment([{ code: "B1", verdict: "bad", quote: "", at: 0, why: "" }], t)).toBeNull();
+  it("не ставит риск, если критерий E1 не оценён", () => {
+    expect(lossMoment([{ code: "E1", verdict: "na", quote: "", at: null, why: "" }], t)).toBeNull();
   });
 
   it("не помечает потерей разговор с назначенным следующим шагом", () => {

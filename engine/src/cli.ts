@@ -38,7 +38,7 @@ async function main() {
   fs.writeFileSync(out, report(a, path.basename(file)), "utf8");
 
   console.log(`\nОценка: ${a.scored.score} из 100`);
-  if (a.lossAt != null) console.log(`Момент потери: ${Math.floor(a.lossAt / 60)}:${String(a.lossAt % 60).padStart(2, "0")}`);
+  if (a.lossAt != null) console.log(`Риск без следующего шага: ${Math.floor(a.lossAt / 60)}:${String(a.lossAt % 60).padStart(2, "0")}`);
   if (a.rejected) console.log(`Выводов снято защитой: ${a.rejected}`);
   console.log(`Отчёт: ${out}`);
 }

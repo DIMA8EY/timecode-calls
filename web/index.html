@@ -71,7 +71,7 @@
       "applicationSubCategory": "Контроль качества звонков, речевая аналитика",
       "operatingSystem": "Web",
       "inLanguage": "ru-RU",
-      "description": "Расшифровывает звонки отдела продаж, проверяет каждый разговор по оценочной карте из 12 пунктов и показывает секунду, на которой менеджер потерял клиента, с дословной цитатой. Включает голосовой тренажёр для менеджеров.",
+      "description": "Расшифровывает звонки отдела продаж, проверяет каждый разговор по оценочной карте из 12 пунктов, показывает подтверждённые цитаты и отмечает риск, если следующий шаг не зафиксирован. Включает голосовой тренажёр для менеджеров.",
       "featureList": [
         "Расшифровка звонков с разделением на менеджера и клиента",
         "Оценка звонков по чек-листу из 12 пунктов",
@@ -468,7 +468,7 @@ footer a:hover { color: var(--ash); }
             <div class="meta-row"><span>Менеджер</span>Гусев Д.</div>
             <div class="meta-row"><span>Тип</span>Входящий, банкротство</div>
             <div class="score"><b id="plScore">—</b><span>/ 100</span><p id="plScoreNote">Загружается пример разбора.</p></div>
-            <button class="jump" id="plJump" type="button">Момент потери</button>
+            <button class="jump" id="plJump" type="button">Риск без следующего шага</button>
           </div>
           <div class="col">
             <div class="pl-ctl">
@@ -517,7 +517,7 @@ footer a:hover { color: var(--ash); }
       <li class="step rv"><span class="n" aria-hidden="true">01</span><div><h3>Загружаете запись</h3><p>mp3, wav, ogg, amr или m4a. Можно сразу указать менеджера.</p></div></li>
       <li class="step rv"><span class="n" aria-hidden="true">02</span><div><h3>Расшифровываем</h3><p>Делим речь на менеджера и клиента, даже на моно-записи.</p></div></li>
       <li class="step rv"><span class="n" aria-hidden="true">03</span><div><h3>Проверяем по чек-листу</h3><p>12 пунктов с весами. Оценку считает программа, а не нейросеть.</p></div></li>
-      <li class="step rv"><span class="n" aria-hidden="true">04</span><div><h3>Показываем момент потери</h3><p>Секунда, где разговор перестал идти к сделке, и слова менеджера.</p></div></li>
+      <li class="step rv"><span class="n" aria-hidden="true">04</span><div><h3>Отмечаем риск в конце разговора</h3><p>Если следующий шаг не подтверждён, подсвечиваем завершение звонка. Это сигнал для проверки, а не утверждение, что сделка потеряна.</p></div></li>
       <li class="step rv"><span class="n" aria-hidden="true">05</span><div><h3>Следите за динамикой</h3><p>Оценки по неделям и менеджерам, частые ошибки отдела.</p></div></li>
     </ol>
   </div>
@@ -531,7 +531,7 @@ footer a:hover { color: var(--ash); }
       <h2 id="who-title">Каждый видит <em>своё</em></h2>
     </div>
     <div class="who">
-      <div class="role rv"><span class="l">Владелец</span><h3>Где теряются сделки</h3><p>На каких этапах разговора ошибаются чаще всего и стало ли лучше после изменений.</p></div>
+      <div class="role rv"><span class="l">Владелец</span><h3>Где разговоры буксуют</h3><p>На каких этапах менеджерам чаще нужна поддержка и стало ли лучше после изменений.</p></div>
       <div class="role rv"><span class="l">Руководитель продаж</span><h3>Кого разбирать сегодня</h3><p>Оценка каждого менеджера, слабые пункты и звонки с самой низкой оценкой.</p></div>
       <div class="role rv"><span class="l">Контроль качества</span><h3>Без прослушки вслепую</h3><p>Слушать нужно только спорные места: каждая оценка привязана к цитате и секунде.</p></div>
       <div class="role rv"><span class="l">Менеджер</span><h3>Свои ошибки и тренажёр</h3><p>Видит только свои звонки и репетирует трудные разговоры голосом.</p></div>
@@ -569,7 +569,7 @@ footer a:hover { color: var(--ash); }
 <!-- ============ ТАРИФЫ ============ -->
 <section id="pricing" class="lined" aria-labelledby="pricing-title">
   <div class="wrap">
-    <div class="rv"><div class="kick">Услуги и тарифы</div><h2 id="pricing-title">Контроль качества звонков <em>по понятной цене</em></h2><p class="lead">Таймкод расшифровывает записи, проверяет их по оценочной карте и показывает, где менеджер потерял сделку.</p></div>
+    <div class="rv"><div class="kick">Услуги и тарифы</div><h2 id="pricing-title">Контроль качества звонков <em>по понятной цене</em></h2><p class="lead">Таймкод расшифровывает записи, проверяет их по оценочной карте и показывает подтверждённые выводы и риск отсутствия следующего шага.</p></div>
     <div class="price-grid rv">
       <article class="price-card"><h3>Старт</h3><div class="price">30 000 ₽ <small>в месяц</small></div><ul><li>6 000 минут анализа</li><li>до 10 менеджеров</li><li>оценка звонков по чек-листу</li><li>аналитика и рейтинг</li></ul></article>
       <article class="price-card"><h3>Рост</h3><div class="price">60 000 ₽ <small>в месяц</small></div><ul><li>15 000 минут анализа</li><li>до 25 менеджеров</li><li>оценка звонков по чек-листу</li><li>аналитика и рейтинг</li></ul></article>
@@ -590,7 +590,7 @@ footer a:hover { color: var(--ash); }
         <thead><tr><th scope="col"><span class="vh">Критерий</span></th><th scope="col">Ручная прослушка</th><th scope="col">Поиск по ключевым словам</th><th scope="col" class="us">Таймкод</th></tr></thead>
         <tbody>
           <tr><th scope="row">Сколько звонков</th><td>Сколько успеет контролёр</td><td>Все записи</td><td class="us">Все загруженные звонки</td></tr>
-          <tr><th scope="row">Что получаете</th><td>Мнение контролёра</td><td>Прозвучало ли слово</td><td class="us">Оценку по 12 пунктам, цитату и секунду потери</td></tr>
+          <tr><th scope="row">Что получаете</th><td>Мнение контролёра</td><td>Прозвучало ли слово</td><td class="us">Оценку по 12 пунктам, проверяемые цитаты и риск без следующего шага</td></tr>
           <tr><th scope="row">Проверка вывода</th><td>Переслушать запись</td><td>Видно слово, но не смысл</td><td class="us">Цитата к каждому выводу</td></tr>
           <tr><th scope="row">Обучение</th><td>Разбор на планёрке</td><td>Не входит</td><td class="us">Голосовой тренажёр</td></tr>
         </tbody>
@@ -761,7 +761,7 @@ footer a:hover { color: var(--ash); }
     wave.appendChild(b); bars.push(b);
   });
   flag.style.left = ((lossBar + .5) / BARS * 100) + "%";
-  flag.textContent = mmss(LOSS); jumpBtn.textContent = "Момент потери → " + mmss(LOSS); tot.textContent = mmss(Math.round(dur));
+  flag.textContent = mmss(LOSS); jumpBtn.textContent = "Риск без шага → " + mmss(LOSS); tot.textContent = mmss(Math.round(dur));
 
   var verdicts = { bad: ["✕", "bad"], warn: ["~", "warn"], ok: ["✓", "ok"] };
   demoCall.findings.filter(function (finding) { return demoCall.previewCodes.indexOf(finding.code) >= 0; }).forEach(function (finding) {

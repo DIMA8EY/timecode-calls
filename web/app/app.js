@@ -488,7 +488,7 @@
       if(!a.ready){box.appendChild(h("div",{class:"empty"},["Для содержательного отчёта нужны минимум 3 разобранных реальных звонка. Сейчас: "+a.calls+"."]));return;}
       var grid=h("div",{class:"kpis"},[
         kpi("Звонков",a.calls,"завершённые реальные"),kpi("Длительность",mmss(a.duration),"суммарно"),kpi("Средняя оценка",a.averageScore+" из 100",""),kpi("Без следующего шага",a.withoutNextStep+"%",a.withoutNextStepCalls+" звонков")]); box.appendChild(grid);
-      box.appendChild(h("p",{class:"sub2"},[a.avgCheck>0?"Потенциальные потери: "+money(a.potentialLoss)+" при среднем чеке "+money(a.avgCheck)+". Это оценка по звонкам с отмеченным моментом потери, а не доказанный убыток.":"Потенциальные потери не рассчитаны: средний чек не указан. Звонков с отмеченным моментом потери: "+a.lostCalls+"."]));
+      box.appendChild(h("p",{class:"sub2"},[a.avgCheck>0?"Условная верхняя оценка риска: "+money(a.potentialLoss)+" при среднем чеке "+money(a.avgCheck)+". Это звонки без подтверждённого следующего шага, а не доказанные потери.":"Денежная оценка риска не рассчитана: средний чек не указан. Разговоров без подтверждённого следующего шага: "+a.lostCalls+"."]));
       box.appendChild(h("h3",{},["Частые системные ошибки"]));
       if(!a.topErrors.length) box.appendChild(h("p",{class:"empty"},["В этой выборке нет системных ошибок с подтверждёнными цитатами."]));
       a.topErrors.forEach(function(e){var items=e.citations.map(function(c){return h("p",{},["«"+c.quote+"» — "+(c.at==null?"секунда не указана":Math.floor(c.at)+" сек.")," ",h("a",{href:"#",onclick:function(ev){ev.preventDefault();state.call=c.callId;go("call");}},["Открыть звонок #"+c.callId])]);});box.appendChild(h("section",{class:"card p"},[h("b",{},[e.title+" · "+e.count+" случаев"])].concat(items)));});
@@ -540,17 +540,17 @@
     var body;
     if (!m.avgCheck) {
       body = h("div", { style: "padding:15px 17px" }, [
-        h("p", { class: "sub2", style: "margin:0 0 12px" }, ["Укажите средний чек — и здесь появится, сколько денег уходит в разговорах, где менеджер потерял клиента. Звонков с моментом потери за 30 дней: " + m.lostCalls + "."]),
+        h("p", { class: "sub2", style: "margin:0 0 12px" }, ["Укажите средний чек — и здесь появится ориентир риска для разговоров без подтверждённого следующего шага. Это не означает, что каждая такая сделка потеряна. Таких звонков за 30 дней: " + m.lostCalls + "."]),
         me.role === "owner" ? h("button", { class: "btn", type: "button", onclick: function () { go("settings"); } }, ["Указать средний чек"]) : h("span", { class: "sub2" }, ["Средний чек задаёт владелец."])
       ]);
     } else {
       body = h("div", { class: "kpis", style: "padding:15px 17px" }, [
-        kpi("Потенциальные потери за 30 дней", money(m.potentialLoss), "верхняя оценка: не каждый потерянный разговор закрылся бы сделкой"),
-        kpi("Разговоров с моментом потери", String(m.lostCalls), ""),
+        kpi("Условная оценка риска за 30 дней", money(m.potentialLoss), "не каждый разговор без следующего шага означает потерю сделки"),
+        kpi("Разговоров без следующего шага", String(m.lostCalls), ""),
         kpi("Средний чек", money(m.avgCheck), "")
       ]);
     }
-    return h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Деньги"]), m.avgCheck ? h("span", { class: "hint" }, ["потери × чек"]) : null]), body]);
+    return h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Деньги"]), m.avgCheck ? h("span", { class: "hint" }, ["риск × чек"]) : null]), body]);
   }
   function weeksChart(weeks) {
     var w = 560, ht = 130, pad = 12, pts = [], vals = weeks.filter(function (x) { return x.score != null; });
@@ -650,7 +650,7 @@
         kpi("Звонков",String(summaryData.calls),"по фильтрам"),
         kpi("Со следующим шагом",summaryData.nextStepShare==null?"—":summaryData.nextStepShare+"%","по сохранённому критерию E1"),
         kpi("Средняя оценка",summaryData.average==null?"—":summaryData.average+" из 100","завершённые реальные звонки"),
-        kpi("Потенциально потерянных",String(summaryData.lostDeals),summaryData.potentialLoss==null?"оценка недоступна":"оценка: "+money(summaryData.potentialLoss))
+        kpi("Разговоров без следующего шага",String(summaryData.lostDeals),summaryData.potentialLoss==null?"оценка недоступна":"условный риск: до "+money(summaryData.potentialLoss))
       ]));
       if (!all.length) {
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "empty" }, ["Звонков пока нет. ", h("button", { class: "lnk", type: "button", onclick: function () { go("upload"); } }, ["Загрузить первый"])])]));
@@ -680,18 +680,18 @@
           h("td", { class: "mono" }, [c.duration != null ? mmss(c.duration) : "—"]),
           h("td", {}, [c.score!=null?scoreTag(c.score):"—"]),
           h("td", {class:"criteria-cell"}, crit.length?crit:"—"),
-          h("td", {}, [c.loss_at != null ? h("span", { class: "tag bad mono" }, [mmss(c.loss_at)]) : h("span", { style: "color:var(--ink3)" }, ["—"])]),
+          h("td", {}, [c.loss_at != null ? h("span", { class: "tag warn mono", title: "Следующий шаг не подтверждён; это сигнал риска, а не факт потери клиента" }, [mmss(c.loss_at)]) : h("span", { style: "color:var(--ink3)" }, ["—"])]),
           h("td", {}, [next?(next.verdict==="ok"?"Назначен следующий шаг":next.verdict==="warn"?"Частично":"Нет следующего шага"):"—"]),
           h("td", {}, [statusTag(c), c.status === "error" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-top:6px", onclick: function (e) { retryFromList(c, e); } }, ["Повторить"]) : null, me.role !== "mgr" ? h("button", { class: "delcall", type: "button", title: "Удалить запись", "aria-label": "Удалить запись", html: trashSvg, onclick: function (e) { deleteFromList(c, e); } }) : null])
         ]);
       });
       var mobileRows=list.map(function(c){return h("button",{class:"mobile-call",type:"button",onclick:function(){state.call=c.id;go("call");}},[
         h("b",{},[c.manager_name||"Менеджер не указан"]),h("span",{},[when(c.created)+" · "+(c.duration!=null?mmss(c.duration):"—")]),
-        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{},[c.loss_at!=null?"Момент потери "+mmss(c.loss_at):"Момент потери не отмечен"]), c.status === "error" ? h("span", { class: "tag bad", onclick: function (e) { retryFromList(c, e); } }, ["Повторить обработку"]) : null, me.role !== "mgr" ? h("span", { class: "delcall mobile-del", title: "Удалить запись", onclick: function (e) { deleteFromList(c, e); } , html: trashSvg }) : null
+        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{},[c.loss_at!=null?"Риск без следующего шага · "+mmss(c.loss_at):"Риск не отмечен"]), c.status === "error" ? h("span", { class: "tag bad", onclick: function (e) { retryFromList(c, e); } }, ["Повторить обработку"]) : null, me.role !== "mgr" ? h("span", { class: "delcall mobile-del", title: "Удалить запись", onclick: function (e) { deleteFromList(c, e); } , html: trashSvg }) : null
       ]);});
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [
         h("table", { style: "min-width:1080px" }, [
-          h("thead", {}, [h("tr", {}, ["Когда", "Менеджер", "Исход звонка", "Длительность", "Оценка", "Этапы разговора", "Момент потери", "Следующий шаг", "Статус разбора"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("thead", {}, [h("tr", {}, ["Когда", "Менеджер", "Исход звонка", "Длительность", "Оценка", "Этапы разговора", "Риск без шага", "Следующий шаг", "Статус разбора"].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, rows)
         ])
       ]),h("div",{class:"mobile-calls"},mobileRows)]));
@@ -699,7 +699,7 @@
       var avgScore = scored.length ? Math.round(scored.reduce(function (s, c) { return s + c.score; }, 0) / scored.length) : null;
       var lostN = list.filter(function (c) { return c.loss_at != null; }).length;
       box.appendChild(h("p", { class: "sub2", style: "margin:10px 0 0" }, [
-        "Показано " + list.length + " из " + callF.total + (avgScore != null ? " · средняя оценка на странице " + avgScore + " из 100" : "") + (lostN ? " · с моментом потери: " + lostN : "") + ". Звонки «не дозвонился до ЛПР» не влияют на оценки, рейтинг и аналитику."
+        "Показано " + list.length + " из " + callF.total + (avgScore != null ? " · средняя оценка на странице " + avgScore + " из 100" : "") + (lostN ? " · без подтверждённого следующего шага: " + lostN : "") + ". Это сигнал риска, не подтверждение потерянной сделки. Звонки «не дозвонился до ЛПР» не влияют на оценки, рейтинг и аналитику."
       ]));
       box.appendChild(h("div", { class: "pager" }, [
         h("button", { class: "btn ghost sm", type: "button", disabled: callF.offset <= 0, onclick: function () { callF.offset = Math.max(0, callF.offset - callF.limit); load(); } }, ["Назад"]),
@@ -846,9 +846,16 @@
       }
       if (c.kind !== "no_contact") box.appendChild(h("div", { class: "card p", style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
         h("span", { class: "big-score" }, [c.score + " из 100"]),
-        c.loss_at != null ? h("span", { class: "tag bad mono" }, ["момент потери " + mmss(c.loss_at)]) : null,
-        c.rejected ? h("span", { class: "tag warn", title: "Система убрала выводы, для которых не нашла точного подтверждения в расшифровке" }, ["нуждаются в проверке: " + c.rejected]) : null
+        c.loss_at != null ? h("span", { class: "tag warn mono" }, ["риск без следующего шага · " + mmss(c.loss_at)]) : null
       ]));
+      if (c.kind !== "no_contact") {
+        var evaluated = (c.findings || []).filter(function (f) { return f.verdict !== "na" && !f.demoted; });
+        var evaluatedWeight = evaluated.reduce(function (sum, f) { var criterion = (RUBRIC || []).find(function (x) { return x.code === f.code; }); return sum + (criterion ? criterion.weight : 0); }, 0);
+        var totalWeight = (RUBRIC || []).reduce(function (sum, x) { return sum + x.weight; }, 0);
+        var coverage = totalWeight ? Math.round(evaluatedWeight / totalWeight * 100) : 0;
+        box.appendChild(h("p", { class: "sub2", style: "margin:-8px 0 0" }, ["Оценено " + evaluated.length + " из " + (RUBRIC || []).length + " пунктов карты · учтено " + coverage + "% её веса. Балл рассчитан только по оценённым пунктам; «нет данных» в него не входит."]));
+        if (c.rejected) box.appendChild(h("p", { class: "sub2", style: "margin:-8px 0 0" }, ["Защита не подтвердила " + c.rejected + " выводов модели. Они оставлены в карте как «нет данных» и не вошли в балл; причины показаны у соответствующих пунктов ниже."]));
+      }
       if (c.kind === "no_contact") {
         var back = h("button", { class: "btn", type: "button" }, ["Это был разговор: вернуть в статистику"]);
         back.addEventListener("click", function () {
@@ -878,7 +885,7 @@
         ]));
       }
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Проверка по оценочной карте"])]), findingsList(c.findings)]));
-      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), h("span", { class: "hint" }, ["красная черта — момент потери"])]), transcriptBox(c.transcript, c.loss_at)]));
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), h("span", { class: "hint" }, ["отметка в конце: следующий шаг не подтверждён; это сигнал риска"])]), transcriptBox(c.transcript, c.loss_at)]));
     }).catch(function (e) { fail(box, e); });
   }
 

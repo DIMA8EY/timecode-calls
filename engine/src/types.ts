@@ -53,13 +53,18 @@ export type Scored = {
   counts: Record<Verdict, number>;
   /** Доля пунктов карты, по которым модель дала хоть какой-то вывод (включая «нет данных»). */
   answered: number;
+  /** Количество применимых и подтверждённых пунктов, исключая na и снятые выводы. */
+  evaluated: number;
+  totalCriteria: number;
+  /** Доля веса карты, участвовавшая в нормализованном балле. */
+  evidenceCoverage: number;
 };
 
 export type Analysis = {
   transcript: Transcript;
   findings: Finding[];
   scored: Scored;
-  /** Момент, после которого разговор перестал двигаться к сделке. */
+  /** Конец разговора, если не подтверждён следующий шаг; это сигнал риска, а не факт потери сделки. */
   lossAt: number | null;
   /** Сколько выводов модели отклонила защита. */
   rejected: number;
