@@ -28,7 +28,7 @@ async function call(method: string, url: string, o: Opts = {}) {
 }
 
 async function signup(email: string, verified = true) {
-  const r = await call("POST", "/api/auth/register", { body: { company: "Ко " + email, name: "Имя", email, password: "password123", consent: true, consentVersion: "2.0", dataBasisConfirmed: true, dataBasisVersion: "1.0" } });
+    const r = await call("POST", "/api/auth/register", { body: { company: "Ко " + email, name: "Имя", email, password: "password123", consent: true, consentVersion: "3.0", dataBasisConfirmed: true, dataBasisVersion: "1.0" } });
   expect(r.status).toBe(200);
   if (verified) store.confirmEmail(store.createEmailToken(r.json.user.id));
   return { id: r.json.user.id as number, cookie: r.cookie! };
@@ -54,13 +54,13 @@ afterAll(async () => { await new Promise((ok) => server.close(ok)); });
 
 describe("вход и CSRF", () => {
   it("регистрация требует отметку и актуальную версию согласия", async () => {
-    const missing = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "no-consent@h.ru", password: "password123", consent: false, consentVersion: "2.0" } });
+    const missing = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "no-consent@h.ru", password: "password123", consent: false, consentVersion: "3.0" } });
     expect(missing.status).toBe(400);
     const stale = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "stale-consent@h.ru", password: "password123", consent: true, consentVersion: "1.0" } });
     expect(stale.status).toBe(400);
-    const noBasis = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "no-basis@h.ru", password: "password123", consent: true, consentVersion: "2.0" } });
+    const noBasis = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "no-basis@h.ru", password: "password123", consent: true, consentVersion: "3.0" } });
     expect(noBasis.status).toBe(400);
-    const staleBasis = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "stale-basis@h.ru", password: "password123", consent: true, consentVersion: "2.0", dataBasisConfirmed: true, dataBasisVersion: "0.9" } });
+    const staleBasis = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "stale-basis@h.ru", password: "password123", consent: true, consentVersion: "3.0", dataBasisConfirmed: true, dataBasisVersion: "0.9" } });
     expect(staleBasis.status).toBe(400);
   });
   it("фиксирует подтверждение правовых оснований и не принимает запись без него", async () => {
@@ -262,7 +262,7 @@ describe("ошибки не раскрывают внутренности", () =
   });
   it("повторная регистрация той же почты даёт понятное сообщение", async () => {
     await signup("dup@h.ru");
-    const r = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "DUP@h.ru", password: "password123", consent: true, consentVersion: "2.0", dataBasisConfirmed: true, dataBasisVersion: "1.0" } });
+    const r = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "DUP@h.ru", password: "password123", consent: true, consentVersion: "3.0", dataBasisConfirmed: true, dataBasisVersion: "1.0" } });
     expect(r.status).toBe(400);
     expect(r.json.error).toBe("Эта почта уже зарегистрирована");
   });
@@ -286,7 +286,7 @@ describe("статика", () => {
     expect((await call("GET", "/net-takoy-stranicy")).status).toBe(404);
   });
   it("партнёрская заявка требует актуальные условия и отдельное согласие", async () => {
-    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Самозанятый", inn:"500100732259", company: "", note: "", agreement: true, agreementVersion: "5.0", consent: true, consentVersion: "2.0" };
+    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Самозанятый (НПД)", inn:"500100732259", company: "", note: "", agreement: true, agreementVersion: "6.0", consent: true, consentVersion: "3.0" };
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreement: false } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreementVersion: "3.0" } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, consent: false } })).status).toBe(400);
@@ -298,7 +298,7 @@ describe("статика", () => {
     expect((await call("POST", "/api/partners/apply", { body: payload })).status).toBe(200);
     globalThis.fetch=oldFetch;
     const saved = store.db.prepare("SELECT agreement_version, consent_version, agreement_at, consent_at, inn FROM partner_applications WHERE email = ?").get(payload.email) as any;
-    expect(saved).toMatchObject({ agreement_version: "5.0", consent_version: "2.0", inn: "500100732259" });
+    expect(saved).toMatchObject({ agreement_version: "6.0", consent_version: "3.0", inn: "500100732259" });
     expect(saved.agreement_at).toBeGreaterThan(0);
     expect(saved.consent_at).toBeGreaterThan(0);
   });
@@ -316,12 +316,12 @@ describe("статика", () => {
     expect(verified.status).toBe(200);
     expect(verified.cookie).toMatch(/^partner_sid=/);
     expect((await call("POST", "/api/partner/verify", { body: {token:issued.token} })).status).toBe(400);
-    expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"5.0",accepted:false}})).status).toBe(400);
-    expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"5.0",accepted:true}})).status).toBe(200);
-    expect((await call("GET", "/api/partner", {cookie:verified.cookie})).json.partner.agreement_version).toBe("5.0");
+    expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"6.0",accepted:false}})).status).toBe(400);
+    expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"6.0",accepted:true}})).status).toBe(200);
+    expect((await call("GET", "/api/partner", {cookie:verified.cookie})).json.partner.agreement_version).toBe("6.0");
     const root = await call("GET","/");
     expect(root.text).toContain('!out.ref && !out.referral');
-    const created = await call("POST","/api/auth/register",{body:{company:"Payout test",name:"Клиент",email:"payout-client@example.ru",password:"password123",consent:true,consentVersion:"2.0",dataBasisConfirmed:true,dataBasisVersion:"1.0",referralCode:partner.code}});
+    const created = await call("POST","/api/auth/register",{body:{company:"Payout test",name:"Клиент",email:"payout-client@example.ru",password:"password123",consent:true,consentVersion:"3.0",dataBasisConfirmed:true,dataBasisVersion:"1.0",referralCode:partner.code}});
     expect(created.status).toBe(200);
     const referred = {company_id:created.json.user.company_id as number};
     expect(store.db.prepare("SELECT code FROM company_referrals WHERE company_id=?").get(referred.company_id)).toEqual({code:partner.code});

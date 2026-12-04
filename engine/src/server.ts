@@ -569,7 +569,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/api/auth/register") {
       throttle(ip);
       const b = await json<{ company: string; name: string; email: string; password: string; consent: boolean; consentVersion?: string; dataBasisConfirmed?: boolean; dataBasisVersion?: string; referralCode?: string }>(req);
-      if (!b.consent || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно принять актуальное согласие на обработку персональных данных");
+      if (!b.consent || b.consentVersion !== "3.0") throw new HttpError(400, "Нужно принять актуальное согласие на обработку персональных данных");
       if (b.dataBasisConfirmed !== true || b.dataBasisVersion !== store.DATA_BASIS_ACK_VERSION) throw new HttpError(400, "Подтвердите правовые основания записи и передачи разговоров на обработку");
       let u;
       try { u = await store.registerCompany(String(b.company || ""), String(b.name || ""), String(b.email || ""), String(b.password || ""), String(b.referralCode || ""), b.consentVersion, b.dataBasisVersion); }
@@ -619,7 +619,7 @@ const server = http.createServer(async (req, res) => {
       throttle("lead:" + ip);
       const b = await json<{ name: string; contact: string; company: string; teamSize: string; note: string; consent: boolean; consentVersion?: string; referralCode?: string; website?: string }>(req);
       if (b.website) return send(res, 200, { ok: true }); // скрытое поле для ботов: люди его не видят
-      if (!b.consent || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно принять актуальное согласие на обработку персональных данных");
+      if (!b.consent || b.consentVersion !== "3.0") throw new HttpError(400, "Нужно принять актуальное согласие на обработку персональных данных");
       const lead = { name: String(b.name || ""), contact: String(b.contact || ""), company: String(b.company || ""), teamSize: String(b.teamSize || ""), note: String(b.note || ""), consentVersion: b.consentVersion, referralCode: String(b.referralCode || "").slice(0,40) };
       try { lead.referralCode = store.addLead(lead) || ""; }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить")); }
@@ -629,16 +629,18 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/api/partners/apply") {
       throttle("partner:" + ip);
       const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; company?: unknown; partnerType?: unknown; note?: unknown; inn?:unknown; invitedByCode?:unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
-      if (b.agreement !== true || b.agreementVersion !== "5.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
-      if (b.consent !== true || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
+      if (b.agreement !== true || b.agreementVersion !== "6.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
+      if (b.consent !== true || b.consentVersion !== "3.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
       const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), inn:String(b.inn || ""), invitedByCode:String(b.invitedByCode || ""), agreementVersion: String(b.agreementVersion || ""), consentVersion: String(b.consentVersion || "") };
-      let verifiedNpd:{date:string;active:boolean};
-      try { verifiedNpd=await checkNpd(d.inn); } catch(e) { throw new HttpError(400,userMsg(e,"Не удалось подтвердить НПД")); }
-      if(!verifiedNpd.active) throw new HttpError(400,"ФНС не подтвердила действующий статус НПД");
+      let verifiedNpd:{date:string;active:boolean}|null=null;
+      if(store.partnerRequiresNpd(d.partnerType)) {
+        try { verifiedNpd=await checkNpd(d.inn); } catch(e) { throw new HttpError(400,userMsg(e,"Не удалось подтвердить НПД")); }
+        if(!verifiedNpd.active) throw new HttpError(400,"ФНС не подтвердила действующий статус НПД");
+      }
       try { store.addPartnerApplication(d); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить заявку")); }
       const appId=(store.db.prepare("SELECT id FROM partner_applications WHERE lower(email)=lower(?) ORDER BY id DESC LIMIT 1").get(d.email) as {id:number}|undefined)?.id;
-      if(appId) store.db.prepare("INSERT INTO partner_npd_checks(application_id,checked_at,request_date,status,source) VALUES(?,?,?,1,'FNS API application')").run(appId,Date.now(),verifiedNpd.date);
+      if(appId && verifiedNpd) store.db.prepare("INSERT INTO partner_npd_checks(application_id,checked_at,request_date,status,source) VALUES(?,?,?,1,'FNS API application')").run(appId,Date.now(),verifiedNpd.date);
       const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
       void notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
       return send(res, 200, { ok: true });
@@ -679,8 +681,8 @@ const server = http.createServer(async (req, res) => {
       const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
       if (!partnerId) throw new HttpError(401, "Войдите в кабинет партнёра");
       const b=await json<{version?:unknown;accepted?:unknown}>(req);
-      if(b.accepted!==true || b.version!=="5.0" || !store.acceptPartnerAgreementFor(partnerId,"5.0")) throw new HttpError(400,"Примите действующую редакцию условий");
-      return send(res,200,{ok:true,version:"5.0"});
+      if(b.accepted!==true || b.version!=="6.0" || !store.acceptPartnerAgreementFor(partnerId,"6.0")) throw new HttpError(400,"Примите действующую редакцию условий");
+      return send(res,200,{ok:true,version:"6.0"});
     }
     if (req.method === "POST" && url === "/api/partner/logout") {
       store.revokePartnerSession(cookie(req, "partner_sid"));
@@ -845,9 +847,11 @@ const server = http.createServer(async (req, res) => {
       const status = b.status === "approved" || b.status === "rejected" ? b.status : "";
       const id = Number(b.id);
       let verified: {date:string;active:boolean}|null=null;
-      if(status === "approved") {
+      const partnerType=status === "approved" ? store.applicationPartnerType(id) : null;
+      if(status === "approved" && !partnerType) throw new HttpError(400,"Заявка партнёра не найдена");
+      if(status === "approved" && partnerType && store.partnerRequiresNpd(partnerType)) {
         const inn=store.applicationInn(id);
-        if(!inn) throw new HttpError(400,"Для допуска партнёра нужен ИНН плательщика НПД");
+        if(!inn) throw new HttpError(400,"Для допуска партнёра на НПД нужен ИНН");
         try { verified=await checkNpd(inn); } catch(e) { throw new HttpError(503,userMsg(e,"ФНС недоступна")); }
         if(!verified.active) throw new HttpError(400,"ФНС не подтвердила действующий статус НПД");
       }
@@ -878,13 +882,16 @@ const server = http.createServer(async (req, res) => {
       }
       const status = b.status === "paid" || b.status === "rejected" ? b.status : null;
       if(status==="paid") {
-        const partnerId=store.partnerIdForPayout(Number(b.id));
-        const inn=partnerId && store.partnerInn(partnerId);
-        if(!partnerId||!inn) throw new HttpError(400,"Нет ИНН партнёра");
-        let verified;
-        try { verified=await checkNpd(inn); } catch(e) { throw new HttpError(503,userMsg(e,"ФНС недоступна")); }
-        store.recordNpdCheck(partnerId,verified.date,verified.active);
-        if(!verified.active) throw new HttpError(400,"Выплата невозможна: НПД не подтверждён ФНС");
+        const requestId=Number(b.id), partnerId=store.partnerIdForPayout(requestId), partnerType=store.partnerTypeForPayout(requestId);
+        if(!partnerId||!partnerType) throw new HttpError(400,"Запрос выплаты не найден");
+        if(store.partnerRequiresNpd(partnerType)) {
+          const inn=store.partnerInn(partnerId);
+          if(!inn) throw new HttpError(400,"Нет ИНН партнёра на НПД");
+          let verified;
+          try { verified=await checkNpd(inn); } catch(e) { throw new HttpError(503,userMsg(e,"ФНС недоступна")); }
+          store.recordNpdCheck(partnerId,verified.date,verified.active);
+          if(!verified.active) throw new HttpError(400,"Выплата невозможна: НПД не подтверждён ФНС");
+        }
       }
       if (!status || !store.setPartnerPayoutRequestStatus(Number(b.id), status, String(b.payoutRef || ""), String(b.note || ""))) throw new HttpError(400, "Запрос уже обработан, не найден или требует идентификатор выплаты");
       return send(res, 200, { ok: true });

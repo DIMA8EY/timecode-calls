@@ -80,7 +80,7 @@
       if (reg && !dataBasis.checked) { fail("Подтвердите, что компания определила правовые основания записи и передачи разговоров"); return; }
       err.hidden = true; go.disabled = true;
       var p = reg
-        ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, consent: consent.checked, consentVersion: "2.0", dataBasisConfirmed: dataBasis.checked, dataBasisVersion: "1.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
+        ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, consent: consent.checked, consentVersion: "3.0", dataBasisConfirmed: dataBasis.checked, dataBasisVersion: "1.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
         : jpost("/api/auth/login", { email: email.value, password: pass.value });
       p.then(function () { if (reg) { track("registration"); sessionStorage.setItem("timecode_start_tour", "1"); } box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
     }
@@ -2300,10 +2300,10 @@
               h("a", { href: refLink, target: "_blank", rel: "noopener" }, ["?ref=" + p.code]),
               h("button", { class: "btn ghost sm", type: "button", onclick: function () { copyPartnerLink(refLink); } }, ["Копировать"])
             ]) : "—";
-            return h("tr", {}, [h("td", { class: "mono" }, [String(p.id)]), h("td", {}, [new Date(p.created).toLocaleDateString("ru")]), h("td", {}, [p.name]), h("td", {}, [p.email]), h("td", {}, [p.telegram]), h("td", {}, [p.partner_type]), h("td", {}, [p.company || "—"]), h("td", {}, [p.agreement_version + " / согласие " + (p.consent_version || "—")]), h("td", {}, [refCell]), h("td", {}, [p.status]), h("td", {}, [action])]);
+            return h("tr", {}, [h("td", { class: "mono" }, [String(p.id)]), h("td", {}, [new Date(p.created).toLocaleDateString("ru")]), h("td", {}, [p.name]), h("td", {}, [p.email]), h("td", {}, [p.telegram]), h("td", {}, [p.partner_type]), h("td", {}, [p.inn || "—"]), h("td", {}, [p.company || "—"]), h("td", {}, [p.agreement_version + " / согласие " + (p.consent_version || "—")]), h("td", {}, [refCell]), h("td", {}, [p.status]), h("td", {}, [action])]);
         });
         var pTable = h("table", { style: "min-width:980px" }, [
-          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Email", "Telegram", "Тип", "Компания", "Договор", "Реферальный код", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Контактное лицо", "Email", "Telegram", "Тип", "ИНН", "Организация", "Договор", "Реферальный код", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, pRows)
         ]);
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [pTable])]));
@@ -2316,9 +2316,9 @@
             !r.approved_at ? h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Ссылка или номер проверенных документов партнёра:"); if (!ref) return; jpost("/api/admin/partners/payout-request", { id:r.id, status:"approved", documentsRef:ref }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Одобрить выплату"]) : h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции после фактического перевода:"); if (!ref) return; jpost("/api/admin/partners/payout-request", { id:r.id, status:"paid", payoutRef:ref }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Отметить выплаченной"]),
             h("button", { class: "btn ghost sm", type: "button", onclick: function () { if (!confirm("Отклонить запрос? Начисления снова станут доступны партнёру.")) return; var note = prompt("Причина (необязательно):") || ""; jpost("/api/admin/partners/payout-request", { id:r.id, status:"rejected", note:note }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Отклонить"])
           ]);
-          else if (r.status === "paid" && !r.receipt_ref) action = h("button", { class:"btn sm", type:"button", onclick:function(){var ref=prompt("Номер или ссылка на чек «Мой налог» после выплаты:");if(ref) jpost("/api/admin/partners/receipt",{requestId:r.id,receiptRef:ref}).then(function(){go("admin")}).catch(function(e){alert(e.message)})} }, ["Зафиксировать чек"]);
-          else action = h("span", { class: "tag " + (r.status === "paid" ? "good" : "bad") }, [r.status === "paid" ? "выплачена · чек получен" : "отклонён"]);
-          return h("tr", {}, [h("td", {class:"mono"}, [String(r.id)]), h("td", {}, [r.name]), h("td", {}, [r.email]), h("td", {}, [String(r.amount)+" ₽"]), h("td", {}, [new Date(r.created).toLocaleDateString("ru")]), h("td", {}, [r.status === "pending" ? (r.approved_at ? "одобрена · выплата ожидается" : "на проверке") : r.status === "paid" ? "выплачена" : "отклонён"]), h("td", {}, [action])]);
+          else if (r.status === "paid" && ["Самозанятый", "Самозанятый (НПД)", "ИП (НПД)"].includes(r.partner_type) && !r.receipt_ref) action = h("button", { class:"btn sm", type:"button", onclick:function(){var ref=prompt("Номер или ссылка на чек «Мой налог» после выплаты:");if(ref) jpost("/api/admin/partners/receipt",{requestId:r.id,receiptRef:ref}).then(function(){go("admin")}).catch(function(e){alert(e.message)})} }, ["Зафиксировать чек"]);
+          else action = h("span", { class: "tag " + (r.status === "paid" ? "good" : "bad") }, [r.status === "paid" ? (["Самозанятый", "Самозанятый (НПД)", "ИП (НПД)"].includes(r.partner_type) ? "выплачена · чек получен" : "выплачена") : "отклонён"]);
+          return h("tr", {}, [h("td", {class:"mono"}, [String(r.id)]), h("td", {}, [r.name + " · " + (r.partner_type || "статус не указан")]), h("td", {}, [r.email]), h("td", {}, [String(r.amount)+" ₽"]), h("td", {}, [new Date(r.created).toLocaleDateString("ru")]), h("td", {}, [r.status === "pending" ? (r.approved_at ? "одобрена · выплата ожидается" : "на проверке") : r.status === "paid" ? "выплачена" : "отклонён"]), h("td", {}, [action])]);
         });
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style:"min-width:800px" }, [h("thead", {}, [h("tr", {}, ["ID","Партнёр","Email","Сумма","Дата","Статус","Действие"].map(function(t){return h("th",{},[t]);}))]),h("tbody",{},payoutRows)])])]));
       }

@@ -139,7 +139,7 @@ export async function checkPassword(pw: string, stored: string): Promise<boolean
 const DUMMY_HASH = (() => { const salt = crypto.randomBytes(16); return `${salt.toString("hex")}:${crypto.scryptSync("x", salt, 64).toString("hex")}`; })();
 
 /* ---------- регистрация и вход ---------- */
-export async function registerCompany(company: string, name: string, email: string, password: string, referralCode = "", consentVersion = "2.0", dataBasisVersion = DATA_BASIS_ACK_VERSION): Promise<User> {
+export async function registerCompany(company: string, name: string, email: string, password: string, referralCode = "", consentVersion = "3.0", dataBasisVersion = DATA_BASIS_ACK_VERSION): Promise<User> {
   const em = email.trim().toLowerCase();
   if (!company.trim() || !name.trim()) throw new UserError("Укажите название компании и своё имя");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) throw new UserError("Некорректная почта");
@@ -1514,12 +1514,16 @@ export function addPartnerApplication(d: { name: string; email: string; telegram
   if (name.length < 2) throw new UserError("Укажите имя и фамилию");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new UserError("Укажите корректный email");
   if (telegram.length < 2) throw new UserError("Укажите Telegram");
-  if (d.partnerType !== "Самозанятый" || !/^\d{12}$/.test(d.inn)) throw new UserError("Участие доступно только плательщикам НПД с ИНН физического лица");
+  const partnerType = d.partnerType.trim();
+  const innLength = partnerType === "ООО" ? 10 : 12;
+  const validPartnerType = ["Самозанятый", "Самозанятый (НПД)", "ИП (НПД)", "ИП", "ООО"].includes(partnerType);
+  if (!validPartnerType || !(new RegExp(`^\\d{${innLength}}$`).test(d.inn))) throw new UserError("Выберите допустимый тип партнёра и укажите ИНН нужной длины");
+  if (partnerType === "ООО" && !d.company.trim()) throw new UserError("Укажите полное наименование ООО");
   const invitedBy = d.invitedByCode?.trim() || null;
   if (invitedBy && !db.prepare("SELECT id FROM partners WHERE code=? AND status='active'").get(invitedBy)) throw new UserError("Код пригласившего партнёра не найден");
   const stamp = now();
   db.prepare("INSERT INTO partner_applications (created,name,email,telegram,company,partner_type,note,agreement_version,agreement_at,consent_version,consent_at,status,inn,invited_by_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)")
-    .run(stamp, name, email, telegram, d.company.trim().slice(0, 160), d.partnerType, d.note.trim().slice(0, 1000), d.agreementVersion, stamp, d.consentVersion, stamp, d.inn, invitedBy);
+    .run(stamp, name, email, telegram, d.company.trim().slice(0, 200), partnerType, d.note.trim().slice(0, 1000), d.agreementVersion, stamp, d.consentVersion, stamp, d.inn, invitedBy);
 }
 export function listPartnerApplications() {
   return db.prepare("SELECT a.id,a.created,a.name,a.email,a.telegram,a.company,a.partner_type,a.note,a.agreement_version,a.agreement_at,a.consent_version,a.consent_at,a.status,a.inn,a.invited_by_code,p.code,p.created AS activated_at FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id ORDER BY a.created DESC LIMIT 500").all();
@@ -1539,6 +1543,15 @@ export function partnerIdForPayout(id:number):number|null {
 export function applicationInn(id:number): string | null {
   return (db.prepare("SELECT inn FROM partner_applications WHERE id=?").get(id) as {inn:string|null}|undefined)?.inn ?? null;
 }
+export function applicationPartnerType(id:number): string | null {
+  return (db.prepare("SELECT partner_type FROM partner_applications WHERE id=?").get(id) as {partner_type:string}|undefined)?.partner_type ?? null;
+}
+export function partnerTypeForPayout(requestId:number): string | null {
+  return (db.prepare("SELECT a.partner_type FROM partner_payout_requests r JOIN partners p ON p.id=r.partner_id JOIN partner_applications a ON a.id=p.application_id WHERE r.id=?").get(requestId) as {partner_type:string}|undefined)?.partner_type ?? null;
+}
+export function partnerRequiresNpd(partnerType:string): boolean {
+  return ["Самозанятый", "Самозанятый (НПД)", "ИП (НПД)"].includes(partnerType);
+}
 export function recordNpdCheck(partnerId:number, date:string, active:boolean): void {
   db.prepare("INSERT INTO partner_npd_checks(partner_id,checked_at,request_date,status,source) VALUES(?,?,?,?,?)").run(partnerId,now(),date,active?1:0,"FNS API");
 }
@@ -1548,14 +1561,20 @@ export function recordNpdCheckForApplication(applicationId:number,date:string,ac
 }
 export function recordPartnerReceipt(partnerId:number,requestId:number,receiptRef:string):boolean {
   if(!receiptRef.trim()) return false;
+  const partnerType=(db.prepare("SELECT a.partner_type FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=?").get(partnerId) as {partner_type:string}|undefined)?.partner_type;
+  if(!partnerType || !partnerRequiresNpd(partnerType)) return false;
   const request=db.prepare("SELECT status FROM partner_payout_requests WHERE id=? AND partner_id=?").get(requestId,partnerId) as {status:string}|undefined;
   if(request?.status!=="paid") return false;
   return Number(db.prepare("INSERT OR IGNORE INTO partner_receipts(partner_id,payout_request_id,receipt_ref,received_at) VALUES(?,?,?,?)").run(partnerId,requestId,receiptRef.trim().slice(0,200),now()).changes)>0;
 }
 export function setPartnerApplicationStatus(id: number, status: "approved" | "rejected") {
-  const existing = db.prepare("SELECT id,partner_type,inn,invited_by_code,agreement_version,agreement_at FROM partner_applications WHERE id = ?").get(id) as { id: number;partner_type:string;inn:string|null;invited_by_code:string|null;agreement_version:string;agreement_at:number } | undefined;
+  const existing = db.prepare("SELECT id,partner_type,inn,company,invited_by_code,agreement_version,agreement_at FROM partner_applications WHERE id = ?").get(id) as { id: number;partner_type:string;inn:string|null;company:string|null;invited_by_code:string|null;agreement_version:string;agreement_at:number } | undefined;
   if (!existing) return false;
-  if (status === "approved" && (existing.partner_type !== "Самозанятый" || !existing.inn)) throw new UserError("Нет подтверждённого НПД и ИНН партнёра");
+  if (status === "approved") {
+    const innLength=existing.partner_type === "ООО" ? 10 : 12;
+    if(!["Самозанятый","Самозанятый (НПД)","ИП (НПД)","ИП","ООО"].includes(existing.partner_type) || !existing.inn || !new RegExp(`^\\d{${innLength}}$`).test(existing.inn)) throw new UserError("Не подтверждены тип и ИНН партнёра");
+    if(existing.partner_type === "ООО" && !existing.company?.trim()) throw new UserError("Не указано полное наименование ООО");
+  }
   db.exec("BEGIN");
   try {
     db.prepare("UPDATE partner_applications SET status = ? WHERE id = ?").run(status, id);
@@ -1567,7 +1586,7 @@ export function setPartnerApplicationStatus(id: number, status: "approved" | "re
         do { code = crypto.randomBytes(5).toString("hex"); } while (db.prepare("SELECT 1 FROM partners WHERE code = ?").get(code));
         const parent = existing.invited_by_code ? db.prepare("SELECT id FROM partners WHERE code=? AND status='active'").get(existing.invited_by_code) as {id:number}|undefined : undefined;
         db.prepare("INSERT INTO partners (application_id,created,code,status,invited_by_partner_id) VALUES (?,?,?,'active',?)").run(id, now(), code, parent?.id ?? null);
-        if(existing.agreement_version==='5.0') db.prepare("INSERT OR IGNORE INTO partner_agreement_acceptances(partner_id,version,accepted_at) VALUES((SELECT id FROM partners WHERE application_id=?),'5.0',?)").run(id,existing.agreement_at);
+        if(existing.agreement_version==='5.0' || existing.agreement_version==='6.0') db.prepare("INSERT OR IGNORE INTO partner_agreement_acceptances(partner_id,version,accepted_at) VALUES((SELECT id FROM partners WHERE application_id=?),?,?)").run(id,existing.agreement_version,existing.agreement_at);
       }
     }
     if (status === "rejected") db.prepare("UPDATE partners SET status = 'disabled' WHERE application_id = ?").run(id);
@@ -1583,7 +1602,7 @@ export function recordPartnerCommission(companyId: number, paymentId: string, pa
   if (!ref || paymentAmount <= 0) return false;
   const child=db.prepare("SELECT p.status,a.agreement_version FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=?").get(ref.partner_id) as {status:string;agreement_version:string}|undefined;
   if(child?.status!=='active') return false;
-  const newTerms=child.agreement_version==='5.0';
+  const newTerms=child.agreement_version==='5.0' || child.agreement_version==='6.0';
   const companyPayments = db.prepare("SELECT COUNT(*) AS n, MIN(COALESCE(payments.paid_at,partner_commissions.created)) AS first_at FROM partner_commissions LEFT JOIN payments ON payments.id=partner_commissions.payment_id WHERE partner_commissions.company_id = ? AND partner_commissions.status <> 'reversed'").get(companyId) as { n:number; first_at:number|null };
   const renewal = Number(companyPayments.n) > 0;
   const firstPaymentAnniversary = companyPayments.first_at == null ? null : addUtcCalendarMonths(Number(companyPayments.first_at), 12);
@@ -1604,7 +1623,7 @@ export function recordPartnerCommission(companyId: number, paymentId: string, pa
     const commissionId=Number(inserted.lastInsertRowid);
     db.prepare("INSERT INTO commission_events(kind,commission_id,payment_id,event,delta,created) VALUES('main',?,?,'accrual',?,?)").run(commissionId,paymentId,amount,now());
     const parent=db.prepare("SELECT invited_by_partner_id AS id FROM partners WHERE id=?").get(ref.partner_id) as {id:number|null}|undefined;
-    const parentActive=parent?.id ? db.prepare("SELECT p.id FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active' AND a.agreement_version='5.0'").get(parent.id) as {id:number}|undefined : undefined;
+    const parentActive=parent?.id ? db.prepare("SELECT p.id FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active' AND a.agreement_version IN ('5.0','6.0')").get(parent.id) as {id:number}|undefined : undefined;
     if(newTerms && parentActive && parentActive.id!==ref.partner_id){
       const parentRate=rate===20?10:rate===25?7:5;
       const bonus=Math.round(paymentAmount*parentRate/100);
@@ -1685,7 +1704,7 @@ export function partnerDashboard(code: string) {
   return partnerDashboardFor(Number((db.prepare("SELECT id FROM partners WHERE code=?").get(code) as {id:number}).id));
 }
 export function partnerDashboardFor(partnerId: number) {
-  const p = db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram,a.agreement_version FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string;agreement_version:string}|undefined;
+  const p = db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram,a.agreement_version,a.partner_type FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string;agreement_version:string;partner_type:string}|undefined;
   if (!p) return null;
   const rows = db.prepare("SELECT payment_amount,rate,amount,created,status,paid_at,payout_ref FROM partner_commissions WHERE partner_id=? ORDER BY created DESC").all(p.id) as {payment_amount:number;rate:number;amount:number;created:number;status:string;paid_at:number|null;payout_ref:string|null}[];
   const subRows=db.prepare("SELECT amount,created,status FROM subpartner_commissions WHERE parent_partner_id=? ORDER BY created DESC").all(p.id) as {amount:number;created:number;status:string}[];
@@ -1698,7 +1717,7 @@ export function partnerDashboardFor(partnerId: number) {
   return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?30000:tierRate===25?60000:null, accrued:all.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:all.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:all.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:all.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, subCommissions:subRows, adjustments, payoutRequests, pendingPayoutRequest:pendingRequest };
 }
 export function acceptPartnerAgreementFor(partnerId:number,version:string):boolean {
-  if(version!=='5.0') return false;
+  if(version!=='6.0') return false;
   db.exec('BEGIN IMMEDIATE');
   try {
     const updated=db.prepare("UPDATE partner_applications SET agreement_version=?,agreement_at=? WHERE id=(SELECT application_id FROM partners WHERE id=? AND status='active')").run(version,now(),partnerId);
@@ -1718,14 +1737,16 @@ export function createPartnerPayoutRequest(code:string) {
   return createPartnerPayoutRequestFor(id);
 }
 export function createPartnerPayoutRequestFor(partnerId:number) {
-  const partner=db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string}|undefined;
+  const partner=db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram,a.partner_type FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string;partner_type:string}|undefined;
   if(!partner) throw new UserError("Партнёр не найден");
   db.exec("BEGIN IMMEDIATE");
   try {
     const pending=db.prepare("SELECT id,amount,created,status FROM partner_payout_requests WHERE partner_id=? AND status='pending' ORDER BY created DESC LIMIT 1").get(partner.id) as {id:number;amount:number;created:number;status:string}|undefined;
     if(pending){db.exec("COMMIT");return {request:pending,created:false,partner};}
-    const outstanding=Number((db.prepare("SELECT COUNT(*) AS n FROM partner_payout_requests r LEFT JOIN partner_receipts c ON c.payout_request_id=r.id WHERE r.partner_id=? AND r.status='paid' AND c.id IS NULL").get(partner.id) as {n:number}).n);
-    if(outstanding) throw new UserError("Сначала передайте чек «Мой налог» по предыдущей выплате");
+    if(partnerRequiresNpd(partner.partner_type)) {
+      const outstanding=Number((db.prepare("SELECT COUNT(*) AS n FROM partner_payout_requests r LEFT JOIN partner_receipts c ON c.payout_request_id=r.id WHERE r.partner_id=? AND r.status='paid' AND c.id IS NULL").get(partner.id) as {n:number}).n);
+      if(outstanding) throw new UserError("Сначала передайте чек «Мой налог» по предыдущей выплате");
+    }
     const main=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS total FROM partner_commissions WHERE partner_id=? AND status='available'").get(partner.id) as {total:number}).total);
     const sub=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS total FROM subpartner_commissions WHERE parent_partner_id=? AND status='available'").get(partner.id) as {total:number}).total);
     const offsets=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS total FROM partner_adjustments WHERE partner_id=? AND status='available'").get(partner.id) as {total:number}).total);
@@ -1773,7 +1794,7 @@ export function revokePartnerSession(token:string|undefined) {
   if(token&&/^[A-Za-z0-9_-]{40,60}$/.test(token)) db.prepare("DELETE FROM partner_sessions WHERE token_hash=?").run(tokenHash(token));
 }
 export function listPartnerPayoutRequests() {
-  return db.prepare("SELECT r.*,a.name,a.email,p.code,c.receipt_ref FROM partner_payout_requests r JOIN partners p ON p.id=r.partner_id JOIN partner_applications a ON a.id=p.application_id LEFT JOIN partner_receipts c ON c.payout_request_id=r.id ORDER BY r.created DESC LIMIT 500").all();
+  return db.prepare("SELECT r.*,a.name,a.email,a.partner_type,p.code,c.receipt_ref FROM partner_payout_requests r JOIN partners p ON p.id=r.partner_id JOIN partner_applications a ON a.id=p.application_id LEFT JOIN partner_receipts c ON c.payout_request_id=r.id ORDER BY r.created DESC LIMIT 500").all();
 }
 export function approvePartnerPayoutRequest(id:number,documentsRef:string):boolean {
   if(!documentsRef.trim()) return false;
