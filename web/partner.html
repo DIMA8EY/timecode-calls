@@ -20,8 +20,8 @@ body.partner-page{min-height:100%;background:var(--bg)}
 .partner-side-label{padding:0 10px 8px;color:var(--nav-ink2);font-size:11px;text-transform:uppercase;letter-spacing:.1em}
 .partner-nav{display:grid;gap:4px}
 .partner-nav a{display:flex;align-items:center;gap:11px;padding:10px;border-radius:8px;color:var(--nav-ink2);text-decoration:none}
-.partner-nav a:hover,.partner-nav a[aria-current=true]{background:var(--nav-act);color:var(--nav-ink)}
-.partner-nav a[aria-current=true]{font-weight:600}
+.partner-nav a:hover,.partner-nav a[aria-current="page"]{background:var(--nav-act);color:var(--nav-ink)}
+.partner-nav a[aria-current="page"]{font-weight:600}
 .partner-nav svg{width:17px;height:17px;flex:none}
 .partner-side-bottom{margin-top:auto;border-top:1px solid var(--nav-line);padding:16px 10px 0;color:var(--nav-ink2);font-size:12px}
 .partner-side-bottom b{display:block;color:var(--nav-ink);font-size:13px;font-weight:600;margin-bottom:3px}
@@ -86,11 +86,147 @@ body.partner-page{min-height:100%;background:var(--bg)}
 @media(max-width:760px){.partner-layout{grid-template-columns:1fr}.partner-side{position:static;height:auto;padding:12px 14px}.partner-brand{padding:0 4px 12px}.partner-side-label,.partner-side-bottom{display:none}.partner-nav{display:flex;overflow-x:auto;padding-bottom:2px}.partner-nav a{flex:none;padding:8px 10px;font-size:12px}.partner-top{min-height:50px}.partner-body{padding-top:22px}.partner-welcome{align-items:stretch;flex-direction:column}.partner-link-card{min-width:0}.partner-columns{grid-template-columns:1fr}}
 @media(max-width:480px){.partner-steps{grid-template-columns:1fr}.partner-step{display:grid;grid-template-columns:28px 1fr;column-gap:10px;padding:11px 12px}.partner-step .num{grid-row:span 2;margin:0}.partner-kpis{gap:8px}.partner-kpi{padding:13px}.partner-kpi strong{font-size:20px}.partner-code{display:none}}
 </style>
+<style>
+html{scroll-behavior:smooth;scroll-padding-top:82px}
+body.partner-page{transition:background-color .22s ease,color .22s ease}
+.partner-layout{grid-template-columns:256px minmax(0,1fr)}
+.partner-side{padding:24px 16px;background:linear-gradient(180deg,var(--nav),color-mix(in srgb,var(--nav) 88%,#52220f));border-right:1px solid var(--nav-line)}
+.partner-brand{font-size:20px;padding:2px 10px 32px}
+.partner-brand i{width:38px;height:38px;border-radius:12px;box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 24%,transparent)}
+.partner-side-label{font-size:12px}
+.partner-nav{gap:5px}
+.partner-nav a{min-height:42px;padding:9px 11px;font-size:14px;border:1px solid transparent;transition:background .18s ease,border-color .18s ease,color .18s ease}
+.partner-nav a:hover,.partner-nav a[aria-current="page"]{border-color:color-mix(in srgb,var(--nav-ink) 8%,transparent)}
+.partner-side-bottom{font-size:13px}
+.partner-top{min-height:74px;padding:12px clamp(22px,3vw,46px);backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 88%,transparent)}
+.partner-top h1{font-size:17px;letter-spacing:-.02em}
+.partner-top-actions{display:flex;align-items:center;gap:14px}
+.partner-code{padding:7px 11px;border:1px solid var(--line);border-radius:999px;background:var(--card);font-size:13px}
+.partner-theme-toggle{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:42px;padding:0 13px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font-weight:600;transition:transform .18s ease,border-color .18s ease,background .18s ease}
+.partner-theme-toggle:hover{border-color:var(--acc-dim);transform:translateY(-1px)}
+.partner-theme-toggle svg{width:17px;height:17px;color:var(--acc)}
+.partner-theme-toggle .theme-icon-sun{display:none}
+html[data-theme="dark"] .partner-theme-toggle .theme-icon-sun{display:block}
+html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
+.partner-body{padding:30px clamp(22px,3vw,46px) 72px}
+.partner-welcome{position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) minmax(310px,.82fr);align-items:center;gap:28px;min-height:218px;padding:32px clamp(24px,3vw,40px);margin-bottom:20px;border:1px solid rgba(255,255,255,.08);border-radius:22px;background:radial-gradient(ellipse at 86% 16%,rgba(255,106,43,.22),transparent 38%),linear-gradient(112deg,#171310 0%,#211610 58%,#2b180f 100%);box-shadow:0 18px 48px rgba(20,12,8,.13)}
+.partner-welcome:after{content:"";position:absolute;z-index:-1;width:250px;height:250px;right:9%;top:-120px;border:1px solid rgba(255,255,255,.09);border-radius:50%;box-shadow:0 0 0 24px rgba(255,255,255,.025),0 0 0 50px rgba(255,255,255,.02)}
+.partner-welcome h2{color:#fff;font-size:clamp(30px,3.2vw,44px);line-height:1.04;letter-spacing:-.045em}
+.partner-welcome p{max-width:470px;color:#c5b7ad;font-size:16px;line-height:1.55}
+.partner-link-card{min-width:0;width:100%;padding:17px 18px;border-color:rgba(255,255,255,.14);border-radius:16px;background:rgba(255,255,255,.075);box-shadow:inset 0 1px rgba(255,255,255,.045);backdrop-filter:blur(10px)}
+.partner-link-copy small{color:#c5b7ad;font-size:14px}
+.partner-link-copy a{color:#fff;font-size:15px}
+.partner-link-card .btn.ghost{color:#fff;border-color:rgba(255,255,255,.24);background:rgba(255,255,255,.07)}
+.partner-link-card .btn.ghost:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.4)}
+.partner-guide{gap:14px;margin-bottom:20px}
+.partner-step{min-height:126px;padding:17px;border-radius:15px;background:var(--card);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+.partner-step:hover{transform:translateY(-2px);border-color:var(--acc-dim);box-shadow:0 12px 26px rgba(20,12,8,.07)}
+.partner-step .num{width:30px;height:30px;border-radius:10px;font-size:13px}
+.partner-step b{font-size:15px}
+.partner-step span{font-size:14px;line-height:1.45}
+.partner-level{min-height:126px;padding:18px 20px;border-radius:15px;background:linear-gradient(135deg,#191512,#26180f);box-shadow:0 12px 30px rgba(20,12,8,.12)}
+.partner-level small{font-size:14px}
+.partner-level strong{font-size:31px;letter-spacing:-.04em}
+.partner-level p{font-size:14px}
+.partner-progress{height:7px;margin:12px 0 9px}
+.partner-section-kicker{display:flex;align-items:end;justify-content:space-between;gap:12px;margin:28px 2px 12px}
+.partner-section-kicker h2{margin:0;font-size:20px;letter-spacing:-.03em}
+.partner-section-kicker span{color:var(--ink3);font-size:14px}
+.partner-kpis{gap:14px;margin:0 0 20px}
+.partner-kpi{position:relative;display:flex;min-width:0;min-height:182px;flex-direction:column;justify-content:space-between;overflow:hidden;padding:18px 19px;border-radius:17px;box-shadow:0 8px 26px rgba(20,12,8,.045);transition:transform .2s ease,box-shadow .2s ease}
+.partner-kpi:hover{transform:translateY(-3px);box-shadow:0 16px 32px rgba(20,12,8,.1)}
+.partner-kpi-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.partner-kpi-label{color:var(--ink2);font-size:14px;font-weight:600}
+.partner-kpi-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:13px;background:var(--acc-soft);color:var(--acc)}
+.partner-kpi-icon svg{width:22px;height:22px}
+.partner-kpi-icon svg>*{stroke-dasharray:1;stroke-dashoffset:0}
+.partner-kpi:hover .partner-kpi-icon,.partner-kpi:focus-within .partner-kpi-icon{transform:translateY(-2px) scale(1.08);box-shadow:0 5px 16px color-mix(in srgb,var(--acc) 20%,transparent)}
+.partner-kpi-icon{transition:transform .2s ease,background-color .2s ease,box-shadow .2s ease}
+.partner-kpi:hover .partner-kpi-icon svg>*,.partner-kpi:focus-within .partner-kpi-icon svg>*{animation:partner-kpi-icon-draw .56s cubic-bezier(.2,.8,.2,1) both}
+.partner-kpi:hover .partner-kpi-icon svg>*:nth-child(2),.partner-kpi:focus-within .partner-kpi-icon svg>*:nth-child(2){animation-delay:.06s}
+.partner-kpi:hover .partner-kpi-icon svg>*:nth-child(3),.partner-kpi:focus-within .partner-kpi-icon svg>*:nth-child(3){animation-delay:.12s}
+.partner-kpi:hover .partner-kpi-icon svg>*:nth-child(4),.partner-kpi:focus-within .partner-kpi-icon svg>*:nth-child(4){animation-delay:.18s}
+.partner-kpi:hover .partner-kpi-icon svg>*:nth-child(5),.partner-kpi:focus-within .partner-kpi-icon svg>*:nth-child(5){animation-delay:.24s}
+.partner-kpi-value{display:block;margin:10px 0 0;font:600 clamp(26px,2.4vw,36px)/1.08 var(--m);letter-spacing:-.06em;font-variant-numeric:tabular-nums}
+.partner-kpi-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;color:var(--ink2);font-size:13px}
+.partner-kpi-referrals{background:#171411;color:#f7f3ed;border-color:#171411}
+.partner-kpi-referrals .partner-kpi-label,.partner-kpi-referrals .partner-kpi-foot{color:#c4bcb2}
+.partner-kpi-referrals .partner-kpi-icon{background:rgba(255,255,255,.1);color:#ff8a56}
+.partner-kpi-paid{background:var(--sunk)}
+.partner-kpi-volume{background:var(--card)}
+.partner-kpi-earned{background:linear-gradient(145deg,#d94a12,#a9350d);border-color:transparent;color:#fff}
+.partner-kpi-earned .partner-kpi-label,.partner-kpi-earned .partner-kpi-foot,.partner-kpi-earned .partner-kpi-foot span{color:rgba(255,255,255,.96)}
+.partner-kpi-earned .partner-kpi-icon{background:rgba(255,255,255,.16);color:#fff}
+.partner-kpi-earned .partner-kpi-value{font-size:clamp(24px,2.1vw,33px)}
+.partner-spark{display:block;width:94px;height:30px;flex:none;overflow:visible}
+.partner-spark polyline{fill:none;stroke:var(--acc);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.partner-kpi-earned .partner-spark polyline{stroke:#fff}
+.partner-columns{grid-template-columns:minmax(0,1.35fr) minmax(285px,.65fr);gap:18px}
+.partner-panel{border-radius:16px;box-shadow:0 8px 26px rgba(20,12,8,.04)}
+.partner-panel-head{padding:18px 20px}
+.partner-panel-head h3{font-size:16px}
+.partner-panel-head span{font-size:13px}
+.partner-table{font-size:14px}
+.partner-table th{font-size:11px;padding:13px 15px}
+.partner-table td{padding:14px 15px}
+.partner-pay{padding:22px}
+.partner-pay strong{display:block;font:600 25px/1.2 var(--m);letter-spacing:-.04em}
+.partner-pay p{font-size:14px;line-height:1.5}
+.partner-pay .btn{min-height:46px}
+.partner-terms{font-size:13px;line-height:1.6}
+.partner-more{gap:18px;margin-top:18px}
+.partner-month-chart{min-height:220px;padding:24px 28px 16px;gap:18px}
+.partner-month{height:170px;font-size:13px}
+.partner-month b{font-size:12px}
+.partner-month-track i{width:min(42px,65%);background:linear-gradient(180deg,var(--acc),color-mix(in srgb,var(--acc) 52%,transparent))}
+.partner-material,.partner-model{padding:19px;border-radius:14px;transition:transform .18s ease,border-color .18s ease}
+.partner-material:hover,.partner-model:hover{transform:translateY(-2px);border-color:var(--acc-dim)}
+.partner-material b,.partner-model b{font-size:15px}
+.partner-material p,.partner-model p{font-size:14px;line-height:1.6}
+.partner-faq summary{font-size:15px}
+.partner-faq p{font-size:14px;line-height:1.55}
+.partner-error{padding:44px 24px;border:1px solid var(--line);border-radius:18px;background:var(--card)}
+.partner-view[hidden]{display:none!important}
+.partner-view-heading{display:flex;flex-direction:column;gap:6px;margin:0 2px 20px}
+.partner-view-heading span{color:var(--acc);font-size:11px;font-weight:700;letter-spacing:.13em;text-transform:uppercase}
+.partner-view-heading h2{margin:0;font-size:clamp(28px,3vw,38px);letter-spacing:-.04em;line-height:1.08}
+.partner-view-heading p{margin:0;color:var(--ink2);font-size:14px;line-height:1.5}
+.partner-welcome-simple{display:block;min-height:180px;padding:32px clamp(24px,3vw,40px)}
+.partner-welcome-simple h2{max-width:760px}
+.partner-nav-icon{width:18px;height:18px;flex:none;overflow:visible;color:currentColor}
+.partner-nav-icon path{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.partner-nav a:hover .partner-nav-icon path,.partner-nav a[aria-current="page"] .partner-nav-icon path{stroke-dasharray:1;animation:partner-icon-draw .62s cubic-bezier(.2,.8,.2,1) both}
+.partner-brand i{transform-origin:center;will-change:transform,box-shadow}
+.partner-brand:hover i,.partner-brand:focus-visible i{animation:partner-brand-beat .78s ease-out both}
+.partner-brand svg path{stroke-dasharray:1;stroke-dashoffset:0}
+.partner-brand:hover svg path,.partner-brand:focus-visible svg path{animation-name:partner-ecg-draw;animation-timing-function:linear;animation-fill-mode:both}
+.partner-brand svg path:nth-of-type(1){animation-duration:.07s;animation-delay:0s}
+.partner-brand svg path:nth-of-type(2){animation-duration:.12s;animation-delay:.07s}
+.partner-brand svg path:nth-of-type(3){animation-duration:.24s;animation-delay:.19s}
+.partner-brand svg path:nth-of-type(4){animation-duration:.15s;animation-delay:.43s}
+.partner-brand svg path:nth-of-type(5){animation-duration:.08s;animation-delay:.58s}
+.partner-brand svg path:nth-of-type(6){animation-duration:.11s;animation-delay:.66s}
+.partner-kpi:hover,.partner-step:hover,.partner-material:hover,.partner-model:hover{transform:none}
+@keyframes partner-icon-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes partner-kpi-icon-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes partner-brand-beat{0%,100%{transform:scale(1);box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 24%,transparent)}14%{transform:scale(1.09);box-shadow:0 0 0 5px color-mix(in srgb,var(--acc) 16%,transparent),0 0 26px color-mix(in srgb,var(--acc) 72%,transparent)}28%{transform:scale(1);box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 26%,transparent)}43%{transform:scale(1.07);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 12%,transparent),0 0 22px color-mix(in srgb,var(--acc) 62%,transparent)}60%{transform:scale(1);box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 24%,transparent)}}
+@keyframes partner-ecg-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@media(max-width:1180px){.partner-welcome{grid-template-columns:1fr;gap:20px}.partner-link-card{max-width:none}.partner-columns{grid-template-columns:1fr}}
+@media(max-width:1050px){.partner-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.partner-section-kicker{margin-top:24px}}
+@media(min-width:761px) and (max-width:960px){.partner-layout{grid-template-columns:228px minmax(0,1fr)}.partner-top{min-height:62px;padding:9px 18px}.partner-top h1{white-space:nowrap;font-size:15px}.partner-top-actions{gap:8px}.partner-code{display:none}.partner-theme-toggle{width:42px;padding:0}.partner-theme-label{display:none}.partner-body{padding-right:22px;padding-left:22px}.partner-table{min-width:540px}.partner-table th,.partner-table td{padding-right:8px;padding-left:8px}}
+@media(max-width:760px){.partner-layout{grid-template-columns:minmax(0,1fr)}.partner-side{padding:14px 15px;border-right:0;border-bottom:1px solid var(--nav-line)}.partner-brand{padding:0 4px 14px}.partner-side-label,.partner-side-bottom{display:none}.partner-nav{max-height:none;display:flex;overflow-x:auto;padding-bottom:3px}.partner-nav a{flex:none;min-height:38px;padding:7px 10px}.partner-top{min-height:62px;padding:10px 16px}.partner-top-actions{gap:8px}.partner-theme-toggle{width:42px;padding:0}.partner-theme-label{display:none}.partner-code{font-size:12px}.partner-body{padding:20px 16px 54px}.partner-welcome{gap:18px;padding:25px 20px;border-radius:18px}.partner-welcome h2{font-size:34px}.partner-link-card{padding:13px}.partner-link-card .btn{padding:9px 12px}.partner-guide{grid-template-columns:1fr}.partner-step{min-height:0}.partner-columns{grid-template-columns:1fr}.partner-table{min-width:580px}.partner-month-chart{padding:20px 16px 14px;gap:8px}}
+@media(max-width:480px){.partner-top h1{font-size:15px}.partner-theme-toggle{min-height:38px}.partner-code{display:none}.partner-welcome h2{font-size:30px}.partner-link-card{align-items:stretch;flex-direction:column}.partner-link-card .btn{align-self:flex-start}.partner-kpis{gap:10px}.partner-kpi{min-height:156px;padding:14px;border-radius:14px}.partner-kpi-label{font-size:13px}.partner-kpi-value{font-size:23px}.partner-kpi-earned .partner-kpi-value{font-size:21px}.partner-kpi-foot{font-size:12px}.partner-kpi-foot .partner-spark{width:64px}.partner-section-kicker h2{font-size:18px}.partner-section-kicker span{font-size:12px}.partner-pay{padding:18px}.partner-pay strong{font-size:22px}}
+@media(max-width:760px){.partner-view-heading{margin-bottom:16px}.partner-view-heading h2{font-size:28px}.partner-welcome-simple{min-height:0;padding:24px 20px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition:none!important;animation:none!important}}
+</style>
+<script>
+(function(){try{var theme=localStorage.getItem("moment-theme")||"dark";if(theme!=="light"&&theme!=="dark")theme="dark";document.documentElement.setAttribute("data-theme",theme)}catch(e){document.documentElement.setAttribute("data-theme","dark")}})();
+</script>
 </head>
 <body class="partner-page">
 <div class="partner-layout">
 <aside class="partner-side">
-<a class="partner-brand" href="/" aria-label="Таймкод, на главную"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg></i>Таймкод</a>
+<a class="partner-brand" href="/" aria-label="Таймкод, на главную"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="M3 12h3"/><path pathLength="1" d="M6 12 8.5 5"/><path pathLength="1" d="M8.5 5 12.5 19"/><path pathLength="1" d="M12.5 19 15 10"/><path pathLength="1" d="M15 10l1.8 4"/><path pathLength="1" d="M16.8 14H21"/></svg></i>Таймкод</a>
 <div class="partner-side-label">Партнёрский кабинет</div>
 <nav class="partner-nav" aria-label="Навигация по кабинету">
 <a href="#overview" aria-current="true">Обзор</a>
@@ -104,13 +240,13 @@ body.partner-page{min-height:100%;background:var(--bg)}
 <a href="#payout">Выплаты</a>
 <a href="#faq">FAQ</a>
 <a href="#contacts">Контакты</a>
-<a href="/partner-terms">Правила и условия</a>
-<a href="/blog/">Блог</a>
+<a href="#rules">Правила и условия</a>
+<a href="#blog">Блог</a>
 </nav>
 <div class="partner-side-bottom"><b>Timecode Calls</b>Партнёрская программа</div>
 </aside>
 <main class="partner-main">
-<header class="partner-top"><h1>Партнёрский кабинет</h1><span class="partner-code" id="partner-code"></span></header>
+<header class="partner-top"><h1>Партнёрский кабинет</h1><div class="partner-top-actions"><button class="partner-theme-toggle" id="partner-theme-toggle" type="button" aria-label="Включить светлую тему" title="Включить светлую тему"><svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg><svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.4 8.4 0 0 1 9.8 3.5 8.7 8.7 0 1 0 20.5 14.2Z"/></svg><span class="partner-theme-label" id="partner-theme-label">Светлая тема</span></button><span class="partner-code" id="partner-code"></span></div></header>
 <div id="app" class="partner-body" aria-live="polite"><div class="partner-error">Загрузка кабинета…</div></div>
 </main>
 </div>
@@ -118,8 +254,14 @@ body.partner-page{min-height:100%;background:var(--bg)}
 (function(){
  var code=new URLSearchParams(location.search).get("code"),app=document.getElementById("app");
  var currency=new Intl.NumberFormat("ru-RU",{maximumFractionDigits:0});
+ var themeButton=document.getElementById("partner-theme-toggle"),themeLabel=document.getElementById("partner-theme-label");
+ function syncThemeLabel(){var dark=document.documentElement.getAttribute("data-theme")==="dark",label=dark?"Включить светлую тему":"Включить тёмную тему";themeButton.setAttribute("aria-label",label);themeButton.setAttribute("title",label);themeLabel.textContent=dark?"Светлая тема":"Тёмная тема"}
+ syncThemeLabel();
+ themeButton.addEventListener("click",function(){var dark=document.documentElement.getAttribute("data-theme")==="dark",next=dark?"light":"dark";document.documentElement.setAttribute("data-theme",next);try{localStorage.setItem("moment-theme",next)}catch(e){}syncThemeLabel()});
  function el(tag,value){var n=document.createElement(tag);n.textContent=String(value==null?"":value);return n}
  function money(v){var n=Number(v);return (Number.isFinite(n)?currency.format(n):"0")+" ₽"}
+ function spark(values){var svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("class","partner-spark");svg.setAttribute("viewBox","0 0 100 30");svg.setAttribute("aria-hidden","true");var nums=(values||[]).map(Number),max=Math.max.apply(null,nums.concat([1])),min=Math.min.apply(null,nums.concat([0])),span=Math.max(1,max-min),points=nums.map(function(v,i){var x=nums.length<2?50:5+i*90/(nums.length-1),y=25-(v-min)/span*19;return x.toFixed(1)+","+y.toFixed(1)}).join(" ");if(!points)points="5,24 95,24";var line=document.createElementNS("http://www.w3.org/2000/svg","polyline");line.setAttribute("points",points);svg.appendChild(line);return svg}
+ function metric(label,value,foot,variant,icon,visual){var card=el("article","");card.className="partner-kpi partner-kpi-"+variant;var head=el("div","");head.className="partner-kpi-head";var title=el("span",label);title.className="partner-kpi-label";var mark=el("span","");mark.className="partner-kpi-icon";mark.setAttribute("aria-hidden","true");mark.innerHTML=icon;Array.prototype.forEach.call(mark.querySelectorAll("svg > *"),function(shape){shape.setAttribute("pathLength","1")});head.append(title,mark);var number=el("strong",value);number.className="partner-kpi-value";var bottom=el("div","");bottom.className="partner-kpi-foot";bottom.appendChild(el("span",foot));if(visual)bottom.appendChild(visual);card.append(head,number,bottom);return card}
  function statusName(s){return s==="available"?"Доступна":s==="requested"?"В запросе":s==="paid"?"Выплачена":s==="pending"?"На проверке":s==="rejected"?"Отклонена":"Сторнирована"}
  function statusClass(s){return s==="available"||s==="paid"?"available":s==="requested"||s==="pending"?"requested":""}
  function error(title,desc){app.replaceChildren();var box=el("div","");box.className="partner-error";box.append(el("b",title),el("span",desc));app.appendChild(box)}
@@ -129,17 +271,20 @@ body.partner-page{min-height:100%;background:var(--bg)}
  .then(function(res){return res.json().then(function(data){if(!res.ok)throw Error(data.error||"Не удалось загрузить кабинет");return data})})
  .then(function(data){
   var partner=data.partner||{},stats=data.stats||{},commissions=data.commissions||[],requests=data.payoutRequests||[];
+  var monthData=[],base=new Date();base.setDate(1);base.setHours(0,0,0,0);
+  for(var mi=5;mi>=0;mi--){var md=new Date(base.getFullYear(),base.getMonth()-mi,1);monthData.push({key:md.getFullYear()+"-"+md.getMonth(),label:md.toLocaleDateString("ru-RU",{month:"short"}),amount:0,sales:0})}
+  commissions.forEach(function(item){var date=new Date(item.created),key=date.getFullYear()+"-"+date.getMonth(),target=monthData.find(function(m){return m.key===key});if(target&&item.status!=="reversed"){target.amount+=Number(item.amount||0);if(item.kind!=="subpartner")target.sales+=Number(item.payment_amount||0)}});
   app.replaceChildren();
-  var welcome=document.createElement("section");welcome.className="partner-welcome";welcome.id="overview";
+  var welcome=document.createElement("section");welcome.className="partner-welcome partner-welcome-simple";welcome.id="overview";
   var intro=document.createElement("div");intro.append(el("h2","Здравствуйте, "+(partner.name||"партнёр")),el("p","Ваши рекомендации, начисления и выплаты — в одном месте."));
-  var linkCard=document.createElement("div");linkCard.className="partner-link-card";linkCard.id="links";
+  var linkCard=document.createElement("div");linkCard.className="partner-link-card";
   var linkInfo=document.createElement("div");linkInfo.className="partner-link-copy";linkInfo.append(el("small","Ваша персональная ссылка"));
   var referral=location.origin+"/?ref="+encodeURIComponent(partner.code||"");var link=el("a",referral);link.href=referral;linkInfo.appendChild(link);
   var copy=el("button","Копировать");copy.type="button";copy.className="btn ghost sm";copy.addEventListener("click",function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(referral).then(function(){copy.textContent="Скопировано";setTimeout(function(){copy.textContent="Копировать"},1800)}).catch(function(){window.prompt("Скопируйте ссылку",referral)})}else window.prompt("Скопируйте ссылку",referral)});
-  linkCard.append(linkInfo,copy);welcome.append(intro,linkCard);app.appendChild(welcome);
+  linkCard.append(linkInfo,copy);welcome.appendChild(intro);app.appendChild(welcome);
   var guide=document.createElement("section");guide.className="partner-guide";
   var steps=document.createElement("div");steps.className="partner-steps";
-  [["1","Поделитесь ссылкой","Отправьте её компании, которой полезен контроль качества звонков."],["2","Познакомьте нас","Расскажите, что можно начать с бесплатного анализа звонков."],["3","Получайте комиссию","Начисление появится после оплаты подписки привлечённой компанией."]].forEach(function(x){var card=el("div","");card.className="partner-step";var num=el("span",x[0]);num.className="num";card.append(num,el("b",x[1]),el("span",x[2]));steps.appendChild(card)});
+  [["1","Поделитесь ссылкой","Отправьте её компании, которой полезен контроль качества звонков."],["2","Познакомьте нас","Пробный доступ — 100 общих минут на анализ звонков и тренажёр."],["3","Получайте комиссию","Начисление появится после подтверждённой оплаты подписки привлечённой компанией."]].forEach(function(x){var card=el("div","");card.className="partner-step";var num=el("span",x[0]);num.className="num";card.append(num,el("b",x[1]),el("span",x[2]));steps.appendChild(card)});
   var level=el("div","");level.className="partner-level";
   var rate=Number(stats.tierRate||20),sales=Number(stats.sales||0),next=stats.nextTierAt==null?null:Number(stats.nextTierAt);
   level.append(el("small","Ставка для следующего нового клиента"),el("strong",rate+"%"));
@@ -147,8 +292,17 @@ body.partner-page{min-height:100%;background:var(--bg)}
   var pct=next==null?100:Math.max(0,Math.min(100,sales/next*100));fill.style.width=pct+"%";progress.appendChild(fill);level.appendChild(progress);
   level.append(el("p",next==null?"Достигнута максимальная ставка.":"Оборот "+money(sales)+" из "+money(next)+" до следующего уровня."));
   guide.append(steps,level);app.appendChild(guide);
+  var metricHead=el("div","");metricHead.className="partner-section-kicker";metricHead.append(el("h2","Ваши показатели"),el("span","За всё время"));app.appendChild(metricHead);
   var kpis=document.createElement("section");kpis.className="partner-kpis";
-  [["Привлечено компаний",stats.clients,"Всего по вашей ссылке"],["Оплатили подписку",stats.paidClients,"Есть хотя бы одна оплата"],["Оборот",money(stats.sales),"Оплаты привлечённых компаний"],["Начислено всего",money(stats.accrued),"До удержаний и выплат"]].forEach(function(x){var k=el("div","");k.className="partner-kpi";k.append(el("small",x[0]),el("strong",x[1==null?"0":1]),el("span",x[2]));kpis.appendChild(k)});
+  var clients=Number(stats.clients||0),paidClients=Number(stats.paidClients||0),paidRate=clients?Math.round(paidClients/clients*100):0;
+  var companyIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.3 10.9 7.4-3.8M8.3 13.1l7.4 3.8"/></svg>';
+  var paidIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 14h3m3 1 2 2 3-4"/></svg>';
+  var chartIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 6-7"/></svg>';
+  var rubleIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 21V3h6a5 5 0 0 1 0 10H7m0-4h11M7 17h11"/></svg>';
+  kpis.append(metric("Привлечено компаний",String(clients),paidClients+" с оплатой","referrals",companyIcon,null));
+  kpis.append(metric("Оплатили подписку",String(paidClients),clients?paidRate+"% от привлечённых":"Пока нет оплаченных компаний","paid",paidIcon,null));
+  kpis.append(metric("Оборот",money(stats.sales),"По оплатам привлечённых компаний","volume",chartIcon,spark(monthData.map(function(m){return m.sales}))));
+  kpis.append(metric("Начислено всего",money(stats.accrued),"Доступно к запросу: "+money(stats.available),"earned",rubleIcon,spark(monthData.map(function(m){return m.amount}))));
   app.appendChild(kpis);
   var columns=document.createElement("section");columns.className="partner-columns";
   var commPanel=el("section","");commPanel.className="partner-panel";commPanel.id="commissions";
@@ -160,31 +314,28 @@ body.partner-page{min-height:100%;background:var(--bg)}
   var right=document.createElement("div");right.className="partner-panel";right.id="payout";
   var payout=el("div","");payout.className="partner-pay";
   var pending=data.pendingPayoutRequest,available=Number(stats.available||0);
-  if(pending){payout.append(el("strong","Запрос №"+pending.id+" отправлен"),el("p",money(pending.amount)+" · запрос проверит администратор после ежемесячной сверки. Новый запрос станет доступен после обработки этого."))}
+  if(pending){payout.append(el("strong","Запрос №"+pending.id+" отправлен"),el("p",money(pending.amount)+" · запрос проверит администратор. Новый запрос станет доступен после обработки этого."))}
   else if(available>0){payout.append(el("strong","Доступно к запросу: "+money(available)),el("p","Запрос выплаты отправляется администратору. Деньги не переводятся автоматически."));
    var button=el("button","Запросить выплату");button.type="button";button.className="btn";button.addEventListener("click",function(){button.disabled=true;fetch("/api/partner/payout-request",{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"moment"},body:JSON.stringify({code:code})}).then(function(res){return res.json().then(function(x){if(!res.ok)throw Error(x.error||"Не удалось отправить запрос");return x})}).then(function(){location.reload()}).catch(function(e){button.disabled=false;alert(e.message)})});payout.appendChild(button)
   }else{payout.append(el("strong","Пока нет суммы к выплате"),el("p","Подтверждённые начисления станут доступны после оплаты привлечённой компанией."))}
   right.appendChild(payout);
   if(requests.length){var hist=el("div","");hist.className="partner-pay-history";hist.appendChild(el("h4","История запросов"));var list=el("ul","");requests.forEach(function(r){var li=el("li","");li.append(el("span","№"+r.id+" · "+new Date(r.created).toLocaleDateString("ru-RU")),el("span",money(r.amount)+" · "+statusName(r.status)));list.appendChild(li)});hist.appendChild(list);right.appendChild(hist)}
-  var terms=el("div","");terms.className="partner-terms";terms.append(el("b","Как рассчитывается ставка"),el("p","20% базовая; 25% после оборота 29 990 ₽; 30% после 59 870 ₽. Пороговая оплата начисляется по прежней ставке, повышенная действует для следующего нового клиента. Повторные оплаты клиента в течение 12 месяцев — 5%. Выплаты проходят вручную после ежемесячной сверки."));right.appendChild(terms);
+  var terms=el("div","");terms.className="partner-terms";terms.append(el("b","Как рассчитывается вознаграждение"),el("p","За первую оплату нового клиента действует ставка 20%. После достижения оборота 29 990 ₽ ставка 25%, после 59 870 ₽ — 30%; оплата, которой достигнут порог, рассчитывается по прежней ставке, новая применяется к следующему клиенту. Повторные комиссии начисляются бессрочно по согласованной модели 10%, 7% и 5%. Запрос на выплату проверяется, согласованный срок выплаты — до пяти дней."));right.appendChild(terms);
   columns.append(commPanel,right);app.appendChild(columns);
   var more=document.createElement("div");more.className="partner-more";
   function makePanel(id,title,description){var section=document.createElement("section");section.className="partner-panel partner-feature";section.id=id;var h=document.createElement("div");h.className="partner-panel-head";h.append(el("h3",title),el("span",description||""));section.appendChild(h);return section}
   function emptyState(text){var e=el("div",text);e.className="partner-empty";return e}
-  var statsPanel=makePanel("statistics","Статистика по месяцам","Начисления по дате");
+  var statsPanel=makePanel("statistics","Начисления по месяцам","За последние 6 месяцев");
   var monthChart=el("div","");monthChart.className="partner-month-chart";
-  var monthData=[],base=new Date();base.setDate(1);base.setHours(0,0,0,0);
-  for(var mi=5;mi>=0;mi--){var md=new Date(base.getFullYear(),base.getMonth()-mi,1);monthData.push({key:md.getFullYear()+"-"+md.getMonth(),label:md.toLocaleDateString("ru-RU",{month:"short"}),amount:0})}
-  commissions.forEach(function(item){var date=new Date(item.created),key=date.getFullYear()+"-"+date.getMonth(),target=monthData.find(function(m){return m.key===key});if(target)target.amount+=Number(item.amount||0)});
   var maxMonth=Math.max.apply(null,monthData.map(function(m){return m.amount}).concat([1]));
-  monthData.forEach(function(m){var bar=el("div","");bar.className="partner-month";var val=el("b",money(m.amount));var track=el("div","");track.className="partner-month-track";var fill=el("i","");fill.style.height=Math.max(2,m.amount/maxMonth*100)+"%";track.appendChild(fill);bar.append(track,val,el("span",m.label));monthChart.appendChild(bar)});
+  monthData.forEach(function(m){var bar=el("div","");bar.className="partner-month";bar.setAttribute("aria-label",m.label+": "+money(m.amount)+" начислений");var val=el("b",money(m.amount));var track=el("div","");track.className="partner-month-track";var fill=el("i","");fill.style.height=Math.max(2,m.amount/maxMonth*100)+"%";track.appendChild(fill);bar.append(track,val,el("span",m.label));monthChart.appendChild(bar)});
   statsPanel.appendChild(monthChart);more.appendChild(statsPanel);
   var promo=makePanel("promo-codes","Промокоды","Персональные предложения клиентам");
   promo.appendChild(emptyState("Создание и учёт промокодов ещё не подключены. Раздел появится после настройки скидок и правил их совместного применения с партнёрской комиссией."));
   more.appendChild(promo);
   var materials=makePanel("materials","Промоматериалы","Тексты, которыми можно поделиться");
   var materialGrid=el("div","");materialGrid.className="partner-material-grid";
-  [["Коротко о сервисе","Timecode Calls помогает отделам продаж анализировать звонки: расшифровывает записи, проверяет разговоры по чек-листу и показывает, что менеджеру стоит улучшить."],["Сообщение для клиента","Привет! Хочу показать тебе Timecode Calls — сервис для контроля качества звонков отдела продаж. Можно начать с бесплатного анализа звонков и посмотреть, насколько он полезен вашей команде."],["Пост для соцсетей","Как понять, что происходит в разговорах отдела продаж? Timecode Calls расшифровывает звонки, проверяет их по чек-листу и помогает увидеть точки роста менеджеров. Узнайте подробнее: "+location.origin]].forEach(function(item){var card=el("article","");card.className="partner-material";card.append(el("b",item[0]),el("p",item[1]));var btn=el("button","Скопировать текст");btn.type="button";btn.className="btn ghost sm";btn.addEventListener("click",function(){if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(item[1]).then(function(){btn.textContent="Скопировано";setTimeout(function(){btn.textContent="Скопировать текст"},1600)}).catch(function(){window.prompt("Скопируйте текст",item[1])});else window.prompt("Скопируйте текст",item[1])});card.appendChild(btn);materialGrid.appendChild(card)});
+  [["Коротко о сервисе","Timecode Calls помогает руководителям отделов продаж разбирать звонки: сервис готовит расшифровки, проверяет разговоры по чек-листу и показывает, что можно улучшить. Пробный доступ — 100 минут анализа; звонки и тренажёр расходуют общий лимит. Узнать подробнее: "+referral],["Личное сообщение","Привет! Хочу показать тебе Timecode Calls — сервис для контроля качества звонков отдела продаж. Можно начать с пробного доступа на 100 минут: анализ звонков и тренажёр используют один общий лимит. Вот моя ссылка: "+referral],["Пост для соцсетей","Как понять, что происходит в разговорах отдела продаж? Timecode Calls помогает разбирать звонки по чек-листу и находить точки роста команды. Попробовать можно в демо-режиме: 100 минут на анализ звонков и тренажёр вместе. Подробнее: "+referral],["Приглашение на демо","Давай посмотрим, как Timecode Calls помогает разбирать звонки и оценивать работу отдела. Команда Timecode поможет с демонстрацией и подключением. Начать можно с пробного доступа на 100 общих минут для анализа звонков и тренажёра: "+referral]].forEach(function(item){var card=el("article","");card.className="partner-material";card.append(el("b",item[0]),el("p",item[1]));var btn=el("button","Скопировать текст");btn.type="button";btn.className="btn ghost sm";btn.addEventListener("click",function(){if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(item[1]).then(function(){btn.textContent="Скопировано";setTimeout(function(){btn.textContent="Скопировать текст"},1600)}).catch(function(){window.prompt("Скопируйте текст",item[1])});else window.prompt("Скопируйте текст",item[1])});card.appendChild(btn);materialGrid.appendChild(card)});
   materials.appendChild(materialGrid);more.appendChild(materials);
   var subs=makePanel("subpartners","Субпартнёры","Доля с комиссии привлечённых партнёров");
   var subInfo=el("div","");subInfo.className="partner-sub-summary";
@@ -204,24 +355,64 @@ body.partner-page{min-height:100%;background:var(--bg)}
   }else if(subProgram.enabled){
     subInfo.appendChild(emptyState("Субпартнёры могут приглашать партнёров только на первом уровне. Ваша доля от приглашённого партнёра продолжает учитываться здесь."));
   }else{
-    subInfo.appendChild(emptyState("Приглашения пока отключены. После утверждения ставки и условий можно будет приглашать партнёров; бонус пойдёт сверху их комиссии из доли Timecode."));
+    subInfo.appendChild(emptyState("Приглашения пока не включены для вашего аккаунта. По согласованным условиям дополнительный бонус составляет 5% от фактически начисленной комиссии приглашённого партнёра, выплачивается за счёт Timecode Calls и не уменьшает его комиссию."));
   }
   subs.appendChild(subInfo);more.appendChild(subs);
   var models=makePanel("models","Модели выплат","Доступность зависит от условий программы");
   var modelGrid=el("div","");modelGrid.className="partner-model-grid";
-  [["Процентная модель","Действует сейчас","Ставка 20–30% за первую оплату нового клиента и 5% за повторные оплаты в течение 12 месяцев.",true],["CPA","Обсуждается индивидуально","Фиксированная выплата за согласованное целевое действие. Событие и ставка пока не настроены.",false],["Гибридная","Обсуждается индивидуально","Фиксированная выплата за целевое действие плюс комиссия от оплат клиента. Условия пока не настроены.",false]].forEach(function(x){var card=el("article","");card.className="partner-model";card.append(el("b",x[0]));var badge=el("span",x[1]);badge.className="partner-status"+(x[3]?" available":"");card.append(badge,el("p",x[2]));modelGrid.appendChild(card)});
+  [["Процентная модель","Действует сейчас","20%, 25% или 30% за первую оплату нового клиента по достигнутому уровню; повторные комиссии — по бессрочной модели 10%, 7% и 5%.",true],["CPA","Не подключена","Фиксированная выплата за целевое действие сейчас не настроена.",false],["Гибридная","Не подключена","Фиксированная выплата плюс комиссия сейчас не настроены.",false]].forEach(function(x){var card=el("article","");card.className="partner-model";card.append(el("b",x[0]));var badge=el("span",x[1]);badge.className="partner-status"+(x[3]?" available":"");card.append(badge,el("p",x[2]));modelGrid.appendChild(card)});
   models.appendChild(modelGrid);more.appendChild(models);
   var faq=makePanel("faq","Частые вопросы","");var faqItems=[
-   ["Как закрепляется компания за партнёром?","Компания должна перейти по вашей ссылке и создать аккаунт с сохранённым реферальным кодом."],
-   ["Когда появляются начисления?","После подтверждения оплаты привлечённой компанией. Начисления видны в таблице кабинета."],
-   ["Как рассчитываются повторные оплаты?","По действующим условиям партнёр получает 5% от повторных оплат в течение 12 месяцев после первой оплаты."],
-   ["Как получить выплату?","Отправьте запрос из кабинета. Администратор проверяет начисления, а выплаты проводятся вручную после ежемесячной сверки."],
-   ["Можно ли обещать клиенту рост продаж?","Нет. Партнёру нельзя гарантировать рост продаж, прибыль или точность ИИ-разбора от имени Timecode Calls."]
+   ["Кто может участвовать в партнёрской программе?","К участию допускаются самозанятые с действующим статусом НПД, индивидуальные предприниматели и юридические лица — при принятии условий программы и проверке необходимых документов."],
+   ["Как компания закрепляется за мной?","Перед регистрацией отправьте компании свою персональную ссылку. Партнёрский код должен сохраниться при создании аккаунта; если коды претендентов разные, учитывается тот, который первым был сохранён за компанией."],
+   ["Кто проводит демонстрацию и подключение?","Демонстрацию, подключение и сопровождение клиента проводит команда Timecode Calls. Партнёр знакомит потенциального клиента с сервисом и передаёт ему свою ссылку."],
+   ["Что входит в пробный доступ?","100 минут общего лимита. Минуты тратятся и на анализ звонков, и на тренажёр — это не два отдельных пакета."],
+   ["Когда учитывается комиссия?","После подтверждения фактически полученной оплаты клиента. Возврат или отмена платежа корректирует связанное начисление."],
+   ["Как устроены повторные комиссии и уровни?","За первую оплату нового клиента начисляется 20%. Ставка повышается до 25% после оборота 29 990 ₽ и до 30% после 59 870 ₽; пороговая оплата учитывается по прежней ставке, новая применяется к следующему клиенту. Повторные комиссии рассчитываются по модели 10%, 7% и 5% бессрочно, пока клиент оплачивает сервис."],
+   ["Когда выплачивается вознаграждение?","После запроса на выплату и сверки начислений. Согласованный срок — до пяти дней после подтверждения суммы и проверки документов и статуса партнёра."],
+   ["Могу ли я принимать оплату от клиента или заключать договор за Timecode?","Нет. Партнёр не принимает деньги клиента и не заключает сделки от имени Timecode Calls. Клиент оплачивает сервис непосредственно Timecode Calls."],
+   ["Можно ли обещать рост продаж или гарантированную точность ИИ?","Нет. Рассказывайте о функциях сервиса без гарантий роста продаж, прибыли или безошибочности автоматического анализа."]
   ];faqItems.forEach(function(item){var d=document.createElement("details");d.className="partner-faq";var q=el("summary",item[0]);d.append(q,el("p",item[1]));faq.appendChild(d)});more.appendChild(faq);
   var contact=makePanel("contacts","Контакты","Связь с командой Timecode");
   var contactBody=el("div","");contactBody.className="partner-contact-body";contactBody.textContent="Загружаем контактные данные…";contact.appendChild(contactBody);
-  fetch("/api/public/support").then(function(r){return r.json()}).then(function(d){contactBody.replaceChildren();var s=d.support||{};if(s.email){var a=el("a",s.email);a.href="mailto:"+s.email;contactBody.appendChild(a)}if(s.telegram){var t=el("a",s.telegram);t.href=s.telegram.indexOf("http")===0?s.telegram:"https://t.me/"+s.telegram.replace(/^@/,"");contactBody.appendChild(t)}if(!s.email&&!s.telegram){contactBody.textContent="Контактные данные пока не опубликованы. Напишите через форму на странице партнёрской программы.";var a=el("a","Открыть форму партнёра");a.href="/partners#partnerForm";contactBody.appendChild(a)}}).catch(function(){contactBody.textContent="Свяжитесь с командой через форму на странице партнёрской программы.";var a=el("a","Открыть форму партнёра");a.href="/partners#partnerForm";contactBody.appendChild(a)});
-  more.appendChild(contact);app.appendChild(more)
+  function showContacts(s){contactBody.replaceChildren();var email=s.email||"dimasu2008@mail.ru";var label=el("span","Партнёрская программа и поддержка");var a=el("a",email);a.href="mailto:"+email;contactBody.append(label,a);if(s.telegram){var t=el("a",s.telegram);t.href=s.telegram.indexOf("http")===0?s.telegram:"https://t.me/"+s.telegram.replace(/^@/,"");t.target="_blank";t.rel="noopener";contactBody.appendChild(t)}var form=el("a","Оставить заявку на участие");form.href="/partners#partnerForm";contactBody.appendChild(form)}
+  fetch("/api/public/support").then(function(r){return r.json()}).then(function(d){showContacts(d.support||{})}).catch(function(){showContacts({})});
+  more.appendChild(contact);
+  app.replaceChildren();
+  var views={};
+  function makeView(id,title,description){var view=document.createElement("section");view.className="partner-view";view.id="partner-view-"+id;view.hidden=true;view.setAttribute("aria-labelledby","partner-view-title-"+id);var heading=document.createElement("header");heading.className="partner-view-heading";heading.append(el("span","Партнёрский кабинет"));var h=el("h2",title);h.id="partner-view-title-"+id;heading.appendChild(h);if(description)heading.appendChild(el("p",description));view.appendChild(heading);views[id]=view;app.appendChild(view);return view}
+  var overviewView=makeView("overview","Обзор","Ключевые показатели, рекомендации и текущий уровень комиссии.");overviewView.append(welcome,guide,metricHead,kpis);
+  var linksView=makeView("links","Реферальные ссылки","Передавайте свою ссылку компаниям, которые могут стать клиентами Timecode Calls.");var linksPanel=makePanel("partner-links-panel","Ваша персональная ссылка","Передавайте ссылку до регистрации компании, чтобы сохранить партнёрский код");linksPanel.appendChild(linkCard);linksView.appendChild(linksPanel);
+  var statisticsView=makeView("statistics","Статистика","Динамика оплаченных продаж и начислений за последние шесть месяцев.");statisticsView.append(metricHead.cloneNode(true),kpis.cloneNode(true),statsPanel);
+  var promoCodesView=makeView("promo-codes","Промокоды","Раздел станет доступен после настройки правил скидок и их совместного применения с комиссией.");promoCodesView.appendChild(promo);
+  var materialsView=makeView("materials","Промоматериалы","Готовые тексты, которыми можно поделиться с потенциальными клиентами.");materialsView.appendChild(materials);
+  var subpartnersView=makeView("subpartners","Субпартнёры","Приглашения и начисления по партнёрам, которых вы подключили.");subpartnersView.appendChild(subs);
+  var modelsView=makeView("models","Модели выплат","Текущая комиссия и варианты сотрудничества.");modelsView.appendChild(models);
+  var commissionsView=makeView("commissions","Начисления","История комиссий по оплатам привлечённых компаний.");commissionsView.appendChild(commPanel);
+  var payoutView=makeView("payout","Выплаты","Доступная сумма, запросы и история выплат.");payoutView.appendChild(right);
+  var faqView=makeView("faq","Частые вопросы","Короткие ответы о партнёрской программе.");faqView.appendChild(faq);
+  var contactsView=makeView("contacts","Контакты","Связь с командой Timecode Calls.");contactsView.appendChild(contact);
+  var rulesView=makeView("rules","Правила и условия","Короткая памятка о работе с партнёрской программой.");
+  var rulesPanel=makePanel("partner-rules-summary","Основные условия","Передавайте компанию по своей реферальной ссылке и сверяйтесь с действующей редакцией оферты.");
+  var rulesGrid=el("div","");rulesGrid.className="partner-material-grid";
+  [["Кто участвует","Самозанятые с действующим НПД, ИП и юридические лица после принятия условий и проверки данных."],["Как закрепляется клиент","Код передаётся по персональной ссылке и сохраняется при регистрации компании. При споре между партнёрами действует первый сохранённый код."],["Вознаграждение за первую оплату","20% базовая ставка; 25% после оборота 29 990 ₽; 30% после 59 870 ₽. Оплата, которой достигнут порог, рассчитывается по прежней ставке; повышенная применяется к следующему новому клиенту."],["Повторные комиссии","Бессрочная модель 10%, 7% и 5%, пока привлечённый клиент оплачивает сервис."],["Выплата","Запрос из кабинета, сверка начислений и проверка документов. Согласованный срок выплаты — до пяти дней после подтверждения суммы."],["Роль партнёра","Партнёр рекомендует сервис и передаёт контакт по правилам программы. Деньги принимает Timecode Calls; демо и подключение проводит команда сервиса."],["Субпартнёры","Дополнительный бонус — 5% от фактически начисленной комиссии приглашённого партнёра; выплачивается за счёт Timecode Calls и не уменьшает комиссию приглашённого."]].forEach(function(item){var card=el("article","");card.className="partner-material";card.append(el("b",item[0]),el("p",item[1]));rulesGrid.appendChild(card)});
+  rulesPanel.appendChild(rulesGrid);
+  var rulesNotice=el("p","Эта памятка помогает быстро сориентироваться и не заменяет юридические условия программы. Перед публичным запуском редакцию оферты и порядок начислений нужно синхронизировать с этими условиями.");rulesNotice.className="partner-terms";
+  var rulesLink=el("a","Открыть полный текст партнёрской оферты");rulesLink.href="/partner-terms";rulesLink.className="btn ghost";
+  rulesView.append(rulesPanel,rulesNotice,rulesLink);
+  var blogView=makeView("blog","Блог","Практические материалы о разборе звонков, работе с возражениями и управлении продажами.");
+  var blogPanel=makePanel("partner-blog-picks","Подборка для партнёров","Статьи, которые помогут начать разговор с руководителем продаж.");
+  var blogGrid=el("div","");blogGrid.className="partner-material-grid";
+  [["Активное слушание в продажах: техники и примеры для телефонного разговора","aktivnoe-slushanie-v-prodazhah"],["Проверка соблюдения скрипта продаж: как оценивать без формализма","proverka-soblyudeniya-skripta-prodazh"],["Возражение «дорого»: как отработать по телефону","vozrazhenie-dorogo"],["Следующий шаг в продажах: как не терять сделки","sleduyushchij-shag"]].forEach(function(item){var card=el("article","");card.className="partner-material partner-article";card.append(el("b",item[0]));var a=el("a","Читать статью");a.href="https://timecode-calls.ru/blog/"+item[1];a.target="_blank";a.rel="noopener";card.appendChild(a);blogGrid.appendChild(card)});
+  blogPanel.appendChild(blogGrid);var allArticles=el("a","Все статьи блога");allArticles.href="https://timecode-calls.ru/blog/";allArticles.target="_blank";allArticles.rel="noopener";allArticles.className="btn ghost";blogView.append(blogPanel,allArticles);
+  var navLinks=Array.prototype.slice.call(document.querySelectorAll(".partner-nav a"));
+  var navIcons={overview:["M3 3h8v8H3z","M14 3h7v5h-7z","M14 11h7v10h-7z","M3 14h8v7H3z"],links:["M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.72","M14 11a5 5 0 0 0-7.07 0l-3 3A5 5 0 0 0 11 21.07l1.72-1.72"],statistics:["M3 3v18h18","M8 17v-4","M13 17V7","M18 17V4"],"promo-codes":["M3 8a2 2 0 0 0 0 4v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4a2 2 0 0 0 0-4V4H5a2 2 0 0 0-2 2z","M13 5v2m0 4v2m0 4v1"],materials:["M4 19.5A2.5 2.5 0 0 1 6.5 17H20","M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z","M8 7h8m-8 4h8"],subpartners:["M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2","M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8","M20 21v-2a4 4 0 0 0-3-3.87","M16 3.13a4 4 0 0 1 0 7.75"],models:["m12 3 9 5-9 5-9-5 9-5z","m3 12 9 5 9-5","m3 16 9 5 9-5"],commissions:["M8 6h13","M8 12h13","M8 18h13","M3 6h.01","M3 12h.01","M3 18h.01"],payout:["M3 7h18v13H3z","M3 7l2-4h14l2 4","M16 13h5","M16 13a2 2 0 1 0 0 4h5v-4z"],faq:["M12 17h.01","M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3","M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z"],contacts:["M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-4-.99L3 21l1.99-5.5A8.4 8.4 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3h0A8.5 8.5 0 0 1 21 11.5z","M8 11h9m-9 4h6"],rules:["M7 3h10l4 4v14H7z","M17 3v5h5","M10 12h8","M10 16h8","M10 8h2"],blog:["M4 4h16v16H4z","M8 8h8","M8 12h8","M8 16h5"]};
+  navLinks.forEach(function(a){var route=(a.getAttribute("href")||"").slice(1),paths=navIcons[route];if(!paths)return;var svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("class","partner-nav-icon");svg.setAttribute("aria-hidden","true");paths.forEach(function(d){var path=document.createElementNS("http://www.w3.org/2000/svg","path");path.setAttribute("d",d);path.setAttribute("pathLength","1");svg.appendChild(path)});a.insertBefore(svg,a.firstChild)});
+  function routeFromHash(){var route=location.hash.replace(/^#/ ,"");return views[route]?route:"overview"}
+  function activateRoute(route,scrollTop){if(!views[route])route="overview";Object.keys(views).forEach(function(key){views[key].hidden=key!==route});navLinks.forEach(function(a){var active=a.getAttribute("href")==="#"+route;if(active)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});document.title=(route==="overview"?"Обзор":views[route].querySelector("h2").textContent)+" — Партнёрский кабинет | Таймкод";if(scrollTop)window.scrollTo(0,0)}
+  navLinks.forEach(function(a){a.addEventListener("click",function(event){var route=(a.getAttribute("href")||"").slice(1);if(!views[route])return;event.preventDefault();if(location.hash!=="#"+route)history.pushState({partnerRoute:route},"","#"+route);activateRoute(route,true)})});
+  window.addEventListener("popstate",function(){activateRoute(routeFromHash(),true)});window.addEventListener("hashchange",function(){activateRoute(routeFromHash(),true)});
+  activateRoute(routeFromHash(),false)
  })
  .catch(function(e){error("Не удалось открыть кабинет",e.message||"Проверьте персональную ссылку и попробуйте ещё раз.")});
 })();
