@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -11,14 +11,102 @@ beforeAll(async () => {
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "moment-billing-"));
   process.env.YOOKASSA_SHOP_ID = "test-shop";
   process.env.YOOKASSA_SECRET_KEY = "test-secret";
+  process.env.LEGAL_OFFER_VERSION = "test-offer";
+  process.env.LEGAL_TARIFF_VERSION = "test-tariff";
+  process.env.LEGAL_DPA_VERSION = "test-dpa";
+  process.env.LEGAL_OFFER_URL = "/offer.html";
+  process.env.LEGAL_TARIFF_URL = "/tariffs.html";
+  process.env.LEGAL_DPA_URL = "/dpa.html";
   store = await import("../src/store.js");
   billing = await import("../src/billing.js");
 });
-afterEach(() => { globalThis.fetch = oldFetch; });
+afterEach(() => { globalThis.fetch = oldFetch; vi.useRealTimers(); });
 
 describe("платёж ЮKassa", () => {
+  it("сохраняет старые условия до отдельного акцепта версии 5.0 и журналирует переход", async()=>{
+    store.addPartnerApplication({name:"Старый партнёр",email:"legacy-partner@test.ru",telegram:"@legacy",company:"",partnerType:"Самозанятый",inn:"500100732259",note:"",agreementVersion:"4.0",consentVersion:"2.0"});
+    const application=store.db.prepare("SELECT id FROM partner_applications WHERE email='legacy-partner@test.ru'").get() as {id:number};
+    store.setPartnerApplicationStatus(application.id,"approved");
+    const partner=store.db.prepare("SELECT id,code FROM partners WHERE application_id=?").get(application.id) as {id:number;code:string};
+    const company=await store.registerCompany("Legacy client","Test","legacy-client@test.ru","password123");
+    store.db.prepare("INSERT INTO company_referrals(company_id,partner_id,code,created) VALUES(?,?,?,?)").run(company.company_id,partner.id,partner.code,Date.now());
+    expect(store.recordPartnerCommission(company.company_id,"legacy-first",10000)).toBe(true);
+    expect(store.recordPartnerCommission(company.company_id,"legacy-renewal",10000)).toBe(true);
+    expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id='legacy-renewal'").get()).toEqual({rate:5});
+    expect(store.acceptPartnerAgreementFor(partner.id,"4.0")).toBe(false);
+    expect(store.acceptPartnerAgreementFor(partner.id,"5.0")).toBe(true);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM partner_agreement_acceptances WHERE partner_id=? AND version='5.0'").get(partner.id)).toEqual({n:1});
+    expect(store.recordPartnerCommission(company.company_id,"legacy-after-accept",10000)).toBe(true);
+    expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id='legacy-after-accept'").get()).toEqual({rate:20});
+    expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id='legacy-renewal'").get()).toEqual({rate:5});
+  });
+  it("применяет матрицу 20/25/30 и 10/7/5 к повторным оплатам без годового лимита и прекращает новые начисления при отключении партнёра", async()=>{
+    const make=(email:string,invitedByCode?:string)=>{
+      store.addPartnerApplication({name:"Партнёр",email,telegram:"@matrix",company:"",partnerType:"Самозанятый",inn:"500100732259",note:"",agreementVersion:"5.0",consentVersion:"2.0",invitedByCode});
+      const application=store.db.prepare("SELECT id FROM partner_applications WHERE email=?").get(email) as {id:number};
+      store.setPartnerApplicationStatus(application.id,"approved");
+      return store.db.prepare("SELECT id,code FROM partners WHERE application_id=?").get(application.id) as {id:number;code:string};
+    };
+    const parent=make("matrix-parent@test.ru"),child=make("matrix-child@test.ru",parent.code);
+    const company=await store.registerCompany("Matrix client","Test","matrix-client@test.ru","password123");
+    store.db.prepare("INSERT INTO company_referrals(company_id,partner_id,code,created) VALUES(?,?,?,?)").run(company.company_id,child.id,child.code,Date.now());
+    const firstAt=Date.UTC(2024,0,1);vi.useFakeTimers();vi.setSystemTime(firstAt);
+    const pay=(id:string,amount:number)=>store.recordPartnerCommission(company.company_id,id,amount);
+    expect(pay("matrix-first",30000)).toBe(true);
+    expect(pay("matrix-second",30000)).toBe(true);
+    vi.setSystemTime(Date.UTC(2026,0,2));
+    expect(pay("matrix-third",10000)).toBe(true);
+    expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id IN ('matrix-first','matrix-second','matrix-third') ORDER BY id").all()).toEqual([{rate:20},{rate:25},{rate:30}]);
+    expect(store.db.prepare("SELECT amount FROM subpartner_commissions WHERE parent_partner_id=? ORDER BY id").all(parent.id)).toEqual([{amount:3000},{amount:2100},{amount:500}]);
+    store.db.prepare("UPDATE partners SET status='disabled' WHERE id=?").run(parent.id);
+    expect(pay("matrix-fourth",10000)).toBe(true);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM subpartner_commissions WHERE parent_partner_id=?").get(parent.id)).toEqual({n:3});
+    store.db.prepare("UPDATE partners SET status='disabled' WHERE id=?").run(child.id);
+    expect(pay("matrix-fifth",10000)).toBe(false);
+  });
+  it("начисляет пригласившему 10% дополнительно и корректирует обе комиссии только после подтверждения частичного возврата ЮKassa", async()=>{
+    const makePartner=(email:string,invitedByCode?:string)=>{
+      store.addPartnerApplication({name:"Партнёр",email,telegram:"@partner",company:"",partnerType:"Самозанятый",inn:"500100732259",note:"",agreementVersion:"5.0",consentVersion:"2.0",invitedByCode});
+      const id=(store.db.prepare("SELECT id FROM partner_applications WHERE email=?").get(email) as {id:number}).id;
+      store.setPartnerApplicationStatus(id,"approved");
+      return store.db.prepare("SELECT id,code FROM partners WHERE application_id=?").get(id) as {id:number;code:string};
+    };
+    const parent=makePartner("refund-parent@test.ru"),child=makePartner("refund-child@test.ru",parent.code);
+    const company=await store.registerCompany("Refund client","Test","refund-client@test.ru","password123");
+    store.db.prepare("INSERT INTO company_referrals(company_id,partner_id,code,created) VALUES(?,?,?,?)").run(company.company_id,child.id,child.code,Date.now());
+    store.db.prepare("INSERT INTO payments(id,company_id,plan,amount,status,created,paid_at) VALUES(?,?,?,?,'paid',?,?)").run("refund-payment",company.company_id,"start",30000,Date.now(),Date.now());
+    expect(store.recordPartnerCommission(company.company_id,"refund-payment",30000)).toBe(true);
+    expect(store.recordPartnerCommission(company.company_id,"refund-payment",30000)).toBe(true);
+    expect(store.partnerDashboardFor(child.id)?.stats.available).toBe(6000);
+    expect(store.partnerDashboardFor(parent.id)?.stats.available).toBe(3000);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM subpartner_commissions WHERE parent_partner_id=?").get(parent.id)).toEqual({n:1});
+    const admin=await store.registerCompany("Admin","Admin","dimasu2008@mail.ru","password123");
+    store.confirmEmail(store.createEmailToken(admin.id));
+    const prepared=billing.prepareRefund(admin,"refund-payment",1000000,"Частичный отказ");
+    expect(prepared.status).toBe("prepared");
+    expect(()=>billing.prepareRefund(admin,"refund-payment",2100000,"Дублирование")).toThrow();
+    expect(store.partnerDashboardFor(child.id)?.stats.available).toBe(6000);
+    let postCount=0,getCount=0;
+    globalThis.fetch=(async(input)=>{
+      const url=String(input);
+      if(url.endsWith("/refunds")){postCount++;return new Response(JSON.stringify({id:"refund-provider-1",payment_id:"refund-payment",status:"pending",amount:{value:"10000.00",currency:"RUB"}}),{status:200});}
+      if(url.endsWith("/refunds/refund-provider-1")){getCount++;return new Response(JSON.stringify({id:"refund-provider-1",payment_id:"refund-payment",status:getCount===1?"pending":"succeeded",amount:{value:"10000.00",currency:"RUB"}}),{status:200});}
+      throw Error(url);
+    }) as typeof fetch;
+    expect((await billing.executeRefund(admin,prepared.id,true)).status).toBe("pending");
+    expect(store.partnerDashboardFor(child.id)?.stats.available).toBe(6000);
+    expect((await billing.syncRefund(prepared.id)).status).toBe("succeeded");
+    expect((await billing.syncRefund(prepared.id)).status).toBe("succeeded");
+    expect(postCount).toBe(1);
+    expect(store.partnerDashboardFor(child.id)?.stats.available).toBe(4000);
+    expect(store.partnerDashboardFor(parent.id)?.stats.available).toBe(2000);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM commission_events WHERE refund_id='refund-provider-1'").get()).toEqual({n:2});
+    const childRequest=store.createPartnerPayoutRequestFor(child.id),parentRequest=store.createPartnerPayoutRequestFor(parent.id);
+    expect(childRequest.request.amount).toBe(4000);
+    expect(parentRequest.request.amount).toBe(2000);
+  });
   it("проводит тестовую партнёрскую атрибуцию, начисляет 20% ровно один раз и обрабатывает запрос выплаты идемпотентно", async () => {
-    store.addPartnerApplication({ name:"Партнёр тест", email:"partner-flow@test.ru", telegram:"@flow_test", company:"", partnerType:"Физическое лицо", note:"", agreementVersion:"3.0", consentVersion:"2.0" });
+    store.addPartnerApplication({ name:"Партнёр тест", email:"partner-flow@test.ru", telegram:"@flow_test", company:"", partnerType:"Самозанятый", inn:"500100732259", note:"", agreementVersion:"5.0", consentVersion:"2.0" });
     const application = store.db.prepare("SELECT id FROM partner_applications WHERE email=?").get("partner-flow@test.ru") as {id:number};
     expect(store.setPartnerApplicationStatus(application.id,"approved")).toBe(true);
     const partner = store.db.prepare("SELECT code FROM partners WHERE application_id=?").get(application.id) as {code:string};
@@ -42,24 +130,66 @@ describe("платёж ЮKassa", () => {
     expect(commission).toEqual({rate:20,amount:5998,status:"available"});
     expect(providerLookups).toBe(1);
     expect(store.db.prepare("SELECT COUNT(*) AS n FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment")).toEqual({n:1});
-    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:29990,accrued:5998,available:5998,tierRate:25});
+    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:29990,accrued:5998,available:5998,tierRate:20,nextTierAt:30000});
 
     const request1=store.createPartnerPayoutRequest(partner.code), request2=store.createPartnerPayoutRequest(partner.code);
     expect(request1).toMatchObject({created:true,request:{amount:5998,status:"pending"}});
     expect(request2).toMatchObject({created:false,request:{id:request1.request.id,amount:5998}});
     expect(store.db.prepare("SELECT status FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment")).toEqual({status:"requested"});
+    expect(store.setPartnerPayoutRequestStatus(request1.request.id,"paid","test-bank-reference")).toBe(false);
+    expect(store.approvePartnerPayoutRequest(request1.request.id,"test-documents-ref")).toBe(true);
     expect(store.setPartnerPayoutRequestStatus(request1.request.id,"paid","test-bank-reference")).toBe(true);
     expect(store.setPartnerPayoutRequestStatus(request1.request.id,"paid","test-bank-reference")).toBe(false);
     expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({paid:5998,available:0,requested:0});
     expect(store.partnerDashboard(partner.code)?.pendingPayoutRequest).toBeNull();
+
+    const addSale = async (email: string, amount: number, paymentId: string) => {
+      const company = await store.registerCompany("Тестовый клиент", "Тест", email, "password123");
+      store.db.prepare("INSERT INTO company_referrals(company_id,partner_id,code,created) VALUES(?,?,?,?)").run(company.company_id, Number((store.db.prepare("SELECT id FROM partners WHERE code=?").get(partner.code) as {id:number}).id), partner.code, Date.now());
+      return store.recordPartnerCommission(company.company_id, paymentId, amount);
+    };
+    expect(await addSale("tier-30k@test.ru",10,"tier-30k")).toBe(true);
+    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:30000,tierRate:25,nextTierAt:60000});
+    expect(await addSale("tier-mid@test.ru",1,"tier-mid")).toBe(true);
+    expect(await addSale("tier-60k@test.ru",29999,"tier-60k")).toBe(true);
+    expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:60000,tierRate:30,nextTierAt:null});
+    expect(await addSale("tier-gold@test.ru",1,"tier-gold")).toBe(true);
+    expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id=?").get("tier-gold")).toEqual({rate:30});
+  });
+
+  it("начисляет комиссию по уровню за продление и после годовщины", async () => {
+    store.addPartnerApplication({ name:"Партнёр годовщина", email:"partner-anniversary@test.ru", telegram:"@anniversary", company:"", partnerType:"Самозанятый", inn:"500100732259", note:"", agreementVersion:"5.0", consentVersion:"2.0" });
+    const app = store.db.prepare("SELECT id FROM partner_applications WHERE email=?").get("partner-anniversary@test.ru") as {id:number};
+    store.setPartnerApplicationStatus(app.id,"approved");
+    const partner = store.db.prepare("SELECT id,code FROM partners WHERE application_id=?").get(app.id) as {id:number;code:string};
+    const client = await store.registerCompany("Годовщина", "Тест", "anniversary-client@test.ru", "password123");
+    store.db.prepare("INSERT INTO company_referrals(company_id,partner_id,code,created) VALUES(?,?,?,?)").run(client.company_id,partner.id,partner.code,Date.now());
+
+    const firstAt = Date.UTC(2024,1,29,12,30,0);
+    vi.useFakeTimers();
+    vi.setSystemTime(firstAt + 5 * 86400000);
+    store.db.prepare("INSERT INTO payments(id,company_id,plan,amount,status,created,paid_at) VALUES(?,?,?,?,'paid',?,?)")
+      .run("anniversary-first",client.company_id,"start",10000,firstAt-1000,firstAt);
+    expect(store.recordPartnerCommission(client.company_id,"anniversary-first",10000)).toBe(true);
+    expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id=?").get("anniversary-first")).toEqual({rate:20});
+
+    vi.setSystemTime(Date.UTC(2025,1,28,12,29,59));
+    expect(store.recordPartnerCommission(client.company_id,"anniversary-last-second",10000)).toBe(true);
+    expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id=?").get("anniversary-last-second")).toEqual({rate:20});
+
+    vi.setSystemTime(Date.UTC(2025,1,28,12,30,0));
+    expect(store.recordPartnerCommission(client.company_id,"anniversary-expired",10000)).toBe(true);
+    expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id=?").get("anniversary-expired")).toEqual({rate:20});
   });
 
   it("сохраняет URL checkout для продолжения оплаты", async () => {
     const user = await store.registerCompany("Checkout", "Тест", "checkout@test.ru", "password123");
     const url = "https://yoomoney.ru/checkout/payments/v2/contract?orderId=test-payment-resume";
     globalThis.fetch = (async () => new Response(JSON.stringify({ id: "test-payment-resume", status: "pending", confirmation: { confirmation_url: url } }), { status: 200 })) as typeof fetch;
-    const result = await billing.createCheckout(user, "start", "https://timecode.example/app/?paid=1");
+    await expect(billing.createCheckout(user, "start", "https://timecode.example/app/?paid=1")).rejects.toThrow("Примите действующие редакции");
+    const result = await billing.createCheckout(user, "start", "https://timecode.example/app/?paid=1",{accepted:true,offer:"test-offer",tariff:"test-tariff",dpa:"test-dpa"});
     expect(result.url).toBe(url);
+    expect(store.db.prepare("SELECT offer_version,tariff_version,dpa_version,company_id,user_id,order_id,payment_id,price,minutes,managers FROM offer_acceptances WHERE payment_id=?").get(result.id)).toMatchObject({offer_version:"test-offer",tariff_version:"test-tariff",dpa_version:"test-dpa",company_id:user.company_id,user_id:user.id,payment_id:result.id,price:29990,minutes:6000,managers:10});
     expect(store.db.prepare("SELECT confirmation_url FROM payments WHERE id=?").get(result.id)).toEqual({ confirmation_url: url });
     expect(billing.pendingPayment(user.company_id)).toMatchObject({ id: result.id, planName: "Старт", confirmationUrl: url });
   });

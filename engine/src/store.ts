@@ -14,6 +14,7 @@ import type { Transcript } from "./types.js";
 export const AUDIT_VOLUME_LIMIT_SECONDS = 100 * 60;
 export const PARTNER_LOGIN_TTL_MS = 15 * 60 * 1000;
 export const PARTNER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const DATA_BASIS_ACK_VERSION = "1.0";
 
 const dir = path.resolve(process.env.DATA_DIR || "data");
 fs.mkdirSync(dir, { recursive: true });
@@ -25,6 +26,11 @@ db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_tim
 db.exec(`
 CREATE TABLE IF NOT EXISTS companies (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS company_data_basis_acknowledgements (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id),
+  version TEXT NOT NULL, accepted_by INTEGER NOT NULL REFERENCES users(id), accepted_at INTEGER NOT NULL,
+  UNIQUE(company_id, version)
 );
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id),
@@ -133,7 +139,7 @@ export async function checkPassword(pw: string, stored: string): Promise<boolean
 const DUMMY_HASH = (() => { const salt = crypto.randomBytes(16); return `${salt.toString("hex")}:${crypto.scryptSync("x", salt, 64).toString("hex")}`; })();
 
 /* ---------- регистрация и вход ---------- */
-export async function registerCompany(company: string, name: string, email: string, password: string, referralCode = "", consentVersion = "2.0"): Promise<User> {
+export async function registerCompany(company: string, name: string, email: string, password: string, referralCode = "", consentVersion = "2.0", dataBasisVersion = DATA_BASIS_ACK_VERSION): Promise<User> {
   const em = email.trim().toLowerCase();
   if (!company.trim() || !name.trim()) throw new UserError("Укажите название компании и своё имя");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) throw new UserError("Некорректная почта");
@@ -148,6 +154,8 @@ export async function registerCompany(company: string, name: string, email: stri
     const u = db.prepare(
       "INSERT INTO users (company_id, email, name, role, pass_hash, consent_at, consent_version, created, email_verified) VALUES (?, ?, ?, 'owner', ?, ?, ?, ?, 0)"
     ).run(Number(c.lastInsertRowid), em, name.trim(), hash, now(), consentVersion, now());
+    db.prepare("INSERT INTO company_data_basis_acknowledgements(company_id,version,accepted_by,accepted_at) VALUES(?,?,?,?)")
+      .run(Number(c.lastInsertRowid), dataBasisVersion, Number(u.lastInsertRowid), now());
     const referredLead = db.prepare("SELECT referral_code FROM leads WHERE lower(trim(contact))=? AND referral_code IS NOT NULL AND referral_code<>'' ORDER BY created ASC,id ASC LIMIT 1").get(em) as {referral_code:string}|undefined;
     const code = (referredLead?.referral_code || referralCode).trim().slice(0, 40);
     if (code) {
@@ -160,6 +168,18 @@ export async function registerCompany(company: string, name: string, email: stri
     db.exec("ROLLBACK");
     throw e;
   }
+}
+
+export function hasDataBasisAcknowledgement(companyId: number): boolean {
+  return !!db.prepare("SELECT 1 FROM company_data_basis_acknowledgements WHERE company_id=? AND version=?")
+    .get(companyId, DATA_BASIS_ACK_VERSION);
+}
+
+export function acceptDataBasisAcknowledgement(user: User, version: string): boolean {
+  if (user.role !== "owner" || version !== DATA_BASIS_ACK_VERSION) return false;
+  db.prepare("INSERT OR IGNORE INTO company_data_basis_acknowledgements(company_id,version,accepted_by,accepted_at) VALUES(?,?,?,?)")
+    .run(user.company_id, version, user.id, now());
+  return hasDataBasisAcknowledgement(user.company_id);
 }
 
 /* ---------- подтверждение почты ---------- */
@@ -391,13 +411,17 @@ export const FREE_MINUTES_LIMIT = TRIAL.minutes;
 /** Сколько минут распознавания ещё можно потратить. Звонки, которые не удалось обработать, лимит не расходуют. */
 export function minutesLeft(companyId: number): number { return quota(companyId).left; }
 
-export type CompanyPlan = { plan: Plan | null; until: number | null };
+export type CompanyPlan = { plan: Plan | null; until: number | null; periodStart: number | null; periodEnd: number | null };
 /** Текущий оплаченный тариф. Истёк срок — компания возвращается к пробному режиму. */
 export function companyPlan(companyId: number): CompanyPlan {
   const r = db.prepare("SELECT plan, plan_until FROM companies WHERE id = ?").get(companyId) as { plan: string | null; plan_until: number | null } | undefined;
   const plan = planById(r?.plan);
-  if (!plan || !r?.plan_until || r.plan_until <= now()) return { plan: null, until: r?.plan_until ?? null };
-  return { plan, until: r.plan_until };
+  if (!plan || !r?.plan_until || r.plan_until <= now()) return { plan: null, until: r?.plan_until ?? null, periodStart: null, periodEnd: null };
+  const period = db.prepare("SELECT plan,starts,ends FROM subscription_periods WHERE company_id=? AND starts<=? AND ends>? ORDER BY starts DESC LIMIT 1").get(companyId,now(),now()) as {plan:string;starts:number;ends:number}|undefined;
+  if (period) return { plan: planById(period.plan) ?? plan, until:r.plan_until, periodStart:period.starts, periodEnd:period.ends };
+  const hasPeriods = db.prepare("SELECT 1 FROM subscription_periods WHERE company_id=? LIMIT 1").get(companyId);
+  if (hasPeriods) return {plan:null,until:r.plan_until,periodStart:null,periodEnd:null};
+  return { plan, until: r.plan_until, periodStart:r.plan_until-PERIOD_MS, periodEnd:r.plan_until };
 }
 export const EXPORT_GRACE_MS = 72 * 60 * 60 * 1000;
 export function companyAccess(companyId: number, at = now()) {
@@ -441,9 +465,10 @@ export function logExport(companyId:number,userId:number,outcome:string,at=now()
 }
 /** Точное число оставшихся секунд общего лимита; в trial входят звонки и завершённые тренировки. */
 function quotaSecondsLeft(companyId: number): number {
-  const { plan } = companyPlan(companyId);
-  const since = plan ? now() - PERIOD_MS : 0;
-  const callsSec = Number((db.prepare("SELECT COALESCE(SUM(duration), 0) as sec FROM calls WHERE company_id = ? AND status != 'error' AND created > ?").get(companyId, since) as { sec: number }).sec);
+  const { plan, periodStart, periodEnd } = companyPlan(companyId);
+  const since = plan ? periodStart ?? 0 : 0;
+  const end = plan ? periodEnd ?? now() : Number.MAX_SAFE_INTEGER;
+  const callsSec = Number((db.prepare("SELECT COALESCE(SUM(duration), 0) as sec FROM calls WHERE company_id = ? AND status != 'error' AND created >= ? AND created < ?").get(companyId, since, end) as { sec: number }).sec);
   const trainerSec = plan ? 0 : Number((db.prepare("SELECT COALESCE(SUM(duration), 0) as sec FROM trainings WHERE company_id = ?").get(companyId) as { sec: number }).sec);
   return Math.max(0, (plan?.minutes ?? TRIAL.minutes) * 60 - callsSec - trainerSec);
 }
@@ -463,14 +488,17 @@ export function trainerQuota(companyId: number): { limit: number | null; left: n
 }
 
 /** Включает тариф на 30 дней от конца текущего (или от сейчас). */
-export function activatePlan(companyId: number, planId: string, periods = 1): number {
+export function activatePlan(companyId: number, planId: string, periods = 1, paymentId: string | null = null): number {
   const plan = planById(planId);
   if (!plan) throw new UserError("Неизвестный тариф");
   const cur = companyPlan(companyId);
   // Любая покупка продлевает подписку с конца уже оплаченного периода; смена тарифа
   // применяется сразу, но не сжигает оставшееся оплаченное время.
   const base = cur.until && cur.until > now() ? cur.until : now();
-  const until = base + PERIOD_MS * Math.max(1, periods | 0);
+  const count = Math.max(1, periods | 0);
+  const until = base + PERIOD_MS * count;
+  const insert = db.prepare("INSERT INTO subscription_periods(company_id,plan,starts,ends,payment_id) VALUES(?,?,?,?,?)");
+  for(let i=0;i<count;i++) insert.run(companyId,plan.id,base+PERIOD_MS*i,base+PERIOD_MS*(i+1),i===0?paymentId:null);
   db.prepare("UPDATE companies SET plan = ?, plan_until = ?, retention_export_until=NULL WHERE id = ?").run(plan.id, until, companyId);
   return until;
 }
@@ -658,6 +686,34 @@ export const MIGRATIONS: string[][] = [
   ],
   [ // 20: атрибуция заявки на демо при последующей регистрации с того же email
     "ALTER TABLE leads ADD COLUMN referral_code TEXT",
+  ],
+  [ // 21: фиксированные оплаченные периоды и доказательство акцепта заказа
+    `CREATE TABLE IF NOT EXISTS subscription_periods(id INTEGER PRIMARY KEY,company_id INTEGER NOT NULL REFERENCES companies(id),plan TEXT NOT NULL,starts INTEGER NOT NULL,ends INTEGER NOT NULL,payment_id TEXT UNIQUE)`,
+    `WITH RECURSIVE legacy(company_id,plan,starts,ends) AS (
+      SELECT id,plan,plan_until-${PERIOD_MS},plan_until FROM companies WHERE plan IS NOT NULL AND plan_until IS NOT NULL
+      UNION ALL SELECT company_id,plan,starts-${PERIOD_MS},starts FROM legacy WHERE starts>(CAST(strftime('%s','now') AS INTEGER)*1000)
+    ) INSERT INTO subscription_periods(company_id,plan,starts,ends)
+      SELECT company_id,plan,starts,ends FROM legacy l WHERE NOT EXISTS(SELECT 1 FROM subscription_periods p WHERE p.company_id=l.company_id)`,
+    "CREATE INDEX IF NOT EXISTS subscription_periods_company_start ON subscription_periods(company_id,starts,ends)",
+    "ALTER TABLE payments ADD COLUMN order_id TEXT",
+    `CREATE TABLE IF NOT EXISTS offer_acceptances(id INTEGER PRIMARY KEY,company_id INTEGER NOT NULL REFERENCES companies(id),user_id INTEGER NOT NULL REFERENCES users(id),order_id TEXT NOT NULL UNIQUE,payment_id TEXT NOT NULL UNIQUE REFERENCES payments(id),offer_version TEXT NOT NULL,tariff_version TEXT NOT NULL,dpa_version TEXT NOT NULL,plan TEXT NOT NULL,price INTEGER NOT NULL,minutes INTEGER NOT NULL,managers INTEGER NOT NULL,accepted_at INTEGER NOT NULL)`,
+  ],
+  [ // 22: возвраты, проверка НПД и отдельные начисления пригласившему партнёру
+    "ALTER TABLE partner_applications ADD COLUMN inn TEXT",
+    "ALTER TABLE partner_applications ADD COLUMN invited_by_code TEXT",
+    "ALTER TABLE partners ADD COLUMN invited_by_partner_id INTEGER REFERENCES partners(id)",
+    `CREATE TABLE IF NOT EXISTS partner_npd_checks(id INTEGER PRIMARY KEY,partner_id INTEGER REFERENCES partners(id),application_id INTEGER REFERENCES partner_applications(id),checked_at INTEGER NOT NULL,request_date TEXT NOT NULL,status INTEGER NOT NULL CHECK(status IN (0,1)),source TEXT NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS partner_receipts(id INTEGER PRIMARY KEY,partner_id INTEGER NOT NULL REFERENCES partners(id),payout_request_id INTEGER NOT NULL UNIQUE REFERENCES partner_payout_requests(id),receipt_ref TEXT NOT NULL,received_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS subpartner_commissions(id INTEGER PRIMARY KEY,parent_partner_id INTEGER NOT NULL REFERENCES partners(id),child_partner_id INTEGER NOT NULL REFERENCES partners(id),base_commission_id INTEGER NOT NULL UNIQUE REFERENCES partner_commissions(id),amount INTEGER NOT NULL,created INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'available',payout_request_id INTEGER REFERENCES partner_payout_requests(id),paid_at INTEGER,payout_ref TEXT)`,
+    `CREATE TABLE IF NOT EXISTS commission_events(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,commission_id INTEGER NOT NULL,payment_id TEXT NOT NULL,event TEXT NOT NULL,delta INTEGER NOT NULL,created INTEGER NOT NULL,refund_id TEXT,UNIQUE(kind,commission_id,refund_id))`,
+    `CREATE TABLE IF NOT EXISTS partner_adjustments(id INTEGER PRIMARY KEY,partner_id INTEGER NOT NULL REFERENCES partners(id),kind TEXT NOT NULL,commission_id INTEGER NOT NULL,refund_id TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount<0),created INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'available',payout_request_id INTEGER REFERENCES partner_payout_requests(id),UNIQUE(kind,commission_id,refund_id))`,
+    `CREATE TABLE IF NOT EXISTS payment_refunds(id INTEGER PRIMARY KEY,payment_id TEXT NOT NULL REFERENCES payments(id),amount_kopecks INTEGER NOT NULL CHECK(amount_kopecks>0),request_key TEXT NOT NULL UNIQUE,provider_id TEXT UNIQUE,status TEXT NOT NULL CHECK(status IN ('prepared','submitted','pending','succeeded','canceled')),requested_by INTEGER NOT NULL REFERENCES users(id),reason TEXT NOT NULL,created INTEGER NOT NULL,confirmed_at INTEGER)`,
+    "CREATE INDEX IF NOT EXISTS payment_refunds_payment ON payment_refunds(payment_id,status)",
+  ],
+  [ // 23: история принятия новых условий партнёрами
+    `CREATE TABLE IF NOT EXISTS partner_agreement_acceptances(id INTEGER PRIMARY KEY,partner_id INTEGER NOT NULL REFERENCES partners(id),version TEXT NOT NULL,accepted_at INTEGER NOT NULL,UNIQUE(partner_id,version))`,
+    "ALTER TABLE partner_payout_requests ADD COLUMN approved_at INTEGER",
+    "ALTER TABLE partner_payout_requests ADD COLUMN documents_ref TEXT",
   ],
 ];
 export function migrate(): number {
@@ -1453,25 +1509,53 @@ export function addLead(d: { name: string; contact: string; company: string; tea
 export function listLeads() {
   return db.prepare("SELECT l.id, l.created, l.name, l.contact, l.company, l.team_size, l.note, a.name AS partner_name FROM leads l LEFT JOIN partners p ON p.code=l.referral_code LEFT JOIN partner_applications a ON a.id=p.application_id ORDER BY l.created DESC LIMIT 500").all();
 }
-export function addPartnerApplication(d: { name: string; email: string; telegram: string; company: string; partnerType: string; note: string; agreementVersion: string; consentVersion: string }) {
+export function addPartnerApplication(d: { name: string; email: string; telegram: string; company: string; partnerType: string; note: string; agreementVersion: string; consentVersion: string; inn: string; invitedByCode?: string }) {
   const name = d.name.trim().slice(0, 160), email = d.email.trim().toLowerCase().slice(0, 240), telegram = d.telegram.trim().slice(0, 120);
   if (name.length < 2) throw new UserError("Укажите имя и фамилию");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new UserError("Укажите корректный email");
   if (telegram.length < 2) throw new UserError("Укажите Telegram");
-  if (!d.partnerType.trim()) throw new UserError("Выберите тип партнёра");
+  if (d.partnerType !== "Самозанятый" || !/^\d{12}$/.test(d.inn)) throw new UserError("Участие доступно только плательщикам НПД с ИНН физического лица");
+  const invitedBy = d.invitedByCode?.trim() || null;
+  if (invitedBy && !db.prepare("SELECT id FROM partners WHERE code=? AND status='active'").get(invitedBy)) throw new UserError("Код пригласившего партнёра не найден");
   const stamp = now();
-  db.prepare("INSERT INTO partner_applications (created,name,email,telegram,company,partner_type,note,agreement_version,agreement_at,consent_version,consent_at,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending')")
-    .run(stamp, name, email, telegram, d.company.trim().slice(0, 160), d.partnerType.trim().slice(0, 40), d.note.trim().slice(0, 1000), d.agreementVersion, stamp, d.consentVersion, stamp);
+  db.prepare("INSERT INTO partner_applications (created,name,email,telegram,company,partner_type,note,agreement_version,agreement_at,consent_version,consent_at,status,inn,invited_by_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)")
+    .run(stamp, name, email, telegram, d.company.trim().slice(0, 160), d.partnerType, d.note.trim().slice(0, 1000), d.agreementVersion, stamp, d.consentVersion, stamp, d.inn, invitedBy);
 }
 export function listPartnerApplications() {
-  return db.prepare("SELECT a.id,a.created,a.name,a.email,a.telegram,a.company,a.partner_type,a.note,a.agreement_version,a.agreement_at,a.consent_version,a.consent_at,a.status,p.code,p.created AS activated_at FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id ORDER BY a.created DESC LIMIT 500").all();
+  return db.prepare("SELECT a.id,a.created,a.name,a.email,a.telegram,a.company,a.partner_type,a.note,a.agreement_version,a.agreement_at,a.consent_version,a.consent_at,a.status,a.inn,a.invited_by_code,p.code,p.created AS activated_at FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id ORDER BY a.created DESC LIMIT 500").all();
 }
 export function partnerApplication(id: number) {
   return db.prepare("SELECT a.id,a.name,a.email,a.status,a.agreement_version,a.consent_version,p.code FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id WHERE a.id=?").get(id) as {id:number;name:string;email:string;status:string;agreement_version:string;consent_version:string|null;code:string|null}|undefined;
 }
+export function partnerInn(partnerId:number): string | null {
+  return (db.prepare("SELECT a.inn FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=?").get(partnerId) as {inn:string|null}|undefined)?.inn ?? null;
+}
+export function partnerIdForCommission(id:number):number|null {
+  return (db.prepare("SELECT partner_id FROM partner_commissions WHERE id=?").get(id) as {partner_id:number}|undefined)?.partner_id ?? null;
+}
+export function partnerIdForPayout(id:number):number|null {
+  return (db.prepare("SELECT partner_id FROM partner_payout_requests WHERE id=?").get(id) as {partner_id:number}|undefined)?.partner_id ?? null;
+}
+export function applicationInn(id:number): string | null {
+  return (db.prepare("SELECT inn FROM partner_applications WHERE id=?").get(id) as {inn:string|null}|undefined)?.inn ?? null;
+}
+export function recordNpdCheck(partnerId:number, date:string, active:boolean): void {
+  db.prepare("INSERT INTO partner_npd_checks(partner_id,checked_at,request_date,status,source) VALUES(?,?,?,?,?)").run(partnerId,now(),date,active?1:0,"FNS API");
+}
+export function recordNpdCheckForApplication(applicationId:number,date:string,active:boolean):void {
+  const partner=db.prepare("SELECT id FROM partners WHERE application_id=?").get(applicationId) as {id:number}|undefined;
+  if(partner) recordNpdCheck(partner.id,date,active);
+}
+export function recordPartnerReceipt(partnerId:number,requestId:number,receiptRef:string):boolean {
+  if(!receiptRef.trim()) return false;
+  const request=db.prepare("SELECT status FROM partner_payout_requests WHERE id=? AND partner_id=?").get(requestId,partnerId) as {status:string}|undefined;
+  if(request?.status!=="paid") return false;
+  return Number(db.prepare("INSERT OR IGNORE INTO partner_receipts(partner_id,payout_request_id,receipt_ref,received_at) VALUES(?,?,?,?)").run(partnerId,requestId,receiptRef.trim().slice(0,200),now()).changes)>0;
+}
 export function setPartnerApplicationStatus(id: number, status: "approved" | "rejected") {
-  const existing = db.prepare("SELECT id FROM partner_applications WHERE id = ?").get(id) as { id: number } | undefined;
+  const existing = db.prepare("SELECT id,partner_type,inn,invited_by_code,agreement_version,agreement_at FROM partner_applications WHERE id = ?").get(id) as { id: number;partner_type:string;inn:string|null;invited_by_code:string|null;agreement_version:string;agreement_at:number } | undefined;
   if (!existing) return false;
+  if (status === "approved" && (existing.partner_type !== "Самозанятый" || !existing.inn)) throw new UserError("Нет подтверждённого НПД и ИНН партнёра");
   db.exec("BEGIN");
   try {
     db.prepare("UPDATE partner_applications SET status = ? WHERE id = ?").run(status, id);
@@ -1481,7 +1565,9 @@ export function setPartnerApplicationStatus(id: number, status: "approved" | "re
       else {
         let code = "";
         do { code = crypto.randomBytes(5).toString("hex"); } while (db.prepare("SELECT 1 FROM partners WHERE code = ?").get(code));
-        db.prepare("INSERT INTO partners (application_id,created,code,status) VALUES (?,?,?,'active')").run(id, now(), code);
+        const parent = existing.invited_by_code ? db.prepare("SELECT id FROM partners WHERE code=? AND status='active'").get(existing.invited_by_code) as {id:number}|undefined : undefined;
+        db.prepare("INSERT INTO partners (application_id,created,code,status,invited_by_partner_id) VALUES (?,?,?,'active',?)").run(id, now(), code, parent?.id ?? null);
+        if(existing.agreement_version==='5.0') db.prepare("INSERT OR IGNORE INTO partner_agreement_acceptances(partner_id,version,accepted_at) VALUES((SELECT id FROM partners WHERE application_id=?),'5.0',?)").run(id,existing.agreement_at);
       }
     }
     if (status === "rejected") db.prepare("UPDATE partners SET status = 'disabled' WHERE application_id = ?").run(id);
@@ -1495,9 +1581,14 @@ export function setPartnerApplicationStatus(id: number, status: "approved" | "re
 export function recordPartnerCommission(companyId: number, paymentId: string, paymentAmount: number): boolean {
   const ref = db.prepare("SELECT partner_id FROM company_referrals WHERE company_id = ?").get(companyId) as { partner_id: number } | undefined;
   if (!ref || paymentAmount <= 0) return false;
-  const companyPayments = db.prepare("SELECT COUNT(*) AS n, MIN(created) AS first_at FROM partner_commissions WHERE company_id = ? AND status <> 'reversed'").get(companyId) as { n:number; first_at:number|null };
+  const child=db.prepare("SELECT p.status,a.agreement_version FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=?").get(ref.partner_id) as {status:string;agreement_version:string}|undefined;
+  if(child?.status!=='active') return false;
+  const newTerms=child.agreement_version==='5.0';
+  const companyPayments = db.prepare("SELECT COUNT(*) AS n, MIN(COALESCE(payments.paid_at,partner_commissions.created)) AS first_at FROM partner_commissions LEFT JOIN payments ON payments.id=partner_commissions.payment_id WHERE partner_commissions.company_id = ? AND partner_commissions.status <> 'reversed'").get(companyId) as { n:number; first_at:number|null };
   const renewal = Number(companyPayments.n) > 0;
-  const withinReferralPeriod = !renewal || (companyPayments.first_at != null && now() <= Number(companyPayments.first_at) + 365 * 24 * 60 * 60 * 1000);
+  const firstPaymentAnniversary = companyPayments.first_at == null ? null : addUtcCalendarMonths(Number(companyPayments.first_at), 12);
+  // The 12-month earning window is half-open: a renewal at the anniversary is outside the window.
+  const withinReferralPeriod = newTerms || !renewal || (firstPaymentAnniversary != null && now() < firstPaymentAnniversary);
   if (!withinReferralPeriod) return false;
   // Продление оплачивается по отдельной ставке 5%, заменяющей уровень 20/25/30.
   // Уровень для первой оплаты нового клиента определяется по обороту ДО текущего платежа.
@@ -1505,11 +1596,83 @@ export function recordPartnerCommission(companyId: number, paymentId: string, pa
   const salesBefore = Number((db.prepare("SELECT COALESCE(SUM(payment_amount),0) AS total FROM partner_commissions WHERE partner_id = ? AND status <> 'reversed'").get(ref.partner_id) as {total:number}).total);
   // Текущий платёж получает уровень, уже заработанный ДО этой оплаты.
   // Платёж, которым партнёр достигает порога, открывает повышенную ставку для следующих новых клиентов.
-  const rate = renewal ? 5 : salesBefore >= 59870 ? 30 : salesBefore >= 29990 ? 25 : 20;
+  const rate = !newTerms && renewal ? 5 : salesBefore >= 60000 ? 30 : salesBefore >= 30000 ? 25 : 20;
   const amount = Math.round(paymentAmount * rate / 100);
-  db.prepare("INSERT OR IGNORE INTO partner_commissions (partner_id,company_id,payment_id,payment_amount,rate,amount,created,status) VALUES (?,?,?,?,?,?,?,'available')")
+  const inserted=db.prepare("INSERT OR IGNORE INTO partner_commissions (partner_id,company_id,payment_id,payment_amount,rate,amount,created,status) VALUES (?,?,?,?,?,?,?,'available')")
     .run(ref.partner_id, companyId, paymentId, paymentAmount, rate, amount, now());
+  if(Number(inserted.changes)>0){
+    const commissionId=Number(inserted.lastInsertRowid);
+    db.prepare("INSERT INTO commission_events(kind,commission_id,payment_id,event,delta,created) VALUES('main',?,?,'accrual',?,?)").run(commissionId,paymentId,amount,now());
+    const parent=db.prepare("SELECT invited_by_partner_id AS id FROM partners WHERE id=?").get(ref.partner_id) as {id:number|null}|undefined;
+    const parentActive=parent?.id ? db.prepare("SELECT p.id FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active' AND a.agreement_version='5.0'").get(parent.id) as {id:number}|undefined : undefined;
+    if(newTerms && parentActive && parentActive.id!==ref.partner_id){
+      const parentRate=rate===20?10:rate===25?7:5;
+      const bonus=Math.round(paymentAmount*parentRate/100);
+      if(bonus>0){
+        const sub=db.prepare("INSERT OR IGNORE INTO subpartner_commissions(parent_partner_id,child_partner_id,base_commission_id,amount,created) VALUES(?,?,?,?,?)").run(parentActive.id,ref.partner_id,commissionId,bonus,now());
+        if(Number(sub.changes)>0) db.prepare("INSERT INTO commission_events(kind,commission_id,payment_id,event,delta,created) VALUES('sub',?,?,'accrual',?,?)").run(Number(sub.lastInsertRowid),paymentId,bonus,now());
+      }
+    }
+  }
   return true;
+}
+
+/** Adds calendar months in UTC, clamping month-end dates (for example Feb 29 -> Feb 28). */
+function addUtcCalendarMonths(timestamp: number, months: number): number {
+  const source = new Date(timestamp);
+  const targetMonthIndex = source.getUTCFullYear() * 12 + source.getUTCMonth() + months;
+  const targetYear = Math.floor(targetMonthIndex / 12);
+  const targetMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  source.setUTCDate(1);
+  source.setUTCFullYear(targetYear, targetMonth, Math.min(new Date(timestamp).getUTCDate(), lastDay));
+  return source.getTime();
+}
+/** Called only after GET /refunds/{id} confirmed succeeded and matching amount/payment. */
+export function applyConfirmedRefund(refundId:number,providerId:string):boolean {
+  const r=db.prepare("SELECT payment_id,amount_kopecks,status FROM payment_refunds WHERE id=? AND provider_id=?").get(refundId,providerId) as {payment_id:string;amount_kopecks:number;status:string}|undefined;
+  if(!r || r.status==='succeeded') return false;
+  const paid=db.prepare("SELECT amount,status FROM payments WHERE id=?").get(r.payment_id) as {amount:number;status:string}|undefined;
+  if(!paid || paid.status!=='paid') throw new UserError("Исходный платёж не подтверждён");
+  db.exec("BEGIN IMMEDIATE");
+  try{
+    const changed=db.prepare("UPDATE payment_refunds SET status='succeeded',confirmed_at=? WHERE id=? AND status IN ('submitted','pending')").run(now(),refundId);
+    if(!Number(changed.changes)){db.exec("ROLLBACK");return false;}
+    const total=Number((db.prepare("SELECT COALESCE(SUM(amount_kopecks),0) AS v FROM payment_refunds WHERE payment_id=? AND status='succeeded'").get(r.payment_id) as {v:number}).v);
+    if(total>paid.amount*100) throw new UserError("Сумма возвратов превышает платёж");
+    const main=db.prepare("SELECT id,partner_id,amount,rate,status FROM partner_commissions WHERE payment_id=?").get(r.payment_id) as {id:number;partner_id:number;amount:number;rate:number;status:string}|undefined;
+    if(main){
+      // Pending payout is invalid after a refund: return its rows to the available balance for recalculation.
+      const requests=db.prepare("SELECT DISTINCT payout_request_id AS id FROM partner_commissions WHERE payment_id=? AND status='requested' AND payout_request_id IS NOT NULL").all(r.payment_id) as {id:number}[];
+      const subRequest=db.prepare("SELECT s.payout_request_id AS id FROM subpartner_commissions s WHERE s.base_commission_id=? AND s.status='requested' AND s.payout_request_id IS NOT NULL").get(main.id) as {id:number}|undefined;
+      if(subRequest&&!requests.some(q=>q.id===subRequest.id)) requests.push(subRequest);
+      for(const q of requests){
+        db.prepare("UPDATE partner_payout_requests SET status='rejected',processed_at=?,note='Возврат платежа: требуется новая сверка' WHERE id=? AND status='pending'").run(now(),q.id);
+        db.prepare("UPDATE partner_commissions SET status='available',payout_request_id=NULL WHERE payout_request_id=? AND status='requested'").run(q.id);
+        db.prepare("UPDATE subpartner_commissions SET status='available',payout_request_id=NULL WHERE payout_request_id=? AND status='requested'").run(q.id);
+        db.prepare("UPDATE partner_adjustments SET status='available',payout_request_id=NULL WHERE payout_request_id=? AND status='requested'").run(q.id);
+      }
+      const previous=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS v FROM partner_adjustments WHERE kind='main' AND commission_id=?").get(main.id) as {v:number}).v);
+      const target=Math.round(main.amount*total/(paid.amount*100));
+      const delta=-target-previous;
+      if(delta<0){
+        db.prepare("INSERT INTO partner_adjustments(partner_id,kind,commission_id,refund_id,amount,created) VALUES(?,'main',?,?,?,?)").run(main.partner_id,main.id,providerId,delta,now());
+        db.prepare("INSERT INTO commission_events(kind,commission_id,payment_id,event,delta,created,refund_id) VALUES('main',?,?,'refund',?,?,?)").run(main.id,r.payment_id,delta,now(),providerId);
+      }
+      const sub=db.prepare("SELECT id,parent_partner_id,amount,status FROM subpartner_commissions WHERE base_commission_id=?").get(main.id) as {id:number;parent_partner_id:number;amount:number;status:string}|undefined;
+      if(sub){
+        const old=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS v FROM partner_adjustments WHERE kind='sub' AND commission_id=?").get(sub.id) as {v:number}).v);
+        const subTarget=Math.round(sub.amount*total/(paid.amount*100));
+        const subDelta=-subTarget-old;
+        if(subDelta<0){
+          db.prepare("INSERT INTO partner_adjustments(partner_id,kind,commission_id,refund_id,amount,created) VALUES(?,'sub',?,?,?,?)").run(sub.parent_partner_id,sub.id,providerId,subDelta,now());
+          db.prepare("INSERT INTO commission_events(kind,commission_id,payment_id,event,delta,created,refund_id) VALUES('sub',?,?,'refund',?,?,?)").run(sub.id,r.payment_id,subDelta,now(),providerId);
+        }
+      }
+      db.prepare("UPDATE partner_commissions SET payment_amount=? WHERE id=?").run(Math.round((paid.amount*100-total)/100),main.id);
+    }
+    db.exec("COMMIT");return true;
+  }catch(e){db.exec("ROLLBACK");throw e;}
 }
 export function listPartnerCommissions() {
   return db.prepare("SELECT c.*, p.code, a.name, a.email, a.telegram FROM partner_commissions c JOIN partners p ON p.id=c.partner_id JOIN partner_applications a ON a.id=p.application_id ORDER BY c.created DESC LIMIT 500").all();
@@ -1522,17 +1685,31 @@ export function partnerDashboard(code: string) {
   return partnerDashboardFor(Number((db.prepare("SELECT id FROM partners WHERE code=?").get(code) as {id:number}).id));
 }
 export function partnerDashboardFor(partnerId: number) {
-  const p = db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string}|undefined;
+  const p = db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram,a.agreement_version FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string;agreement_version:string}|undefined;
   if (!p) return null;
   const rows = db.prepare("SELECT payment_amount,rate,amount,created,status,paid_at,payout_ref FROM partner_commissions WHERE partner_id=? ORDER BY created DESC").all(p.id) as {payment_amount:number;rate:number;amount:number;created:number;status:string;paid_at:number|null;payout_ref:string|null}[];
-  const payoutRequests = db.prepare("SELECT id,amount,created,status,processed_at,payout_ref,note FROM partner_payout_requests WHERE partner_id=? ORDER BY created DESC LIMIT 20").all(p.id);
+  const subRows=db.prepare("SELECT amount,created,status FROM subpartner_commissions WHERE parent_partner_id=? ORDER BY created DESC").all(p.id) as {amount:number;created:number;status:string}[];
+  const adjustments=db.prepare("SELECT amount,created,status,kind,refund_id FROM partner_adjustments WHERE partner_id=? ORDER BY created DESC").all(p.id) as {amount:number;created:number;status:string;kind:string;refund_id:string}[];
+  const payoutRequests = db.prepare("SELECT id,amount,created,status,approved_at,processed_at,payout_ref,note FROM partner_payout_requests WHERE partner_id=? ORDER BY created DESC LIMIT 20").all(p.id);
   const sales=rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.payment_amount,0);
-  const tierRate=sales>=59870?30:sales>=29990?25:20;
+  const tierRate=sales>=60000?30:sales>=30000?25:20;
   const pendingRequest=payoutRequests.find((r:any)=>r.status==='pending')||null;
-  return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?29990:tierRate===25?59870:null, accrued:rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:rows.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:rows.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:rows.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, payoutRequests, pendingPayoutRequest:pendingRequest };
+  const all=[...rows,...subRows,...adjustments];
+  return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?30000:tierRate===25?60000:null, accrued:all.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:all.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:all.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:all.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, subCommissions:subRows, adjustments, payoutRequests, pendingPayoutRequest:pendingRequest };
 }
-export function markPartnerPaid(id:number, payoutRef:string) {
-  return db.prepare("UPDATE partner_commissions SET status='paid',paid_at=?,payout_ref=? WHERE id=? AND status='available'").run(now(), payoutRef.trim().slice(0,160), id).changes > 0;
+export function acceptPartnerAgreementFor(partnerId:number,version:string):boolean {
+  if(version!=='5.0') return false;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const updated=db.prepare("UPDATE partner_applications SET agreement_version=?,agreement_at=? WHERE id=(SELECT application_id FROM partners WHERE id=? AND status='active')").run(version,now(),partnerId);
+    if(!Number(updated.changes)){db.exec('ROLLBACK');return false;}
+    db.prepare("INSERT OR IGNORE INTO partner_agreement_acceptances(partner_id,version,accepted_at) VALUES(?,?,?)").run(partnerId,version,now());
+    db.exec('COMMIT');return true;
+  } catch(e){db.exec('ROLLBACK');throw e;}
+}
+export function markPartnerPaid(_id:number,_payoutRef:string):boolean {
+  // Legacy direct settlement path disabled: use a verified payout request, NPD check, and receipt journal.
+  return false;
 }
 export function createPartnerPayoutRequest(code:string) {
   const partner=partnerByCode(code.trim());
@@ -1547,12 +1724,19 @@ export function createPartnerPayoutRequestFor(partnerId:number) {
   try {
     const pending=db.prepare("SELECT id,amount,created,status FROM partner_payout_requests WHERE partner_id=? AND status='pending' ORDER BY created DESC LIMIT 1").get(partner.id) as {id:number;amount:number;created:number;status:string}|undefined;
     if(pending){db.exec("COMMIT");return {request:pending,created:false,partner};}
-    const amount=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS total FROM partner_commissions WHERE partner_id=? AND status='available'").get(partner.id) as {total:number}).total);
+    const outstanding=Number((db.prepare("SELECT COUNT(*) AS n FROM partner_payout_requests r LEFT JOIN partner_receipts c ON c.payout_request_id=r.id WHERE r.partner_id=? AND r.status='paid' AND c.id IS NULL").get(partner.id) as {n:number}).n);
+    if(outstanding) throw new UserError("Сначала передайте чек «Мой налог» по предыдущей выплате");
+    const main=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS total FROM partner_commissions WHERE partner_id=? AND status='available'").get(partner.id) as {total:number}).total);
+    const sub=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS total FROM subpartner_commissions WHERE parent_partner_id=? AND status='available'").get(partner.id) as {total:number}).total);
+    const offsets=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS total FROM partner_adjustments WHERE partner_id=? AND status='available'").get(partner.id) as {total:number}).total);
+    const amount=main+sub+offsets;
     if(amount<=0) throw new UserError("Нет начислений, доступных для запроса выплаты");
     const result=db.prepare("INSERT INTO partner_payout_requests (partner_id,amount,created,status) VALUES (?,?,?,'pending')").run(partner.id,amount,now());
     const id=Number(result.lastInsertRowid);
     const moved=db.prepare("UPDATE partner_commissions SET status='requested',payout_request_id=? WHERE partner_id=? AND status='available'").run(id,partner.id);
-    if(Number(moved.changes)===0) throw new UserError("Нет начислений, доступных для запроса выплаты");
+    const movedSub=db.prepare("UPDATE subpartner_commissions SET status='requested',payout_request_id=? WHERE parent_partner_id=? AND status='available'").run(id,partner.id);
+    db.prepare("UPDATE partner_adjustments SET status='requested',payout_request_id=? WHERE partner_id=? AND status='available'").run(id,partner.id);
+    if(Number(moved.changes)+Number(movedSub.changes)===0) throw new UserError("Нет начислений, доступных для запроса выплаты");
     db.exec("COMMIT");
     return {request:{id,amount,created:now(),status:'pending'},created:true,partner};
   } catch(e){db.exec("ROLLBACK");throw e;}
@@ -1589,7 +1773,11 @@ export function revokePartnerSession(token:string|undefined) {
   if(token&&/^[A-Za-z0-9_-]{40,60}$/.test(token)) db.prepare("DELETE FROM partner_sessions WHERE token_hash=?").run(tokenHash(token));
 }
 export function listPartnerPayoutRequests() {
-  return db.prepare("SELECT r.*,a.name,a.email,p.code FROM partner_payout_requests r JOIN partners p ON p.id=r.partner_id JOIN partner_applications a ON a.id=p.application_id ORDER BY r.created DESC LIMIT 500").all();
+  return db.prepare("SELECT r.*,a.name,a.email,p.code,c.receipt_ref FROM partner_payout_requests r JOIN partners p ON p.id=r.partner_id JOIN partner_applications a ON a.id=p.application_id LEFT JOIN partner_receipts c ON c.payout_request_id=r.id ORDER BY r.created DESC LIMIT 500").all();
+}
+export function approvePartnerPayoutRequest(id:number,documentsRef:string):boolean {
+  if(!documentsRef.trim()) return false;
+  return Number(db.prepare("UPDATE partner_payout_requests SET approved_at=?,documents_ref=? WHERE id=? AND status='pending' AND approved_at IS NULL").run(now(),documentsRef.trim().slice(0,200),id).changes)>0;
 }
 export function setPartnerPayoutRequestStatus(id:number,status:'paid'|'rejected',payoutRef:string,note='') {
   if(status==='paid'&&!payoutRef.trim()) return false;
@@ -1599,12 +1787,22 @@ export function setPartnerPayoutRequestStatus(id:number,status:'paid'|'rejected'
     if(!request||request.status!=='pending'){db.exec("ROLLBACK");return false;}
     const stamp=now();
     if(status==='paid'){
+      const request=db.prepare("SELECT amount,approved_at FROM partner_payout_requests WHERE id=? AND status='pending'").get(id) as {amount:number;approved_at:number|null}|undefined;
+      if(!request?.approved_at){db.exec("ROLLBACK");return false;}
+      const amount=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS v FROM partner_commissions WHERE payout_request_id=? AND status='requested'").get(id) as {v:number}).v)
+        +Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS v FROM subpartner_commissions WHERE payout_request_id=? AND status='requested'").get(id) as {v:number}).v)
+        +Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS v FROM partner_adjustments WHERE payout_request_id=? AND status='requested'").get(id) as {v:number}).v);
+      if(amount!==request.amount){db.exec("ROLLBACK");return false;}
       const updated=db.prepare("UPDATE partner_commissions SET status='paid',paid_at=?,payout_ref=? WHERE payout_request_id=? AND status='requested'").run(stamp,payoutRef.trim().slice(0,160),id);
-      if(Number(updated.changes)===0){db.exec("ROLLBACK");return false;}
+      const sub=db.prepare("UPDATE subpartner_commissions SET status='paid',paid_at=?,payout_ref=? WHERE payout_request_id=? AND status='requested'").run(stamp,payoutRef.trim().slice(0,160),id);
+      db.prepare("UPDATE partner_adjustments SET status='paid' WHERE payout_request_id=? AND status='requested'").run(id);
+      if(Number(updated.changes)+Number(sub.changes)===0){db.exec("ROLLBACK");return false;}
       db.prepare("UPDATE partner_payout_requests SET status='paid',processed_at=?,payout_ref=?,note=? WHERE id=? AND status='pending'").run(stamp,payoutRef.trim().slice(0,160),note.trim().slice(0,500),id);
     }else{
       const updated=db.prepare("UPDATE partner_commissions SET status='available',payout_request_id=NULL WHERE payout_request_id=? AND status='requested'").run(id);
-      if(Number(updated.changes)===0){db.exec("ROLLBACK");return false;}
+      const sub=db.prepare("UPDATE subpartner_commissions SET status='available',payout_request_id=NULL WHERE payout_request_id=? AND status='requested'").run(id);
+      db.prepare("UPDATE partner_adjustments SET status='available',payout_request_id=NULL WHERE payout_request_id=? AND status='requested'").run(id);
+      if(Number(updated.changes)+Number(sub.changes)===0){db.exec("ROLLBACK");return false;}
       db.prepare("UPDATE partner_payout_requests SET status='rejected',processed_at=?,note=? WHERE id=? AND status='pending'").run(stamp,note.trim().slice(0,500),id);
     }
     db.exec("COMMIT");return true;

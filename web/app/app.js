@@ -71,14 +71,16 @@
     var email = h("input", { class: "inp", type: "email", placeholder: "Рабочая почта", autocomplete: "username" });
     var pass = h("input", { class: "inp", type: "password", placeholder: reg ? "Пароль, не короче 8 символов" : "Пароль", autocomplete: reg ? "new-password" : "current-password" });
     var consent = h("input", { type: "checkbox", id: "consent" });
+    var dataBasis = h("input", { type: "checkbox", id: "data-basis-confirmation" });
     var go = h("button", { class: "btn", type: "button" }, [reg ? "Создать компанию" : "Войти"]);
     function fail(m) { err.hidden = false; err.textContent = m; }
     function submit() {
       if (go.disabled) return;
       if (!email.value.trim() || !pass.value) { fail("Введите почту и пароль"); return; }
+      if (reg && !dataBasis.checked) { fail("Подтвердите, что компания определила правовые основания записи и передачи разговоров"); return; }
       err.hidden = true; go.disabled = true;
       var p = reg
-        ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, consent: consent.checked, consentVersion: "2.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
+        ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, consent: consent.checked, consentVersion: "2.0", dataBasisConfirmed: dataBasis.checked, dataBasisVersion: "1.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
         : jpost("/api/auth/login", { email: email.value, password: pass.value });
       p.then(function () { if (reg) { track("registration"); sessionStorage.setItem("timecode_start_tour", "1"); } box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
     }
@@ -102,6 +104,7 @@
       reg ? h("label", { class: "chk", for: "consent" }, [consent, h("span", {}, [
         "Даю отдельное ", h("a", { href: "/consent", target: "_blank", rel: "noopener" }, ["согласие на обработку персональных данных"]), " и ознакомлен с ", h("a", { href: "/privacy", target: "_blank", rel: "noopener" }, ["политикой обработки данных"]), ". Обработка загруженных компанией записей регулируется договором и поручением."
       ])]) : null,
+      reg ? h("label", { class: "chk", for: "data-basis-confirmation" }, [dataBasis, h("span", {}, ["Подтверждаю, что компания определила законные основания для записи разговоров сотрудников и клиентов и передачи записей Timecode Calls для обработки. Если закон требует информирования или согласия участников, компания обеспечила это. Подтверждение не заменяет согласия субъектов персональных данных."])]) : null,
       go,
       h("div", { class: "switch" }, [
         reg ? "Уже есть аккаунт? " : "Первый раз здесь? ",
@@ -986,6 +989,24 @@
 
   /* ===================== загрузка ===================== */
   function scrUpload(r) {
+    if (!info.dataBasisAccepted) {
+      var basis = h("input", { type: "checkbox" });
+      var submitBasis = h("button", { class: "btn", type: "button", disabled: true }, ["Подтвердить от имени компании"]);
+      basis.addEventListener("change", function () { submitBasis.disabled = !basis.checked; });
+      submitBasis.addEventListener("click", function () {
+        submitBasis.disabled = true;
+        jpost("/api/company/data-basis-acknowledgement", { version: info.dataBasisVersion || "1.0" }).then(function () {
+          info.dataBasisAccepted = true; go("upload");
+        }).catch(function (e) { submitBasis.disabled = false; alert(e.message); });
+      });
+      r.appendChild(h("div", { class: "card p" }, [
+        h("b", {}, ["Перед загрузкой записей нужно подтверждение владельца компании"]),
+        h("p", { class: "sub2", style: "margin:8px 0 12px" }, ["Компания должна сама определить законное основание для записи и передачи разговоров сотрудников, покупателей и других собеседников. Эта отметка фиксирует заявление представителя компании; она не заменяет обязательные по закону согласия или уведомления участников."]),
+        me.role === "owner" ? h("label", { class: "chk" }, [basis, h("span", {}, ["Подтверждаю наличие надлежащего правового основания на запись и передачу этих данных для обработки в сервисе."])]): h("p", { class: "sub2" }, ["Попросите владельца компании войти в кабинет и подтвердить правовые основания."]),
+        me.role === "owner" ? submitBasis : null
+      ]));
+      return;
+    }
     var mgrSel = h("select", { class: "inp", style: "max-width:300px" }, [h("option", { value: "" }, ["Не указан"])]);
     var results = h("div", {});
     if (me.role !== "mgr") {
@@ -2083,7 +2104,7 @@
 
     api("/api/billing/status").then(function (d) {
       box.innerHTML = "";
-      var plan = d.plan || {}, plans = d.plans || [], configured = !!d.configured;
+      var plan = d.plan || {}, plans = d.plans || [], configured = !!d.configured, legal = d.legal;
       var q = plan, used = q.limit - q.left;
 
       // текущий план
@@ -2100,20 +2121,33 @@
 
       var planMsg = h("div", { hidden: true });
       box.appendChild(planMsg);
+      var legalCheck = null;
+      if (configured && legal && info.user && info.user.role === "owner") {
+        legalCheck = h("input", { type: "checkbox" });
+        var terms = h("div", { class: "card p", style: "margin:12px 0" }, [
+          h("p", {}, ["Перед оплатой ознакомьтесь с документами:"]),
+          h("a", { href: legal.urls.offer, target: "_blank", rel: "noopener" }, ["Оферта"]), " · ",
+          h("a", { href: legal.urls.tariff, target: "_blank", rel: "noopener" }, ["Тарифная спецификация"]), " · ",
+          h("a", { href: legal.urls.dpa, target: "_blank", rel: "noopener" }, ["Поручение на обработку данных"]),
+          h("label", { style: "display:block;margin-top:12px" }, [legalCheck, " Принимаю указанные редакции оферты, тарифа и поручения от имени компании"])
+        ]);
+        box.appendChild(terms);
+      }
       box.appendChild(h("div", { class: "plans" }, plans.map(function (p) {
         var isOwner = info.user && info.user.role === "owner";
         var btn = null;
-        if (isOwner && configured) {
-          btn = h("button", { class: "btn" + (p.id === (plan.id || "") ? " disabled" : ""), type: "button", style: "margin-top:12px;width:100%" }, [p.id === (plan.id || "") ? "Текущий тариф" : "Оплатить"]);
-          if (p.id !== (plan.id || "")) btn.addEventListener("click", function () {
+        if (isOwner && configured && legal) {
+          btn = h("button", { class: "btn", type: "button", style: "margin-top:12px;width:100%" }, [p.id === (plan.id || "") ? "Продлить" : "Оплатить"]);
+          btn.addEventListener("click", function () {
+            if (!legalCheck || !legalCheck.checked) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = "Сначала примите оферту, тариф и поручение на обработку данных"; return; }
             btn.disabled = true;
-            jpost("/api/billing/checkout", { plan: p.id }).then(function (r2) {
+            jpost("/api/billing/checkout", { plan: p.id, acceptance: {accepted:true,offer:legal.offer,tariff:legal.tariff,dpa:legal.dpa} }).then(function (r2) {
               try { if (r2.paymentId) localStorage.setItem("timecode_checkout_payment", r2.paymentId); } catch (e) {}
               location.href = r2.url;
             }).catch(function (e) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = e.message; btn.disabled = false; });
           });
-        } else if (isOwner && !configured) {
-          btn = h("p", { class: "sub2", style: "margin-top:10px;font-size:12px" }, ["Для онлайн-оплаты нужен ЮKassa. Или напишите нам — выставим счёт."]);
+        } else if (isOwner && (!configured || !legal)) {
+          btn = h("p", { class: "sub2", style: "margin-top:10px;font-size:12px" }, [!configured ? "Для онлайн-оплаты нужен ЮKassa. Или напишите нам — выставим счёт." : "Оплата откроется после утверждения оферты и приложений."]);
         }
         var feats = [p.minutes.toLocaleString("ru") + " минут/мес", "До " + p.managers + " менеджеров", "Тренажёр без ограничений", "Аналитика и рейтинг"];
         return h("div", { class: "plan" + (p.popular ? " hot" : "") }, [
@@ -2279,18 +2313,42 @@
         var payoutRows = d.partnerPayoutRequests.map(function (r) {
           var action;
           if (r.status === "pending") action = h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, [
-            h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции после фактического перевода:"); if (!ref) return; jpost("/api/admin/partners/payout-request", { id:r.id, status:"paid", payoutRef:ref }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Отметить выплаченной"]),
+            !r.approved_at ? h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Ссылка или номер проверенных документов партнёра:"); if (!ref) return; jpost("/api/admin/partners/payout-request", { id:r.id, status:"approved", documentsRef:ref }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Одобрить выплату"]) : h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции после фактического перевода:"); if (!ref) return; jpost("/api/admin/partners/payout-request", { id:r.id, status:"paid", payoutRef:ref }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Отметить выплаченной"]),
             h("button", { class: "btn ghost sm", type: "button", onclick: function () { if (!confirm("Отклонить запрос? Начисления снова станут доступны партнёру.")) return; var note = prompt("Причина (необязательно):") || ""; jpost("/api/admin/partners/payout-request", { id:r.id, status:"rejected", note:note }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Отклонить"])
           ]);
-          else action = h("span", { class: "tag " + (r.status === "paid" ? "good" : "bad") }, [r.status === "paid" ? "выплачена" : "отклонён"]);
-          return h("tr", {}, [h("td", {class:"mono"}, [String(r.id)]), h("td", {}, [r.name]), h("td", {}, [r.email]), h("td", {}, [String(r.amount)+" ₽"]), h("td", {}, [new Date(r.created).toLocaleDateString("ru")]), h("td", {}, [r.status === "pending" ? "на проверке" : r.status === "paid" ? "выплачена" : "отклонён"]), h("td", {}, [action])]);
+          else if (r.status === "paid" && !r.receipt_ref) action = h("button", { class:"btn sm", type:"button", onclick:function(){var ref=prompt("Номер или ссылка на чек «Мой налог» после выплаты:");if(ref) jpost("/api/admin/partners/receipt",{requestId:r.id,receiptRef:ref}).then(function(){go("admin")}).catch(function(e){alert(e.message)})} }, ["Зафиксировать чек"]);
+          else action = h("span", { class: "tag " + (r.status === "paid" ? "good" : "bad") }, [r.status === "paid" ? "выплачена · чек получен" : "отклонён"]);
+          return h("tr", {}, [h("td", {class:"mono"}, [String(r.id)]), h("td", {}, [r.name]), h("td", {}, [r.email]), h("td", {}, [String(r.amount)+" ₽"]), h("td", {}, [new Date(r.created).toLocaleDateString("ru")]), h("td", {}, [r.status === "pending" ? (r.approved_at ? "одобрена · выплата ожидается" : "на проверке") : r.status === "paid" ? "выплачена" : "отклонён"]), h("td", {}, [action])]);
         });
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style:"min-width:800px" }, [h("thead", {}, [h("tr", {}, ["ID","Партнёр","Email","Сумма","Дата","Статус","Действие"].map(function(t){return h("th",{},[t]);}))]),h("tbody",{},payoutRows)])])]));
+      }
+      box.appendChild(h("h3", { style:"margin:16px 0 4px" }, ["Возвраты ЮKassa"]));
+      box.appendChild(h("p", {}, ["Укажите платёж, сумму и основание. Отправка возврата требует отдельного подтверждения; итог сверяется с ЮKassa."]));
+      box.appendChild(h("button", { class:"btn sm", type:"button", onclick:function(){
+        var paymentId=prompt("ID подтверждённого платежа ЮKassa:"); if(!paymentId)return;
+        var amount=prompt("Сумма возврата в рублях (например, 1500.00):"); if(!amount||!/^\d+(?:[.,]\d{1,2})?$/.test(amount))return alert("Некорректная сумма");
+        var reason=prompt("Основание возврата:");if(!reason)return;
+        var kopecks=Math.round(Number(amount.replace(",","."))*100);
+        jpost("/api/admin/refunds/prepare",{paymentId:paymentId,amountKopecks:kopecks,reason:reason}).then(function(){go("admin")}).catch(function(e){alert(e.message)});
+      } }, ["Подготовить возврат"]));
+      if(d.refunds && d.refunds.length){
+        var refundRows=d.refunds.map(function(r){
+          var action=r.status==="prepared"||r.status==="submitted"||r.status==="pending"
+            ? h("button", {class:"btn sm",type:"button",onclick:function(){
+                if(r.status==="prepared"||r.status==="submitted"){
+                  if(!confirm("Подтвердить реальный возврат "+(r.amount_kopecks/100).toFixed(2)+" ₽ по платежу "+r.payment_id+"?"))return;
+                  jpost("/api/admin/refunds/execute",{id:r.id,confirmed:true}).then(function(){go("admin")}).catch(function(e){alert(e.message)});
+                }else jpost("/api/admin/refunds/sync",{id:r.id}).then(function(){go("admin")}).catch(function(e){alert(e.message)});
+              }},[r.status==="pending"?"Проверить у ЮKassa":"Подтвердить и отправить"])
+            : h("span",{class:"tag"},[r.status]);
+          return h("tr",{},[h("td",{},[String(r.id)]),h("td",{},[r.payment_id]),h("td",{},[(r.amount_kopecks/100).toFixed(2)+" ₽"]),h("td",{},[r.reason]),h("td",{},[r.status]),h("td",{},[action])]);
+        });
+        box.appendChild(h("div",{class:"card tw"},[h("table",{style:"min-width:780px"},[h("thead",{},[h("tr",{},["№","Платёж","Сумма","Основание","Статус","Действие"].map(function(t){return h("th",{},[t])}))]),h("tbody",{},refundRows)])]));
       }
       if (d.partnerCommissions && d.partnerCommissions.length) {
         box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Комиссии партнёров"]));
         var cRows = d.partnerCommissions.map(function (c) {
-          var act = c.status === "available" ? h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции после фактического перевода:"); if (ref) jpost("/api/admin/partners/payout", { id: c.id, payoutRef: ref }).then(function () { go("admin"); }).catch(function (e) { alert(e.message); }); } }, ["Зафиксировать выплату"]) : h("span", { class: "tag " + (c.status === "paid" ? "good" : "") }, [c.status === "requested" ? "в запросе выплаты" : c.status === "paid" ? "выплачено" : c.status === "reversed" ? "сторно" : c.status]);
+          var act = h("span", { class: "tag " + (c.status === "paid" ? "good" : "") }, [c.status === "requested" ? "в запросе выплаты" : c.status === "paid" ? "выплачено" : c.status === "reversed" ? "сторно" : c.status]);
           return h("tr", {}, [h("td", { class: "mono" }, [String(c.id)]), h("td", {}, [c.name]), h("td", {}, [c.email]), h("td", {}, [String(c.payment_amount) + " ₽"]), h("td", {}, [String(c.amount) + " ₽"]), h("td", {}, [c.status]), h("td", {}, [act])]);
         });
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:760px" }, [h("thead", {}, [h("tr", {}, ["ID", "Партнёр", "Email", "Платёж", "Комиссия", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]), h("tbody", {}, cRows)])])]));

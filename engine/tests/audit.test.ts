@@ -84,6 +84,18 @@ describe("score: полнота разбора", () => {
 });
 
 describe("схема БД", () => {
+  beforeAll(() => { process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "moment-schema-")); });
+  it("сохраняет активный период при миграции заранее продлённой подписки", async () => {
+    const s=await import("../src/store.js");
+    const owner=await s.registerCompany("Предоплата", "Тест", "prepaid-migration@example.ru", "password123");
+    const period=(await import("../src/plans.js")).PERIOD_MS;
+    s.db.prepare("UPDATE companies SET plan='start',plan_until=? WHERE id=?").run(Date.now()+period*3,owner.company_id);
+    s.db.prepare("DELETE FROM subscription_periods WHERE company_id=?").run(owner.company_id);
+    s.db.exec("PRAGMA user_version = 20");
+    s.migrate();
+    expect(s.companyPlan(owner.company_id).plan?.id).toBe("start");
+    expect((s.db.prepare("SELECT COUNT(*) AS n FROM subscription_periods WHERE company_id=?").get(owner.company_id) as {n:number}).n).toBeGreaterThan(1);
+  });
   it("версия базы доводится до последней миграции и не меняется при повторе", async () => {
     process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "moment-mig-"));
     const s = await import("../src/store.js");

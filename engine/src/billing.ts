@@ -8,16 +8,21 @@ import type { User } from "./store.js";
 /* Оплата через ЮKassa. Ключи в engine/.env: YOOKASSA_SHOP_ID и YOOKASSA_SECRET_KEY. Без них оплата выключена, тарифы включает админ вручную. */
 const API = () => (process.env.YOOKASSA_API || "https://api.yookassa.ru/v3").replace(/\/+$/, "");
 export const billingConfigured = () => !!(process.env.YOOKASSA_SHOP_ID && process.env.YOOKASSA_SECRET_KEY);
+export const legalVersions = () => {
+  const offer=process.env.LEGAL_OFFER_VERSION,tariff=process.env.LEGAL_TARIFF_VERSION,dpa=process.env.LEGAL_DPA_VERSION;
+  if(!offer||!tariff||!dpa||!process.env.LEGAL_OFFER_URL||!process.env.LEGAL_TARIFF_URL||!process.env.LEGAL_DPA_URL) return null;
+  return {offer,tariff,dpa,urls:{offer:process.env.LEGAL_OFFER_URL,tariff:process.env.LEGAL_TARIFF_URL,dpa:process.env.LEGAL_DPA_URL}};
+};
 
 type YkPayment = {
   id: string; status: string; paid?: boolean; amount?: { value?: string; currency?: string };
-  confirmation?: { confirmation_url?: string }; metadata?: Record<string, string>;
+  confirmation?: { confirmation_url?: string }; metadata?: Record<string, string>; payment_id?:string;
 };
 
-async function yk(method: "GET" | "POST", path: string, body?: unknown): Promise<YkPayment> {
+async function yk(method: "GET" | "POST", path: string, body?: unknown, idempotencyKey?:string): Promise<YkPayment> {
   const auth = Buffer.from(`${process.env.YOOKASSA_SHOP_ID}:${process.env.YOOKASSA_SECRET_KEY}`).toString("base64");
   const headers: Record<string, string> = { Authorization: `Basic ${auth}`, "Content-Type": "application/json" };
-  if (method === "POST") headers["Idempotence-Key"] = crypto.randomUUID();
+  if (method === "POST") headers["Idempotence-Key"] = idempotencyKey || crypto.randomUUID();
   const res = await fetchRetry(API() + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }, { timeoutMs: 20000, retries: method === "GET" ? 2 : 0 });
   const data = (await res.json().catch(() => ({}))) as YkPayment;
   if (!res.ok) { console.error("yookassa", res.status, data); throw new Error("ЮKassa: код " + res.status); }
@@ -36,17 +41,21 @@ export function planView(companyId: number) {
 }
 
 /** Создаёт платёж и возвращает ссылку на страницу оплаты. Цена берётся с сервера. */
-export async function createCheckout(user: User, planId: string, returnUrl: string): Promise<{ id: string; url: string }> {
+export async function createCheckout(user: User, planId: string, returnUrl: string, acceptance?:{accepted:boolean;offer:string;tariff:string;dpa:string}): Promise<{ id: string; url: string }> {
   if (!billingConfigured()) throw new UserError("Онлайн-оплата пока не подключена. Напишите нам, выставим счёт.");
   if (user.role !== "owner") throw new UserError("Оплачивает тариф владелец компании");
   const plan = planById(planId);
   if (!plan) throw new UserError("Неизвестный тариф");
+  const legal=legalVersions();
+  if(!legal) throw new UserError("Оплата по новой оферте пока не открыта");
+  if(!acceptance?.accepted||acceptance.offer!==legal.offer||acceptance.tariff!==legal.tariff||acceptance.dpa!==legal.dpa) throw new UserError("Примите действующие редакции оферты, тарифа и поручения на обработку данных");
+  const orderId=crypto.randomUUID();
   const body: Record<string, unknown> = {
     amount: { value: rub(plan.price), currency: "RUB" },
     capture: true,
     confirmation: { type: "redirect", return_url: returnUrl },
     description: `Таймкод, тариф «${plan.name}», 30 дней`.slice(0, 128),
-    metadata: { company_id: String(user.company_id), plan: plan.id },
+    metadata: { company_id: String(user.company_id), plan: plan.id, order_id:orderId },
   };
   // 54-ФЗ: если в магазине включены чеки, ЮKassa требует состав чека и почту покупателя.
   if (process.env.YOOKASSA_RECEIPT === "1") {
@@ -63,7 +72,13 @@ export async function createCheckout(user: User, planId: string, returnUrl: stri
   if (!p.id || !url) throw new Error("ЮKassa не вернула ссылку на оплату");
   try { if (new URL(url).protocol !== "https:") throw new Error(); }
   catch { throw new Error("ЮKassa вернула некорректную ссылку на оплату"); }
-  store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created, confirmation_url) VALUES (?, ?, ?, ?, 'pending', ?, ?)").run(p.id, user.company_id, plan.id, plan.price, Date.now(), url);
+  store.db.exec("BEGIN IMMEDIATE");
+  try {
+    const at=Date.now();
+    store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created, confirmation_url,order_id) VALUES (?, ?, ?, ?, 'pending', ?, ?,?)").run(p.id, user.company_id, plan.id, plan.price, at, url,orderId);
+    store.db.prepare("INSERT INTO offer_acceptances(company_id,user_id,order_id,payment_id,offer_version,tariff_version,dpa_version,plan,price,minutes,managers,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(user.company_id,user.id,orderId,p.id,legal.offer,legal.tariff,legal.dpa,plan.id,plan.price,plan.minutes,plan.managers,at);
+    store.db.exec("COMMIT");
+  } catch(e) {store.db.exec("ROLLBACK");throw e;}
   return { id: p.id, url };
 }
 
@@ -90,7 +105,7 @@ export async function syncPayment(id: string): Promise<string> {
       // Повторный вебхук не должен продлить тариф второй раз.
       const r = store.db.prepare("UPDATE payments SET status = 'paid', paid_at = ? WHERE id = ? AND status = 'pending'").run(Date.now(), id);
       if (Number(r.changes) > 0) {
-        store.activatePlan(row.company_id, row.plan);
+        store.activatePlan(row.company_id, row.plan, 1, row.id);
         store.recordPartnerCommission(row.company_id, row.id, row.amount);
         store.recordAnalyticsEvent(null, "payment", undefined, row.company_id);
       }
@@ -113,9 +128,64 @@ export async function syncPending(companyId: number): Promise<void> {
 }
 
 export async function handleWebhook(body: unknown): Promise<void> {
+  const event=(body as {event?:unknown})?.event;
   const id = (body as { object?: { id?: unknown } })?.object?.id;
   if (typeof id !== "string" || !id) return;
+  if(event==="refund.succeeded"||event==="refund.canceled") { await syncRefundByProvider(id); return; }
+  if(event!=null&&event!=="payment.succeeded"&&event!=="payment.canceled"&&event!=="payment.waiting_for_capture") return;
   await syncPayment(id);
+}
+
+export function prepareRefund(actor:User,paymentId:string,kopecks:number,reason:string) {
+  if(!store.isAdmin(actor)) throw new UserError("Нет доступа");
+  if(!Number.isSafeInteger(kopecks)||kopecks<100||!reason.trim()) throw new UserError("Укажите сумму возврата от 1 ₽ и основание");
+  const payment=store.db.prepare("SELECT amount,status FROM payments WHERE id=?").get(paymentId) as {amount:number;status:string}|undefined;
+  if(!payment||payment.status!=="paid") throw new UserError("Нужен подтверждённый платёж");
+  store.db.exec("BEGIN IMMEDIATE");
+  try{
+    const reserved=Number((store.db.prepare("SELECT COALESCE(SUM(amount_kopecks),0) AS v FROM payment_refunds WHERE payment_id=? AND status <> 'canceled'").get(paymentId) as {v:number}).v);
+    if(reserved+kopecks>payment.amount*100) throw new UserError("Сумма превышает остаток платежа");
+    const key=crypto.randomUUID();
+    const result=store.db.prepare("INSERT INTO payment_refunds(payment_id,amount_kopecks,request_key,status,requested_by,reason,created) VALUES(?,?,?,'prepared',?,?,?)").run(paymentId,kopecks,key,actor.id,reason.trim().slice(0,500),Date.now());
+    store.db.exec("COMMIT");
+    return {id:Number(result.lastInsertRowid),paymentId,amount:kopecks/100,status:"prepared"};
+  }catch(e){store.db.exec("ROLLBACK");throw e;}
+}
+
+/** Execute only after a separate operator confirmation. Same stored idempotency key is reused after uncertainty. */
+export async function executeRefund(actor:User,id:number,confirmed:boolean) {
+  if(!store.isAdmin(actor)||!confirmed) throw new UserError("Требуется отдельное подтверждение возврата");
+  if(!billingConfigured()) throw new UserError("ЮKassa не настроена");
+  const r=store.db.prepare("SELECT payment_id,amount_kopecks,request_key,provider_id,status FROM payment_refunds WHERE id=?").get(id) as {payment_id:string;amount_kopecks:number;request_key:string;provider_id:string|null;status:string}|undefined;
+  if(!r||r.status==='canceled') throw new UserError("Запрос возврата не найден или отменён");
+  if(r.status==='succeeded') return {id,status:r.status,providerId:r.provider_id};
+  if(!r.provider_id){
+    const p=await yk("POST","/refunds",{payment_id:r.payment_id,amount:{value:(r.amount_kopecks/100).toFixed(2),currency:"RUB"}},r.request_key);
+    if(!p.id||p.payment_id!==r.payment_id||p.amount?.currency!=="RUB"||Math.round(Number(p.amount?.value)*100)!==r.amount_kopecks) throw new Error("ЮKassa вернула несовпадающий возврат; проверьте вручную");
+    store.db.prepare("UPDATE payment_refunds SET provider_id=?,status='submitted' WHERE id=? AND status='prepared'").run(p.id,id);
+  }
+  return syncRefund(id);
+}
+
+export async function syncRefund(id:number) {
+  const r=store.db.prepare("SELECT payment_id,amount_kopecks,provider_id,status FROM payment_refunds WHERE id=?").get(id) as {payment_id:string;amount_kopecks:number;provider_id:string|null;status:string}|undefined;
+  if(!r||!r.provider_id) throw new UserError("Возврат ещё не отправлен в ЮKassa");
+  if(r.status==='succeeded'||r.status==='canceled') return {id,status:r.status,providerId:r.provider_id};
+  const p=await yk("GET","/refunds/"+encodeURIComponent(r.provider_id));
+  if(p.id!==r.provider_id||p.payment_id!==r.payment_id||p.amount?.currency!=="RUB"||Math.round(Number(p.amount?.value)*100)!==r.amount_kopecks) throw new Error("Несовпадение данных возврата ЮKassa");
+  if(p.status==='succeeded') store.applyConfirmedRefund(id,p.id);
+  else if(p.status==='canceled') store.db.prepare("UPDATE payment_refunds SET status='canceled',confirmed_at=? WHERE id=? AND status IN ('submitted','pending')").run(Date.now(),id);
+  else store.db.prepare("UPDATE payment_refunds SET status='pending' WHERE id=? AND status='submitted'").run(id);
+  return {id,status:p.status,providerId:p.id};
+}
+
+export async function syncRefundByProvider(providerId:string) {
+  const row=store.db.prepare("SELECT id FROM payment_refunds WHERE provider_id=?").get(providerId) as {id:number}|undefined;
+  if(row) await syncRefund(row.id);
+}
+
+export function listRefunds() {
+  return store.db.prepare("SELECT id,payment_id,amount_kopecks,status,reason,created,confirmed_at,provider_id FROM payment_refunds ORDER BY created DESC LIMIT 200").all();
 }
 
 export function listPayments(companyId: number) {

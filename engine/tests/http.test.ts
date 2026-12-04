@@ -28,7 +28,7 @@ async function call(method: string, url: string, o: Opts = {}) {
 }
 
 async function signup(email: string, verified = true) {
-  const r = await call("POST", "/api/auth/register", { body: { company: "Ко " + email, name: "Имя", email, password: "password123", consent: true, consentVersion: "2.0" } });
+  const r = await call("POST", "/api/auth/register", { body: { company: "Ко " + email, name: "Имя", email, password: "password123", consent: true, consentVersion: "2.0", dataBasisConfirmed: true, dataBasisVersion: "1.0" } });
   expect(r.status).toBe(200);
   if (verified) store.confirmEmail(store.createEmailToken(r.json.user.id));
   return { id: r.json.user.id as number, cookie: r.cookie! };
@@ -58,6 +58,22 @@ describe("вход и CSRF", () => {
     expect(missing.status).toBe(400);
     const stale = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "stale-consent@h.ru", password: "password123", consent: true, consentVersion: "1.0" } });
     expect(stale.status).toBe(400);
+    const noBasis = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "no-basis@h.ru", password: "password123", consent: true, consentVersion: "2.0" } });
+    expect(noBasis.status).toBe(400);
+    const staleBasis = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "stale-basis@h.ru", password: "password123", consent: true, consentVersion: "2.0", dataBasisConfirmed: true, dataBasisVersion: "0.9" } });
+    expect(staleBasis.status).toBe(400);
+  });
+  it("фиксирует подтверждение правовых оснований и не принимает запись без него", async () => {
+    const owner = await signup("data-basis@h.ru");
+    const companyId = (store.db.prepare("SELECT company_id FROM users WHERE id=?").get(owner.id) as {company_id:number}).company_id;
+    store.db.prepare("DELETE FROM company_data_basis_acknowledgements WHERE company_id=?").run(companyId);
+    expect((await call("GET", "/api/me", {cookie:owner.cookie})).json.dataBasisAccepted).toBe(false);
+    expect((await call("POST", "/api/calls", {cookie:owner.cookie, raw:Buffer.from("test-audio")})).status).toBe(403);
+    expect((await call("POST", "/api/company/data-basis-acknowledgement", {cookie:owner.cookie, body:{version:"0.9"}})).status).toBe(400);
+    expect((await call("POST", "/api/company/data-basis-acknowledgement", {cookie:owner.cookie, body:{version:"1.0"}})).status).toBe(200);
+    expect((await call("GET", "/api/me", {cookie:owner.cookie})).json.dataBasisAccepted).toBe(true);
+    const saved = store.db.prepare("SELECT version,accepted_by,accepted_at FROM company_data_basis_acknowledgements WHERE company_id=?").get(companyId) as {version:string;accepted_by:number;accepted_at:number};
+    expect(saved).toMatchObject({version:"1.0",accepted_by:owner.id}); expect(saved.accepted_at).toBeGreaterThan(0);
   });
   it("без заголовка x-requested-with изменяющий запрос отклоняется", async () => {
     const r = await call("POST", "/api/auth/login", { csrf: false, body: { email: "a@b.ru", password: "x" } });
@@ -246,7 +262,7 @@ describe("ошибки не раскрывают внутренности", () =
   });
   it("повторная регистрация той же почты даёт понятное сообщение", async () => {
     await signup("dup@h.ru");
-    const r = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "DUP@h.ru", password: "password123", consent: true, consentVersion: "2.0" } });
+    const r = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "DUP@h.ru", password: "password123", consent: true, consentVersion: "2.0", dataBasisConfirmed: true, dataBasisVersion: "1.0" } });
     expect(r.status).toBe(400);
     expect(r.json.error).toBe("Эта почта уже зарегистрирована");
   });
@@ -259,28 +275,35 @@ describe("статика", () => {
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(r.headers.get("content-security-policy")).toContain("default-src 'self'");
     expect(r.text).not.toContain("{{");
-    expect((await call("GET", "/privacy")).status).toBe(200);
+    const privacy=await call("GET", "/privacy");
+    expect(privacy.status).toBe(200);
+    expect(privacy.text).toContain("107392, г. Москва, ул. Знаменская, д. 8");
     expect((await call("GET", "/partners")).status).toBe(200);
     const terms = await call("GET", "/partner-terms");
     expect(terms.status).toBe(200);
     expect(terms.text).toContain("Платёж, которым достигнут порог, начисляется по прежней ставке");
-    expect(terms.text).toContain("Редакция 3.0");
+    expect(terms.text).toContain("Редакция 5.0");
     expect((await call("GET", "/net-takoy-stranicy")).status).toBe(404);
   });
   it("партнёрская заявка требует актуальные условия и отдельное согласие", async () => {
-    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Физическое лицо", company: "", note: "", agreement: true, agreementVersion: "3.0", consent: true, consentVersion: "2.0" };
+    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Самозанятый", inn:"500100732259", company: "", note: "", agreement: true, agreementVersion: "5.0", consent: true, consentVersion: "2.0" };
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreement: false } })).status).toBe(400);
-    expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreementVersion: "2.0" } })).status).toBe(400);
+    expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreementVersion: "3.0" } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, consent: false } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, consentVersion: "1.0" } })).status).toBe(400);
+    const oldFetch=globalThis.fetch;
+    globalThis.fetch=((input:any,init?:any)=>String(input).startsWith("https://statusnpd.nalog.ru/")
+      ? Promise.resolve(new Response(JSON.stringify({status:true}),{status:200,headers:{"content-type":"application/json"}}))
+      : oldFetch(input,init)) as typeof fetch;
     expect((await call("POST", "/api/partners/apply", { body: payload })).status).toBe(200);
-    const saved = store.db.prepare("SELECT agreement_version, consent_version, agreement_at, consent_at FROM partner_applications WHERE email = ?").get(payload.email) as any;
-    expect(saved).toMatchObject({ agreement_version: "3.0", consent_version: "2.0" });
+    globalThis.fetch=oldFetch;
+    const saved = store.db.prepare("SELECT agreement_version, consent_version, agreement_at, consent_at, inn FROM partner_applications WHERE email = ?").get(payload.email) as any;
+    expect(saved).toMatchObject({ agreement_version: "5.0", consent_version: "2.0", inn: "500100732259" });
     expect(saved.agreement_at).toBeGreaterThan(0);
     expect(saved.consent_at).toBeGreaterThan(0);
   });
   it("партнёр может запросить начисления, а администратор обработать запрос один раз", async () => {
-    store.addPartnerApplication({name:"Payout HTTP",email:"payout-http@example.ru",telegram:"@payout_http",company:"",partnerType:"Физическое лицо",note:"",agreementVersion:"3.0",consentVersion:"2.0"});
+    store.addPartnerApplication({name:"Payout HTTP",email:"payout-http@example.ru",telegram:"@payout_http",company:"",partnerType:"Самозанятый",inn:"500100732259",note:"",agreementVersion:"4.0",consentVersion:"2.0"});
     const app = store.db.prepare("SELECT id FROM partner_applications WHERE email=?").get("payout-http@example.ru") as {id:number};
     store.setPartnerApplicationStatus(app.id,"approved");
     const partner = store.db.prepare("SELECT code FROM partners WHERE application_id=?").get(app.id) as {code:string};
@@ -293,9 +316,12 @@ describe("статика", () => {
     expect(verified.status).toBe(200);
     expect(verified.cookie).toMatch(/^partner_sid=/);
     expect((await call("POST", "/api/partner/verify", { body: {token:issued.token} })).status).toBe(400);
+    expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"5.0",accepted:false}})).status).toBe(400);
+    expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"5.0",accepted:true}})).status).toBe(200);
+    expect((await call("GET", "/api/partner", {cookie:verified.cookie})).json.partner.agreement_version).toBe("5.0");
     const root = await call("GET","/");
     expect(root.text).toContain('!out.ref && !out.referral');
-    const created = await call("POST","/api/auth/register",{body:{company:"Payout test",name:"Клиент",email:"payout-client@example.ru",password:"password123",consent:true,consentVersion:"2.0",referralCode:partner.code}});
+    const created = await call("POST","/api/auth/register",{body:{company:"Payout test",name:"Клиент",email:"payout-client@example.ru",password:"password123",consent:true,consentVersion:"2.0",dataBasisConfirmed:true,dataBasisVersion:"1.0",referralCode:partner.code}});
     expect(created.status).toBe(200);
     const referred = {company_id:created.json.user.company_id as number};
     expect(store.db.prepare("SELECT code FROM company_referrals WHERE company_id=?").get(referred.company_id)).toEqual({code:partner.code});
@@ -310,10 +336,17 @@ describe("статика", () => {
     expect((await call("GET","/api/partner",{cookie:verified.cookie})).json.stats).toMatchObject({requested:6000,available:0});
 
     const admin = await signup("dimasu2008@mail.ru");
+    const realFetch=globalThis.fetch;
+    globalThis.fetch=((input:any,init?:any)=>String(input).startsWith("https://statusnpd.nalog.ru/")
+      ? Promise.resolve(new Response(JSON.stringify({status:true}),{status:200,headers:{"content-type":"application/json"}}))
+      : realFetch(input,init)) as typeof fetch;
+    expect((await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}})).status).toBe(400);
+    expect((await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"approved",documentsRef:"test-doc-ref"}})).status).toBe(200);
     const paid = await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}});
     expect(paid.status).toBe(200);
     expect((await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}})).status).toBe(400);
     expect((await call("GET","/api/partner",{cookie:verified.cookie})).json.stats).toMatchObject({paid:6000,requested:0});
+    globalThis.fetch=realFetch;
     expect((await call("GET","/api/admin",{cookie:admin.cookie})).json.partnerPayoutRequests[0]).toMatchObject({status:"paid",payout_ref:"test-bank-ref"});
   });
   it("обход каталогов не отдаёт файлы вне web", async () => {

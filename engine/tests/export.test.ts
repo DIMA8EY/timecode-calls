@@ -20,7 +20,7 @@ async function call(method:string,url:string,cookie?:string) {
   return {status:r.status,headers:r.headers,bytes,json:()=>JSON.parse(bytes.toString("utf8")),cookie:set?.split(";")[0]};
 }
 async function signup(email:string) {
-  const r=await fetch(base+"/api/auth/register",{method:"POST",headers:{"content-type":"application/json","x-requested-with":"moment","x-forwarded-for":`10.3.0.${++serial}`},body:JSON.stringify({company:"Export " + email,name:"Owner",email,password:"password123",consent:true,consentVersion:"2.0"})});
+  const r=await fetch(base+"/api/auth/register",{method:"POST",headers:{"content-type":"application/json","x-requested-with":"moment","x-forwarded-for":`10.3.0.${++serial}`},body:JSON.stringify({company:"Export " + email,name:"Owner",email,password:"password123",consent:true,consentVersion:"2.0",dataBasisConfirmed:true,dataBasisVersion:"1.0"})});
   const cookie=r.headers.get("set-cookie")?.split(";")[0]||"";
   const body=await r.json() as {user:{id:number;company_id:number}};
   store.confirmEmail(store.createEmailToken(body.user.id));

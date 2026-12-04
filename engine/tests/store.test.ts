@@ -12,7 +12,7 @@ beforeAll(async () => {
 
 describe("партнёрская заявка", () => {
   it("повторное одобрение возвращает доступ по прежнему коду", () => {
-    s.addPartnerApplication({ name: "Пётр Партнёр", email: "partner-audit@example.ru", telegram: "@partner_audit", company: "", partnerType: "Физическое лицо", note: "", agreementVersion: "3.0", consentVersion: "2.0" });
+    s.addPartnerApplication({ name: "Пётр Партнёр", email: "partner-audit@example.ru", telegram: "@partner_audit", company: "", partnerType: "Самозанятый", inn:"500100732259", note: "", agreementVersion: "4.0", consentVersion: "2.0" });
     const application = s.listPartnerApplications().find((x) => x.email === "partner-audit@example.ru")!;
     expect(s.setPartnerApplicationStatus(Number(application.id), "approved")).toBe(true);
     const code = String(s.listPartnerApplications().find((x) => x.id === application.id)!.code);
@@ -457,7 +457,30 @@ describe("подтверждение почты и деньги", () => {
     const first = s.activatePlan(u.company_id, "start");
     const switched = s.activatePlan(u.company_id, "growth");
     expect(switched).toBe(first + (await import("../src/plans.js")).PERIOD_MS);
+    expect(s.companyPlan(u.company_id).plan?.id).toBe("start");
+    expect(s.db.prepare("SELECT plan,starts,ends FROM subscription_periods WHERE company_id=? ORDER BY starts DESC LIMIT 1").get(u.company_id)).toEqual({plan:"growth",starts:first,ends:switched});
+  });
+  it("считает минуты только внутри оплаченного периода и повторный разбор записи один раз", async () => {
+    const u=await s.registerCompany("Границы", "Тест", "period-boundaries@test.ru", "password123");
+    s.activatePlan(u.company_id,"start");
+    const start=Date.now()-10000,end=Date.now()+10000;
+    s.db.prepare("UPDATE subscription_periods SET starts=?,ends=? WHERE company_id=?").run(start,end,u.company_id);
+    s.db.prepare("UPDATE companies SET plan_until=? WHERE id=?").run(end,u.company_id);
+    const ins=s.db.prepare("INSERT INTO calls(company_id,filename,created,status,duration) VALUES(?, 'test.mp3',?,'done',?)");
+    ins.run(u.company_id,start-1,60);
+    const call=ins.run(u.company_id,start,120);
+    ins.run(u.company_id,end-1,180);
+    ins.run(u.company_id,end,240);
+    expect(s.quota(u.company_id).used).toBe(5);
+    s.db.prepare("UPDATE calls SET duration=120,status='done' WHERE id=?").run(Number(call.lastInsertRowid));
+    expect(s.quota(u.company_id).used).toBe(5);
+    s.db.prepare("UPDATE calls SET created=created-100000 WHERE company_id=?").run(u.company_id);
+    s.db.prepare("UPDATE subscription_periods SET starts=?,ends=? WHERE company_id=?").run(Date.now()-20000,Date.now()-10000,u.company_id);
+    const nextStart=Date.now()-10000,nextEnd=nextStart+30*86400000;
+    s.db.prepare("INSERT INTO subscription_periods(company_id,plan,starts,ends) VALUES(?,?,?,?)").run(u.company_id,"growth",nextStart,nextEnd);
+    s.db.prepare("UPDATE companies SET plan='growth',plan_until=? WHERE id=?").run(nextEnd,u.company_id);
     expect(s.companyPlan(u.company_id).plan?.id).toBe("growth");
+    expect(s.quota(u.company_id).used).toBe(0);
   });
   it("резервирует длительность незавершённой загрузки и отклоняет превышение квоты", async () => {
     const u = await s.registerCompany("Квота", "Тест", "quota@test.ru", "password123");

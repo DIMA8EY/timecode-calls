@@ -71,6 +71,15 @@ body.partner-page { min-height:100%; background:var(--bg); }
       var partner = data.partner || {}, stats = data.stats || {};
       app.replaceChildren();
       app.appendChild(el("h2", "Здравствуйте, " + (partner.name || "партнёр")));
+      if (partner.agreement_version !== "5.0") {
+        var termsBox=document.createElement("section"); termsBox.className="partner-payout";
+        termsBox.appendChild(el("h3","Новая редакция партнёрской программы"));
+        termsBox.appendChild(el("p","Условия будущих начислений изменились. Прежние заработанные суммы сохраняются. Ознакомьтесь с редакцией 5.0 и примите её отдельно, если хотите перейти на новые условия."));
+        var termsLink=el("a","Прочитать условия"); termsLink.href="/partner-terms"; termsLink.target="_blank"; termsLink.rel="noopener"; termsBox.appendChild(termsLink);
+        var termsLabel=document.createElement("label"),termsCheck=document.createElement("input"); termsCheck.type="checkbox"; termsLabel.style.display="block"; termsLabel.style.margin="14px 0"; termsLabel.append(termsCheck,document.createTextNode(" Принимаю редакцию 5.0 партнёрской программы и условия субпартнёрства")); termsBox.appendChild(termsLabel);
+        var termsButton=el("button","Принять условия"); termsButton.className="btn"; termsButton.type="button";
+        termsButton.onclick=function(){if(!termsCheck.checked)return;termsButton.disabled=true;fetch("/api/partner/accept-terms",{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"moment"},body:JSON.stringify({version:"5.0",accepted:true})}).then(function(r){if(!r.ok)throw Error("Не удалось сохранить принятие условий");location.reload();}).catch(function(e){termsButton.disabled=false;alert(e.message);});}; termsBox.appendChild(termsButton);app.appendChild(termsBox);
+      }
       var ref = document.createElement("p"), referral = location.origin + "/?ref=" + encodeURIComponent(partner.code);
       ref.appendChild(el("b", "Ваша реферальная ссылка"));
       var linkbox = document.createElement("div"); linkbox.className = "partner-linkbox";
@@ -94,14 +103,14 @@ body.partner-page { min-height:100%; background:var(--bg); }
       var progress = stats.nextTierAt == null
         ? "Для следующих новых клиентов действует максимальная ставка 30%."
         : "До следующей ставки осталось " + money(Math.max(0, Number(stats.nextTierAt) - Number(stats.sales || 0))) + ".";
-      var hint = el("p", "Базовая ставка растёт по общей сумме оплат: 20%, 25% после 29 990 ₽ и 30% после 59 870 ₽. Оплата, которой достигнут порог, начисляется по прежней ставке; повышенная применяется к следующему новому клиенту. " + progress + " За повторные оплаты клиента в течение 12 месяцев начисляется 5%."); hint.className = "partner-empty"; app.appendChild(hint);
+      var hint = el("p", partner.agreement_version === "5.0" ? "Ставка за каждую оплату растёт по общей сумме оплат: 20%, 25% после 30 000 ₽ и 30% после 60 000 ₽. Повышенная ставка применяется к следующему платежу. " + progress + " Повторные комиссии не ограничены 12 месяцами при действующем договоре." : "Для ваших будущих начислений действует ранее принятая редакция. Новые условия доступны после отдельного принятия выше."); hint.className = "partner-empty"; app.appendChild(hint);
       var pending = data.pendingPayoutRequest, payoutBox = document.createElement("section"); payoutBox.className = "partner-payout";
       if (pending) {
         payoutBox.appendChild(el("b", "Запрос выплаты №" + pending.id + " отправлен"));
-        payoutBox.appendChild(el("p", money(pending.amount) + " · обрабатывается вручную после ежемесячной сверки. Новый запрос станет доступен после обработки этого."));
+        payoutBox.appendChild(el("p", money(pending.amount) + (pending.approved_at ? " · одобрена; выплата в течение 5 рабочих дней после получения документов." : " · на сверке и проверке документов. После одобрения срок выплаты — 5 рабочих дней.") + " Новый запрос станет доступен после обработки этого."));
       } else if (Number(stats.available || 0) > 0) {
         payoutBox.appendChild(el("b", "Доступно к выплате: " + money(stats.available)));
-        payoutBox.appendChild(el("p", "Отправьте запрос. Это не перевод денег: выплату вручную проверит и оформит администратор после сверки."));
+        payoutBox.appendChild(el("p", "Отправьте запрос. Выплата вручную проходит после сверки и проверки статуса НПД по ФНС. Для следующего запроса потребуется чек «Мой налог» по предыдущей выплате."));
         var requestButton = el("button", "Запросить выплату"); requestButton.type = "button"; requestButton.className = "btn";
         requestButton.addEventListener("click", function () {
           requestButton.disabled = true;
@@ -135,6 +144,13 @@ body.partner-page { min-height:100%; background:var(--bg); }
       tableWrap.style.overflowX = "auto";
       tableWrap.appendChild(table);
       app.appendChild(tableWrap);
+      if ((data.subCommissions || []).length) {
+        app.appendChild(el("h3", "Комиссии за приглашённых партнёров"));
+        var subTable=document.createElement("table"),subHead=document.createElement("thead"),subBody=document.createElement("tbody"); subTable.className="partner-commission-table";
+        row(subHead,["Дата","Комиссия","Статус"],"th");
+        (data.subCommissions || []).forEach(function(item){var status=item.status==="available"?"доступна":item.status==="requested"?"в запросе выплаты":item.status==="paid"?"выплачена":"сторнирована";row(subBody,[new Date(item.created).toLocaleDateString("ru-RU"),money(item.amount),status],"td");});
+        subTable.append(subHead,subBody);var subWrap=document.createElement("div");subWrap.style.overflowX="auto";subWrap.appendChild(subTable);app.appendChild(subWrap);
+      }
       var logout = el("button", "Выйти из кабинета"); logout.type = "button"; logout.className = "btn ghost sm"; logout.style.marginTop = "20px";
       logout.addEventListener("click", function(){fetch("/api/partner/logout",{method:"POST",headers:{"X-Requested-With":"moment"}}).then(function(){location.reload()});}); app.appendChild(logout);
     })

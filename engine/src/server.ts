@@ -22,10 +22,11 @@ import { classifyOutcome } from "./outcome.js";
 import * as blog from "./blog.js";
 import { buildCompanyExport, cleanupStaleExports } from "./data-export.js";
 import type { Transcript } from "./types.js";
-import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, listPayments, pendingPayment } from "./billing.js";
+import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, legalVersions, listPayments, pendingPayment, prepareRefund, executeRefund, syncRefund, listRefunds } from "./billing.js";
 import * as integ from "./integrations.js";
 import * as crmConnectors from "./crm-connectors.js";
 import { PLANS } from "./plans.js";
+import { checkNpd } from "./npd.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "../../web");
@@ -191,6 +192,7 @@ const runAnalysis = (t: Transcript) => analyzeYandex(t);
 
 /** Приём записи: проверки, поток в файл, постановка в очередь. Общий для кабинета и для API с ключом. */
 async function acceptUpload(req: http.IncomingMessage, user: store.User, name: string, managerId: number | null, externalId?: string, crm?: { source: string; employeeId: string; callId: string }, trustedIntegration = false): Promise<number> {
+  if (!store.hasDataBasisAcknowledgement(user.company_id)) throw new HttpError(403, "Владелец компании должен подтвердить наличие правовых оснований для передачи записей на обработку");
   if (!store.isEmailVerified(user.id)) throw new HttpError(403, "Сначала подтвердите почту: ссылка в письме, которое мы отправили при регистрации");
   if (!trustedIntegration) throttle("upload:" + user.id, 60);
   const fext = path.extname(name).slice(1).toLowerCase();
@@ -291,10 +293,11 @@ const TYPES: Record<string, string> = {
 };
 const COMPRESSIBLE = new Set([".html", ".js", ".css", ".svg", ".json", ".webmanifest", ".xml", ".txt"]);
 
-/* Данные оператора персональных данных лежат в engine/operator.json и подставляются в страницы. */
+/* Подтверждённые публичные реквизиты хранятся в коде; локальный operator.json не должен вернуть старый адрес при развёртывании. */
 type Operator = { name?: string; inn?: string; email?: string; city?: string; telegram?: string };
+const PUBLIC_OPERATOR: Operator = { name:"Сучков Дмитрий Алексеевич", inn:"771895196900", email:"dimasu2008@mail.ru", city:"107392, г. Москва, ул. Знаменская, д. 8" };
 function operator(): Operator {
-  try { return JSON.parse(fs.readFileSync(path.resolve(here, "../operator.json"), "utf8")) as Operator; } catch { return {}; }
+  try { return { ...(JSON.parse(fs.readFileSync(path.resolve(here, "../operator.json"), "utf8")) as Operator), ...PUBLIC_OPERATOR }; } catch { return PUBLIC_OPERATOR; }
 }
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 
@@ -565,10 +568,11 @@ const server = http.createServer(async (req, res) => {
     /* --- без входа --- */
     if (req.method === "POST" && url === "/api/auth/register") {
       throttle(ip);
-      const b = await json<{ company: string; name: string; email: string; password: string; consent: boolean; consentVersion?: string; referralCode?: string }>(req);
+      const b = await json<{ company: string; name: string; email: string; password: string; consent: boolean; consentVersion?: string; dataBasisConfirmed?: boolean; dataBasisVersion?: string; referralCode?: string }>(req);
       if (!b.consent || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно принять актуальное согласие на обработку персональных данных");
+      if (b.dataBasisConfirmed !== true || b.dataBasisVersion !== store.DATA_BASIS_ACK_VERSION) throw new HttpError(400, "Подтвердите правовые основания записи и передачи разговоров на обработку");
       let u;
-      try { u = await store.registerCompany(String(b.company || ""), String(b.name || ""), String(b.email || ""), String(b.password || ""), String(b.referralCode || ""), b.consentVersion); }
+      try { u = await store.registerCompany(String(b.company || ""), String(b.name || ""), String(b.email || ""), String(b.password || ""), String(b.referralCode || ""), b.consentVersion, b.dataBasisVersion); }
       catch (e) { throw new HttpError(400, userMsg(e, "Ошибка регистрации")); }
       notifyRegistration(String(b.company || ""), String(b.name || ""), String(b.email || ""));
       void sendVerification(req, u);
@@ -624,12 +628,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url === "/api/partners/apply") {
       throttle("partner:" + ip);
-      const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; company?: unknown; partnerType?: unknown; note?: unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
-      if (b.agreement !== true || b.agreementVersion !== "3.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
+      const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; company?: unknown; partnerType?: unknown; note?: unknown; inn?:unknown; invitedByCode?:unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
+      if (b.agreement !== true || b.agreementVersion !== "5.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
       if (b.consent !== true || b.consentVersion !== "2.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
-      const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), agreementVersion: b.agreementVersion, consentVersion: b.consentVersion };
+      const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), inn:String(b.inn || ""), invitedByCode:String(b.invitedByCode || ""), agreementVersion: String(b.agreementVersion || ""), consentVersion: String(b.consentVersion || "") };
+      let verifiedNpd:{date:string;active:boolean};
+      try { verifiedNpd=await checkNpd(d.inn); } catch(e) { throw new HttpError(400,userMsg(e,"Не удалось подтвердить НПД")); }
+      if(!verifiedNpd.active) throw new HttpError(400,"ФНС не подтвердила действующий статус НПД");
       try { store.addPartnerApplication(d); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить заявку")); }
+      const appId=(store.db.prepare("SELECT id FROM partner_applications WHERE lower(email)=lower(?) ORDER BY id DESC LIMIT 1").get(d.email) as {id:number}|undefined)?.id;
+      if(appId) store.db.prepare("INSERT INTO partner_npd_checks(application_id,checked_at,request_date,status,source) VALUES(?,?,?,1,'FNS API application')").run(appId,Date.now(),verifiedNpd.date);
       const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
       void notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
       return send(res, 200, { ok: true });
@@ -666,6 +675,13 @@ const server = http.createServer(async (req, res) => {
       if (!d) throw new HttpError(401, "Кабинет партнёра недоступен");
       return send(res, 200, d);
     }
+    if (req.method === "POST" && url === "/api/partner/accept-terms") {
+      const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
+      if (!partnerId) throw new HttpError(401, "Войдите в кабинет партнёра");
+      const b=await json<{version?:unknown;accepted?:unknown}>(req);
+      if(b.accepted!==true || b.version!=="5.0" || !store.acceptPartnerAgreementFor(partnerId,"5.0")) throw new HttpError(400,"Примите действующую редакцию условий");
+      return send(res,200,{ok:true,version:"5.0"});
+    }
     if (req.method === "POST" && url === "/api/partner/logout") {
       store.revokePartnerSession(cookie(req, "partner_sid"));
       return send(res, 200, { ok: true }, { "Set-Cookie": "partner_sid=; HttpOnly; SameSite=Lax; Path=/api/partner; Max-Age=0" + secure() });
@@ -699,7 +715,14 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/me") {
       const company = (store.db.prepare("SELECT name FROM companies WHERE id = ?").get(user.company_id) as { name: string } | undefined)?.name ?? "";
       const op = operator();
-      return send(res, 200, { user, company, access: store.companyAccess(user.company_id), stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), recovery: store.hasRecoveryCode(user.id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
+      return send(res, 200, { user, company, dataBasisAccepted: store.hasDataBasisAcknowledgement(user.company_id), dataBasisVersion: store.DATA_BASIS_ACK_VERSION, access: store.companyAccess(user.company_id), stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), recovery: store.hasRecoveryCode(user.id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
+    }
+    if (req.method === "POST" && url === "/api/company/data-basis-acknowledgement") {
+      const b = await json<{ version?: unknown }>(req);
+      if (user.role !== "owner") throw new HttpError(403, "Подтвердить правовые основания может только владелец компании");
+      if (b.version !== store.DATA_BASIS_ACK_VERSION) throw new HttpError(400, "Версия подтверждения устарела. Обновите страницу.");
+      if (!store.acceptDataBasisAcknowledgement(user, String(b.version))) throw new HttpError(400, "Не удалось сохранить подтверждение");
+      return send(res, 200, { ok: true, version: store.DATA_BASIS_ACK_VERSION, accepted: true });
     }
     const access = store.companyAccess(user.company_id);
     const renewalRoute = url === "/api/billing/status" || url === "/api/billing/checkout";
@@ -790,7 +813,25 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url === "/api/admin") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
-      return send(res, 200, { ...store.adminData(), partnerApplications: store.listPartnerApplications(), partnerCommissions: store.listPartnerCommissions(), partnerPayoutRequests: store.listPartnerPayoutRequests() });
+      return send(res, 200, { ...store.adminData(), partnerApplications: store.listPartnerApplications(), partnerCommissions: store.listPartnerCommissions(), partnerPayoutRequests: store.listPartnerPayoutRequests(), refunds:listRefunds() });
+    }
+    if(req.method==="POST" && url==="/api/admin/refunds/prepare") {
+      if(!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");
+      const b=await json<{paymentId?:unknown;amountKopecks?:unknown;reason?:unknown}>(req);
+      try{return send(res,200,prepareRefund(user,String(b.paymentId||""),Number(b.amountKopecks),String(b.reason||"")));}
+      catch(e){throw new HttpError(400,userMsg(e,"Не удалось подготовить возврат"));}
+    }
+    if(req.method==="POST" && url==="/api/admin/refunds/execute") {
+      if(!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");
+      const b=await json<{id?:unknown;confirmed?:unknown}>(req);
+      try{return send(res,200,await executeRefund(user,Number(b.id),b.confirmed===true));}
+      catch(e){throw new HttpError(400,userMsg(e,"Не удалось подтвердить возврат"));}
+    }
+    if(req.method==="POST" && url==="/api/admin/refunds/sync") {
+      if(!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");
+      const b=await json<{id?:unknown}>(req);
+      try{return send(res,200,await syncRefund(Number(b.id)));}
+      catch(e){throw new HttpError(400,userMsg(e,"Не удалось проверить возврат"));}
     }
     if (req.method === "GET" && url === "/api/admin/storage-integrity") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
@@ -803,7 +844,15 @@ const server = http.createServer(async (req, res) => {
       const b = await json<{ id?: unknown; status?: unknown }>(req);
       const status = b.status === "approved" || b.status === "rejected" ? b.status : "";
       const id = Number(b.id);
+      let verified: {date:string;active:boolean}|null=null;
+      if(status === "approved") {
+        const inn=store.applicationInn(id);
+        if(!inn) throw new HttpError(400,"Для допуска партнёра нужен ИНН плательщика НПД");
+        try { verified=await checkNpd(inn); } catch(e) { throw new HttpError(503,userMsg(e,"ФНС недоступна")); }
+        if(!verified.active) throw new HttpError(400,"ФНС не подтвердила действующий статус НПД");
+      }
       if (!status || !store.setPartnerApplicationStatus(id, status)) throw new HttpError(400, "Не удалось изменить статус заявки");
+      if(verified) store.recordNpdCheckForApplication(id,verified.date,true);
       const application = store.partnerApplication(id);
       const partnerUrl = application?.code ? `${siteUrl(req)}/partner` : null;
       const referralUrl = application?.code ? `${siteUrl(req)}/?ref=${encodeURIComponent(application.code)}` : null;
@@ -818,16 +867,34 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url === "/api/admin/partners/payout") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
-      const b = await json<{ id?:unknown; payoutRef?:unknown }>(req);
-      if (!store.markPartnerPaid(Number(b.id), String(b.payoutRef || ""))) throw new HttpError(400, "Начисление уже выплачено или не найдено");
-      return send(res, 200, { ok: true });
+      throw new HttpError(410,"Выплата проводится только по запросу после сверки, проверки НПД и получения банковского подтверждения");
     }
     if (req.method === "POST" && url === "/api/admin/partners/payout-request") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
-      const b = await json<{ id?: unknown; status?: unknown; payoutRef?: unknown; note?: unknown }>(req);
+      const b = await json<{ id?: unknown; status?: unknown; payoutRef?: unknown; note?: unknown; documentsRef?: unknown }>(req);
+      if(b.status==="approved") {
+        if(!store.approvePartnerPayoutRequest(Number(b.id),String(b.documentsRef||""))) throw new HttpError(400,"Для одобрения нужна ссылка на проверенные документы; запрос уже обработан либо не найден");
+        return send(res,200,{ok:true});
+      }
       const status = b.status === "paid" || b.status === "rejected" ? b.status : null;
+      if(status==="paid") {
+        const partnerId=store.partnerIdForPayout(Number(b.id));
+        const inn=partnerId && store.partnerInn(partnerId);
+        if(!partnerId||!inn) throw new HttpError(400,"Нет ИНН партнёра");
+        let verified;
+        try { verified=await checkNpd(inn); } catch(e) { throw new HttpError(503,userMsg(e,"ФНС недоступна")); }
+        store.recordNpdCheck(partnerId,verified.date,verified.active);
+        if(!verified.active) throw new HttpError(400,"Выплата невозможна: НПД не подтверждён ФНС");
+      }
       if (!status || !store.setPartnerPayoutRequestStatus(Number(b.id), status, String(b.payoutRef || ""), String(b.note || ""))) throw new HttpError(400, "Запрос уже обработан, не найден или требует идентификатор выплаты");
       return send(res, 200, { ok: true });
+    }
+    if(req.method==="POST" && url==="/api/admin/partners/receipt") {
+      if(!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");
+      const b=await json<{requestId?:unknown;receiptRef?:unknown}>(req);
+      const partnerId=store.partnerIdForPayout(Number(b.requestId));
+      if(!partnerId||!store.recordPartnerReceipt(partnerId,Number(b.requestId),String(b.receiptRef||""))) throw new HttpError(400,"Чек не принят или уже сохранён");
+      return send(res,200,{ok:true});
     }
     if (req.method === "POST" && url === "/api/analytics/event") {
       const b = await json<{ event?: unknown; utm?: unknown }>(req);
@@ -884,13 +951,13 @@ const server = http.createServer(async (req, res) => {
     /* Тарифы и оплата */
     if (req.method === "GET" && url === "/api/billing/status") {
       await syncPending(user.company_id);
-      return send(res, 200, { plan: planView(user.company_id), plans: PLANS, configured: billingConfigured(), payments: listPayments(user.company_id) });
+      return send(res, 200, { plan: planView(user.company_id), plans: PLANS, configured: billingConfigured(), legal: legalVersions(), payments: listPayments(user.company_id) });
     }
     if (req.method === "POST" && url === "/api/billing/checkout") {
       throttle("checkout:" + user.id, 20);
-      const b = await json<{ plan?: unknown }>(req);
+      const b = await json<{ plan?: unknown; acceptance?: {accepted?:unknown;offer?:unknown;tariff?:unknown;dpa?:unknown} }>(req);
       try {
-        const c = await createCheckout(user, String(b.plan || ""), `${siteUrl(req)}/app/?paid=1`);
+        const c = await createCheckout(user, String(b.plan || ""), `${siteUrl(req)}/app/?paid=1`, {accepted:b.acceptance?.accepted===true,offer:String(b.acceptance?.offer||""),tariff:String(b.acceptance?.tariff||""),dpa:String(b.acceptance?.dpa||"")});
         return send(res, 200, { url: c.url, paymentId: c.id });
       } catch (e) { throw new HttpError(400, userMsg(e, "Не удалось создать платёж. Попробуйте позже.")); }
     }
