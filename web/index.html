@@ -927,14 +927,14 @@ footer a:hover { color: var(--ash); }
   var exitDialog = $("exitOffer"), exitClose = $("exitOfferClose"), leadFormSubmitted = false;
   var exitIntentDesktop = window.matchMedia && matchMedia("(hover: hover) and (pointer: fine)").matches;
   var exitOfferSeen = false;
-  try { exitOfferSeen = sessionStorage.getItem("timecode_exit_offer_seen_v2") === "1"; } catch (e) {}
+  try { exitOfferSeen = sessionStorage.getItem("timecode_exit_offer_seen_v3") === "1"; } catch (e) {}
   if (exitIntentDesktop && !exitOfferSeen && exitDialog && typeof exitDialog.showModal === "function") {
     function showExitOffer(e) {
       if (exitOfferSeen || leadFormSubmitted || document.visibilityState === "hidden") return;
       if (e.relatedTarget || e.clientY > 24) return;
       if (document.activeElement && form.contains(document.activeElement)) return;
       exitOfferSeen = true;
-      try { sessionStorage.setItem("timecode_exit_offer_seen_v2", "1"); } catch (err) {}
+      try { sessionStorage.setItem("timecode_exit_offer_seen_v3", "1"); } catch (err) {}
       exitDialog.showModal();
     }
     window.addEventListener("mouseout", showExitOffer);
