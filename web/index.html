@@ -115,7 +115,11 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 84px; background: var(--void); }
+html { scroll-behavior: smooth; scroll-padding-top: 84px; background: var(--void); scrollbar-color: var(--ember) var(--void); scrollbar-width: thin; }
+html::-webkit-scrollbar { width: 12px; height: 12px; }
+html::-webkit-scrollbar-track { background: var(--void); }
+html::-webkit-scrollbar-thumb { background: var(--ember); border: 3px solid var(--void); border-radius: 999px; }
+html::-webkit-scrollbar-thumb:hover { background: var(--flash); }
 body { margin: 0; background: var(--void); color: var(--ash); font-family: var(--f); font-size: 17px; line-height: 1.65; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 a { color: inherit; }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -201,7 +205,10 @@ header.nav { position: sticky; top: 0; z-index: 40; background: rgba(11, 10, 9, 
 .wave i.on { background: var(--ash); }
 .wave i.loss { background: var(--ember); box-shadow: 0 0 12px 1px rgba(255, 106, 43, .7); }
 .flag { position: absolute; top: 0; transform: translateX(-50%); font-family: var(--m); font-size: 10.5px; font-weight: 700; color: var(--void); background: var(--ember); padding: 2px 7px; border-radius: 5px; pointer-events: none; }
-.pl-lines { max-height: 270px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 10px -8px 0; scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
+.pl-lines { max-height: 270px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 10px -8px 0; scrollbar-width: thin; scrollbar-color: var(--ember) transparent; }
+.pl-lines::-webkit-scrollbar { width: 8px; }
+.pl-lines::-webkit-scrollbar-track { background: transparent; }
+.pl-lines::-webkit-scrollbar-thumb { background: var(--ember); border: 2px solid transparent; border-radius: 999px; background-clip: padding-box; }
 .ln { display: grid; grid-template-columns: 36px 68px minmax(0, 1fr); gap: 6px; text-align: left; width: 100%; padding: 8px 10px; border-radius: 10px; border: 0; background: none; cursor: pointer; font-size: 14px; line-height: 1.45; color: var(--smoke); transition: background .2s, color .2s; }
 .ln:hover { background: rgba(255, 255, 255, .04); }
 .ln .t { font-family: var(--m); font-size: 11.5px; color: var(--smoke2); padding-top: 2px; }
