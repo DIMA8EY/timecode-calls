@@ -55,7 +55,75 @@
 <button class="btn main" type="submit">Отправить заявку</button>
 </form></section></main>
 <dialog class="partner-success" id="partnerSuccess" aria-labelledby="partnerSuccessTitle"><h2 id="partnerSuccessTitle">Заявка отправлена</h2><p>Мы получили вашу заявку и свяжемся с вами после проверки.</p><p id="partnerNotifyNote" hidden>Заявка сохранена, но письмо-уведомление владельцу не подтвердилось. Команда увидит заявку в кабинете.</p><button class="btn main" id="partnerSuccessClose" type="button">Понятно</button></dialog>
-<script>
-(function(){var f=document.getElementById('partnerForm'),m=document.getElementById('partnerMsg'),type=f.elements.partnerType,inn=f.elements.inn,company=f.elements.company,success=document.getElementById('partnerSuccess'),notifyNote=document.getElementById('partnerNotifyNote');function syncType(){var llc=type.value==='ООО';inn.maxLength=llc?10:12;inn.pattern=llc?'[0-9]{10}':'[0-9]{12}';inn.placeholder=llc?'10 цифр':'12 цифр';company.required=llc;company.closest('label').firstChild.nodeValue=llc?'Полное наименование ООО (обязательно)':'Название организации (если есть)';}type.addEventListener('change',syncType);syncType();f.elements.invitedByCode.value=new URLSearchParams(location.search).get('invite')||'';document.getElementById('partnerSuccessClose').addEventListener('click',function(){success.close()});f.addEventListener('submit',function(e){e.preventDefault();var b=f.querySelector('button'),d=new FormData(f);b.disabled=true;m.hidden=true;fetch('/api/partners/apply',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'moment'},body:JSON.stringify({name:d.get('name'),email:d.get('email'),telegram:d.get('telegram'),partnerType:d.get('partnerType'),inn:d.get('inn'),invitedByCode:d.get('invitedByCode'),company:d.get('company'),note:d.get('note'),agreement:d.get('agreement')==='on',agreementVersion:'6.0',consent:d.get('consent')==='on',consentVersion:'3.0'})}).then(function(r){return r.json().then(function(x){if(!r.ok)throw Error(x.error||'Не удалось отправить заявку');return x})}).then(function(x){f.reset();syncType();notifyNote.hidden=x.notified!==false;success.showModal()}).catch(function(x){m.hidden=false;m.className='partner-msg err';m.textContent=x.message}).then(function(){b.disabled=false})})();
-</script>
+<script>(function () {
+  var form = document.getElementById('partnerForm');
+  var message = document.getElementById('partnerMsg');
+  var type = form.elements.partnerType;
+  var inn = form.elements.inn;
+  var company = form.elements.company;
+  var success = document.getElementById('partnerSuccess');
+  var submitButton = form.querySelector('button[type="submit"]');
+  var originalButtonText = submitButton.textContent;
+
+  function syncType() {
+    var isLlc = type.value === 'ООО';
+    inn.maxLength = isLlc ? 10 : 12;
+    inn.pattern = isLlc ? '[0-9]{10}' : '[0-9]{12}';
+    inn.placeholder = isLlc ? '10 цифр' : '12 цифр';
+    company.required = isLlc;
+    company.closest('label').firstChild.nodeValue = isLlc
+      ? 'Полное наименование ООО (обязательно)'
+      : 'Название организации (если есть)';
+  }
+
+  type.addEventListener('change', syncType);
+  syncType();
+  form.elements.invitedByCode.value = new URLSearchParams(location.search).get('invite') || '';
+  document.getElementById('partnerSuccessClose').addEventListener('click', function () {
+    success.close();
+  });
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var data = new FormData(form);
+    submitButton.disabled = true;
+    submitButton.textContent = 'Отправляем…';
+    message.hidden = true;
+
+    fetch('/api/partners/apply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'moment' },
+      body: JSON.stringify({
+        name: data.get('name'),
+        email: data.get('email'),
+        telegram: data.get('telegram'),
+        partnerType: data.get('partnerType'),
+        inn: data.get('inn'),
+        invitedByCode: data.get('invitedByCode'),
+        company: data.get('company'),
+        note: data.get('note'),
+        agreement: data.get('agreement') === 'on',
+        agreementVersion: '6.0',
+        consent: data.get('consent') === 'on',
+        consentVersion: '3.0'
+      })
+    }).then(function (response) {
+      return response.json().then(function (result) {
+        if (!response.ok) throw new Error(result.error || 'Не удалось отправить заявку');
+        return result;
+      });
+    }).then(function () {
+      form.reset();
+      syncType();
+      success.showModal();
+    }).catch(function (error) {
+      message.hidden = false;
+      message.className = 'partner-msg err';
+      message.textContent = error.message || 'Не удалось отправить заявку. Попробуйте ещё раз.';
+    }).then(function () {
+      submitButton.disabled = false;
+      submitButton.textContent = originalButtonText;
+    });
+  });
+})();</script>
 </body></html>

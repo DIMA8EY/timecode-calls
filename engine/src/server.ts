@@ -635,8 +635,8 @@ const server = http.createServer(async (req, res) => {
       try { store.addPartnerApplication(d); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить заявку")); }
       const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
-      const notified = await notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
-      return send(res, 200, { ok: true, notified });
+      void notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
+      return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && url === "/api/partner/login") {
       throttle("partner-login:" + ip, 5);
