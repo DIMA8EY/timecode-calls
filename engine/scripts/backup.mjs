@@ -32,6 +32,7 @@ try {
   const check = new DatabaseSync(rawDb);
   const integrity = check.prepare("PRAGMA integrity_check").get();
   if (Object.values(integrity)[0] !== "ok") throw new Error("Проверка резервной базы не пройдена");
+  const databaseIntegrity = String(Object.values(integrity)[0]);
   const names = check.prepare("SELECT DISTINCT audio FROM calls WHERE audio IS NOT NULL").all().map((row) => row.audio);
   check.close();
 
@@ -63,7 +64,9 @@ try {
     fs.utimesSync(dest, stat.atime, stat.mtime);
     copied++;
   }
-  fs.writeFileSync(path.join(temp, "manifest.json"), JSON.stringify({ created: new Date().toISOString(), referenced: names.length, copied, linked, missingCount: missing.length, complete: missing.length===0 }, null, 2), { mode: 0o600 });
+  const audioComplete=missing.length===0;
+  fs.writeFileSync(path.join(temp, "manifest.json"), JSON.stringify({ created: new Date().toISOString(), databaseCopied: true, databaseIntegrity, referenced: names.length, copied, linked, missingCount: missing.length, audioComplete, complete: audioComplete }, null, 2), { mode: 0o600 });
+  console.log(`Резервирование БД: PASS (integrity=${databaseIntegrity}); аудио: ${audioComplete ? "PASS" : "PARTIAL"} (${names.length-missing.length}/${names.length})`);
   if (missing.length) {
     // Keep diagnostic value, but never let a partial snapshot replace or rotate a complete one.
     const incomplete=path.join(outDir,`incomplete-${day}-${Date.now()}`);

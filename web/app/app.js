@@ -2104,7 +2104,7 @@
 
     api("/api/billing/status").then(function (d) {
       box.innerHTML = "";
-      var plan = d.plan || {}, plans = d.plans || [], configured = !!d.configured, legal = d.legal;
+      var plan = d.plan || {}, plans = d.plans || [], configured = !!d.configured, checkoutEnabled = !!d.checkoutEnabled, legal = d.legal;
       var q = plan, used = q.limit - q.left;
 
       // текущий план
@@ -2122,21 +2122,21 @@
       var planMsg = h("div", { hidden: true });
       box.appendChild(planMsg);
       var legalCheck = null;
-      if (configured && legal && info.user && info.user.role === "owner") {
-        legalCheck = h("input", { type: "checkbox" });
+      if (legal && info.user && info.user.role === "owner") {
+        if (checkoutEnabled && configured) legalCheck = h("input", { type: "checkbox" });
         var terms = h("div", { class: "card p", style: "margin:12px 0" }, [
           h("p", {}, ["Перед оплатой ознакомьтесь с документами:"]),
           h("a", { href: legal.urls.offer, target: "_blank", rel: "noopener" }, ["Оферта"]), " · ",
           h("a", { href: legal.urls.tariff, target: "_blank", rel: "noopener" }, ["Тарифная спецификация"]), " · ",
           h("a", { href: legal.urls.dpa, target: "_blank", rel: "noopener" }, ["Поручение на обработку данных"]),
-          h("label", { style: "display:block;margin-top:12px" }, [legalCheck, " Принимаю указанные редакции оферты, тарифа и поручения от имени компании"])
+          checkoutEnabled && configured ? h("label", { style: "display:block;margin-top:12px" }, [legalCheck, " Принимаю указанные редакции оферты, тарифа и поручения от имени компании"]) : h("p", { class: "sub2", style: "margin:12px 0 0" }, ["Акцепт и оплата откроются после безопасной проверки платёжного сценария."])
         ]);
         box.appendChild(terms);
       }
       box.appendChild(h("div", { class: "plans" }, plans.map(function (p) {
         var isOwner = info.user && info.user.role === "owner";
         var btn = null;
-        if (isOwner && configured && legal) {
+        if (isOwner && configured && legal && checkoutEnabled) {
           btn = h("button", { class: "btn", type: "button", style: "margin-top:12px;width:100%" }, [p.id === (plan.id || "") ? "Продлить" : "Оплатить"]);
           btn.addEventListener("click", function () {
             if (!legalCheck || !legalCheck.checked) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = "Сначала примите оферту, тариф и поручение на обработку данных"; return; }
@@ -2146,8 +2146,9 @@
               location.href = r2.url;
             }).catch(function (e) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = e.message; btn.disabled = false; });
           });
-        } else if (isOwner && (!configured || !legal)) {
-          btn = h("p", { class: "sub2", style: "margin-top:10px;font-size:12px" }, [!configured ? "Для онлайн-оплаты нужен ЮKassa. Или напишите нам — выставим счёт." : "Оплата откроется после утверждения оферты и приложений."]);
+        } else if (isOwner) {
+          var checkoutNote = !configured ? "Для онлайн-оплаты нужен ЮKassa. Или напишите нам — выставим счёт." : !legal ? "Оплата откроется после публикации оферты и приложений." : "Онлайн-оплата временно закрыта до проверки безопасного платёжного сценария.";
+          btn = h("p", { class: "sub2", style: "margin-top:10px;font-size:12px" }, [checkoutNote]);
         }
         var feats = [p.minutes.toLocaleString("ru") + " минут/мес", "До " + p.managers + " менеджеров", "Тренажёр без ограничений", "Аналитика и рейтинг"];
         return h("div", { class: "plan" + (p.popular ? " hot" : "") }, [

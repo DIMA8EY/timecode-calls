@@ -24,6 +24,7 @@ describe("резервная копия записей", () => {
       execFileSync(process.execPath, [script], { env: { ...process.env, DATA_DIR: data, BACKUP_DIR: backups }, timeout: 30_000 });
       const day = new Date().toISOString().slice(0, 10);
       const snapshot = path.join(backups, `backup-${day}`);
+      expect(JSON.parse(fs.readFileSync(path.join(snapshot,"manifest.json"),"utf8"))).toMatchObject({databaseCopied:true,databaseIntegrity:"ok",audioComplete:true,complete:true,referenced:1,copied:1,missingCount:0});
       expect(fs.readFileSync(path.join(snapshot, "audio", "1.mp3"), "utf8")).toBe("sample audio");
       expect(fs.readFileSync(path.join(data, "audio", "1.mp3"), "utf8")).toBe("sample audio");
       const restored = path.join(root, "restored.db");
@@ -47,7 +48,7 @@ describe("резервная копия записей", () => {
       expect(fs.existsSync(stale)).toBe(false);
       const partial=fs.readdirSync(backups).find(name=>name.startsWith("incomplete-"));
       expect(partial).toBeTruthy();
-      expect(JSON.parse(fs.readFileSync(path.join(backups,partial!,"manifest.json"),"utf8"))).toMatchObject({complete:false,referenced:1,missingCount:1});
+      expect(JSON.parse(fs.readFileSync(path.join(backups,partial!,"manifest.json"),"utf8"))).toMatchObject({databaseCopied:true,databaseIntegrity:"ok",audioComplete:false,complete:false,referenced:1,missingCount:1});
       expect(fs.readdirSync(backups).some(name=>name.startsWith(".backup-")&&name.endsWith(".tmp"))).toBe(false);
     } finally { fs.rmSync(root,{recursive:true,force:true}); }
   });

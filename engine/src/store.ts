@@ -509,7 +509,7 @@ export function createCall(companyId: number, uploadedBy: number, managerId: num
     const required = Math.max(0, reservedSeconds);
     if (quotaSecondsLeft(companyId) <= 0 || (required > 0 && quotaSecondsLeft(companyId) < required)) throw new UserError(q.trial ? `Общего пробного лимита минут недостаточно для этого файла. Минуты расходуются и на звонки, и на тренажёр.` : "Оставшихся минут тарифа недостаточно для этого файла. Перейдите на старший тариф в разделе «Тарифы».");
     const r = db.prepare(
-      "INSERT INTO calls (company_id, manager_id, uploaded_by, filename, created, status, duration, crm_source, crm_manager_id, external_id) VALUES (?, ?, ?, ?, ?, 'processing', ?, ?, ?, ?)"
+      "INSERT INTO calls (company_id, manager_id, uploaded_by, filename, created, status, duration, crm_source, crm_manager_id, external_id, retention_legacy_hold) VALUES (?, ?, ?, ?, ?, 'processing', ?, ?, ?, ?, 0)"
     ).run(companyId, managerId, uploadedBy, filename, now(), reservedSeconds || null, crm?.source ?? null, crm?.employeeId || null, crm?.callId ?? null);
     db.exec("COMMIT");
     return Number(r.lastInsertRowid);
@@ -766,6 +766,31 @@ for (const ddl of [
 export const audioDir = path.join(dir, "audio");
 fs.mkdirSync(audioDir, { recursive: true });
 export const audioFile = (name: string) => path.join(audioDir, path.basename(name));
+/** Persist the original upload before queuing any slow or fallible processing. */
+export function persistAudio(id: number, source: string, extension: string): string {
+  if (!/^\.[a-z0-9]{1,8}$/i.test(extension)) throw new Error("Некорректный формат аудио");
+  const name = `${id}${extension.toLowerCase()}`;
+  const target = audioFile(name);
+  const pending = audioFile(`.${id}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`);
+  try {
+    fs.copyFileSync(source, pending, fs.constants.COPYFILE_EXCL);
+    const stat = fs.statSync(pending);
+    if (!stat.isFile() || stat.size === 0) throw new Error("Пустая аудиозапись не сохранена");
+    fs.chmodSync(pending, 0o600);
+    const fd = fs.openSync(pending, "r+");
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(pending, target);
+    try {
+      const dirFd = fs.openSync(audioDir, "r");
+      try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+    } catch { /* Some filesystems do not support syncing directory handles. */ }
+    setAudio(id, name);
+    return target;
+  } catch (error) {
+    fs.rmSync(pending, { force: true });
+    throw error;
+  }
+}
 type DeletionTombstone={version:1;entity:"call"|"training";entityId:number;companyId:number;created:number;scope:"all"|"audio"|"transcript"|"analysis"|"result";at:number};
 const deletionLedger=path.resolve(process.env.DELETION_LEDGER_PATH||path.join(dir,"deletion-ledger.jsonl"));
 function appendDeletionTombstone(t:DeletionTombstone) {
@@ -804,7 +829,18 @@ function audioAvailable(name: string | null): boolean {
   if (!name) return false;
   try { return fs.statSync(audioFile(name)).isFile(); } catch { return false; }
 }
-export function setAudio(id: number, name: string) { db.prepare("UPDATE calls SET audio = ?, audio_created_at = ? WHERE id = ?").run(name, now(), id); }
+export function setAudio(id: number, name: string) {
+  const safeName = path.basename(name);
+  if (safeName !== name) throw new Error("Некорректное имя аудиозаписи");
+  const stored = fs.statSync(audioFile(safeName));
+  if (!stored.isFile() || stored.size === 0) throw new Error("Аудиофайл не сохранён полностью");
+  const at=now();
+  const changed=db.prepare("UPDATE calls SET audio = ?, audio_created_at = ? WHERE id = ?").run(safeName,at,id).changes;
+  if(changed) {
+    const owner=db.prepare("SELECT company_id,uploaded_by FROM calls WHERE id=?").get(id) as {company_id:number;uploaded_by:number}|undefined;
+    if(owner) logDataAccess(owner.company_id,owner.uploaded_by,"call",id,"audio_upload_saved","ok");
+  }
+}
 export function audioOf(user: User, id: number): { file: string; name: string; filename: string } | null {
   const row = db.prepare("SELECT audio, manager_id, filename FROM calls WHERE id = ? AND company_id = ?").get(id, user.company_id) as
     { audio: string | null; manager_id: number | null; filename: string } | undefined;

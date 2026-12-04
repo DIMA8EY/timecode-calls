@@ -200,12 +200,14 @@ describe("загрузка звонка", () => {
     expect(row).toBeTruthy();
     expect(row.status).toBe("error");
     expect(row.error).toBe("Не удалось обработать запись. Попробуйте загрузить её ещё раз.");
+    expect(row.audio).toBeTruthy();
+    expect(fs.existsSync(store.audioFile(row.audio))).toBe(true);
     expect(JSON.stringify(row)).not.toMatch(/YANDEX|ANTHROPIC|ENOENT|SQLITE/i);
     // временные файлы очищаются после разбора (ждём, пока закончатся и остальные задания очереди)
     const fresh = () => leftovers().filter((f) => !before.has(f));
     for (let i = 0; i < 40 && fresh().length; i++) await new Promise((ok) => setTimeout(ok, 100));
     expect(fresh()).toEqual([]);
-  });
+  }, 15000);
   it("неизвестный формат (xyz), отклоняется до загрузки с понятным текстом", async () => {
     const u = await signup("amr@h.ru");
     const saved = [process.env.YANDEX_STT_KEY, process.env.YANDEX_FOLDER_ID];
@@ -282,8 +284,22 @@ describe("статика", () => {
     const terms = await call("GET", "/partner-terms");
     expect(terms.status).toBe(200);
     expect(terms.text).toContain("Платёж, которым достигнут порог, начисляется по прежней ставке");
-    expect(terms.text).toContain("Редакция 5.0");
+    expect(terms.text).toContain("Редакция 6.0");
     expect((await call("GET", "/net-takoy-stranicy")).status).toBe(404);
+  });
+  it("публикует три клиентских документа с общей датированной версией", async () => {
+    const docs: Array<[string,string]> = [["/service-agreement","Публичная оферта Timecode Calls"],["/tariff-specification","Спецификация тарифов Timecode Calls"],["/data-processing-agreement","поручение на обработку персональных данных"]];
+    for (const [url, title] of docs) {
+      const page=await call("GET",url);
+      expect(page.status).toBe(200);
+      expect(page.text).toContain('name="legal-version" content="2026-12-04"');
+      expect(page.text.toLowerCase()).toContain(title.toLowerCase());
+      expect(page.text).not.toContain("{{");
+    }
+    const home=await call("GET","/");
+    expect(home.text).toContain('href="/service-agreement"');
+    expect(home.text).toContain('href="/tariff-specification"');
+    expect(home.text).toContain('href="/data-processing-agreement"');
   });
   it("партнёрская заявка требует актуальные условия и отдельное согласие", async () => {
     const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Самозанятый (НПД)", inn:"500100732259", company: "", note: "", agreement: true, agreementVersion: "6.0", consent: true, consentVersion: "3.0" };

@@ -1,13 +1,31 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import * as store from "./store.js";
 import { planById } from "./plans.js";
 import { UserError } from "./errors.js";
 import { fetchRetry } from "./retry.js";
 import type { User } from "./store.js";
 
+// Load only non-secret legal publication settings and the fail-closed checkout switch.
+// Production keeps provider credentials in its process environment; they are never read from here.
+const legalConfigKeys = new Set(["LEGAL_OFFER_VERSION","LEGAL_TARIFF_VERSION","LEGAL_DPA_VERSION","LEGAL_OFFER_URL","LEGAL_TARIFF_URL","LEGAL_DPA_URL","CHECKOUT_ENABLED"]);
+try {
+  const envFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.env");
+  for (const line of fs.readFileSync(envFile, "utf8").split(/\r?\n/)) {
+    const match = /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (!match || !legalConfigKeys.has(match[1]!)) continue;
+    const value = match[2]!.replace(/^(['"])(.*)\1$/, "$2");
+    process.env[match[1]!] = value;
+  }
+} catch { /* Missing optional config keeps checkout fail-closed. */ }
+
 /* Оплата через ЮKassa. Ключи в engine/.env: YOOKASSA_SHOP_ID и YOOKASSA_SECRET_KEY. Без них оплата выключена, тарифы включает админ вручную. */
 const API = () => (process.env.YOOKASSA_API || "https://api.yookassa.ru/v3").replace(/\/+$/, "");
 export const billingConfigured = () => !!(process.env.YOOKASSA_SHOP_ID && process.env.YOOKASSA_SECRET_KEY);
+/** Fail-closed switch: new customer checkouts stay closed until safe payment testing is approved. */
+export const checkoutEnabled = () => process.env.CHECKOUT_ENABLED === "1" && billingConfigured();
 export const legalVersions = () => {
   const offer=process.env.LEGAL_OFFER_VERSION,tariff=process.env.LEGAL_TARIFF_VERSION,dpa=process.env.LEGAL_DPA_VERSION;
   if(!offer||!tariff||!dpa||!process.env.LEGAL_OFFER_URL||!process.env.LEGAL_TARIFF_URL||!process.env.LEGAL_DPA_URL) return null;
@@ -42,6 +60,7 @@ export function planView(companyId: number) {
 
 /** Создаёт платёж и возвращает ссылку на страницу оплаты. Цена берётся с сервера. */
 export async function createCheckout(user: User, planId: string, returnUrl: string, acceptance?:{accepted:boolean;offer:string;tariff:string;dpa:string}): Promise<{ id: string; url: string }> {
+  if (process.env.CHECKOUT_ENABLED !== "1") throw new UserError("Онлайн-оплата временно закрыта до проверки безопасного платёжного сценария");
   if (!billingConfigured()) throw new UserError("Онлайн-оплата пока не подключена. Напишите нам, выставим счёт.");
   if (user.role !== "owner") throw new UserError("Оплачивает тариф владелец компании");
   const plan = planById(planId);

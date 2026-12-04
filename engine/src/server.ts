@@ -22,7 +22,7 @@ import { classifyOutcome } from "./outcome.js";
 import * as blog from "./blog.js";
 import { buildCompanyExport, cleanupStaleExports } from "./data-export.js";
 import type { Transcript } from "./types.js";
-import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, legalVersions, listPayments, pendingPayment, prepareRefund, executeRefund, syncRefund, listRefunds } from "./billing.js";
+import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, checkoutEnabled, legalVersions, listPayments, pendingPayment, prepareRefund, executeRefund, syncRefund, listRefunds } from "./billing.js";
 import * as integ from "./integrations.js";
 import * as crmConnectors from "./crm-connectors.js";
 import { PLANS } from "./plans.js";
@@ -200,6 +200,7 @@ async function acceptUpload(req: http.IncomingMessage, user: store.User, name: s
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moment-"));
   const file = path.join(dir, "call" + (path.extname(name).replace(/[^.\w]/g, "") || ".mp3"));
   let id: number;
+  let durableFile: string;
   try {
     if (!(await bodyToFile(req, file))) throw new HttpError(400, "Пустой файл");
     let duration = 0;
@@ -208,36 +209,30 @@ async function acceptUpload(req: http.IncomingMessage, user: store.User, name: s
     }
     try { id = store.createCall(user.company_id, user.id, managerId, name, duration, crm); }
     catch (e) { throw new HttpError(403, userMsg(e, "Не удалось загрузить")); }
+    try { durableFile = store.persistAudio(id, file, path.extname(file) || ".mp3"); }
+    catch {
+      store.failCall(id, "Не удалось надёжно сохранить аудиозапись. Загрузите её ещё раз.");
+      throw new HttpError(500, "Не удалось надёжно сохранить аудиозапись. Загрузите её ещё раз.");
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
     if (externalId && !crm) integ.setExternalId(id, externalId);
   } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
-  enqueue(() => processCall(id, file, name)).catch((e) => console.error("processCall", e));
+  enqueue(() => processCall(id, durableFile, name)).catch((e) => console.error("processCall", id, e));
   return id;
 }
 
 /** Обработка записи в фоне: пользователь не ждёт ответа запроса и может закрыть страницу. */
 async function processCall(id: number, srcFile: string, filename: string) {
-  const dir = path.dirname(srcFile);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moment-process-"));
   let file = srcFile;
   try {
-    let ext = path.extname(filename).replace(/[^.\w]/g, "") || ".mp3";
     // Перед SpeechKit приводим любую запись к mono mp3: его маркировка говорящих не принимает stereo.
     if (hasStt()) {
       file = path.join(dir, "converted.mp3");
       await toMp3(srcFile, file);
-      ext = ".mp3";
     }
-    // Запись хранится в каталоге данных и доступна в кабинете по правам роли.
-    const keep = `${id}${ext.toLowerCase()}`;
-    const saved = store.audioFile(keep);
-    const pending = store.audioFile(`.${keep}.${process.pid}.tmp`);
-    try {
-      fs.copyFileSync(file, pending);
-      if (fs.statSync(pending).size === 0) throw new UserError("Пустая аудиозапись не сохранена");
-      const handle = fs.openSync(pending, "r");
-      try { fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
-      fs.renameSync(pending, saved);
-    } finally { fs.rmSync(pending, { force: true }); }
-    store.setAudio(id, keep);
+    // The original upload is already in durable storage; conversion and analysis use only temporary files.
+    void filename;
     const tr = pickTranscriber();
     const t = await assignRoles(await tr.run(file));
     const transcriptCreatedAt = Date.now();
@@ -257,7 +252,7 @@ async function processCall(id: number, srcFile: string, filename: string) {
     console.error("processCall", id, e);
     try { store.failCall(id, e instanceof UserError ? e.message : "Не удалось обработать запись. Попробуйте загрузить её ещё раз."); } catch (e2) { console.error("failCall", e2); }
   } finally {
-    // Временную копию для распознавания удаляем: постоянная лежит в каталоге записей.
+    // Remove only processing artifacts. The original upload remains in durable storage.
     fs.rmSync(dir, { recursive: true, force: true });
     integ.notifyCall(id).catch((e) => console.error("notifyCall", e)); // уведомление CRM-вебхука
   }
@@ -442,6 +437,9 @@ const PUBLIC_PAGES = [
   { loc: "/consent", priority: "0.3", changefreq: "yearly" },
   { loc: "/partners", priority: "0.4", changefreq: "monthly" },
   { loc: "/partner-terms", priority: "0.2", changefreq: "yearly" },
+  { loc: "/service-agreement", priority: "0.2", changefreq: "yearly" },
+  { loc: "/tariff-specification", priority: "0.2", changefreq: "yearly" },
+  { loc: "/data-processing-agreement", priority: "0.2", changefreq: "yearly" },
 ];
 function robotsTxt(req: http.IncomingMessage): string {
   return [
@@ -492,7 +490,7 @@ const server = http.createServer(async (req, res) => {
       if (url.includes("/_")) { if (!serveStatic(req, res, WEB, "/404.html", 404)) send(res, 404, {}); return; }
       if (url === "/demo" || url === "/demo/") { if (serveStatic(req, res, DEMO, "/kabinet.html")) return; }
       else if (url === "/primer-otcheta") { if (serveStatic(req, res, DEMO, "/primer-otcheta.html")) return; }
-      else if (url === "/privacy" || url === "/consent" || url === "/partner-terms") { if (serveStatic(req, res, WEB, url + ".html")) return; }
+      else if (["/privacy", "/consent", "/partner-terms", "/service-agreement", "/tariff-specification", "/data-processing-agreement"].includes(url)) { if (serveStatic(req, res, WEB, url + ".html")) return; }
       else if (url === "/partners") { if (serveStatic(req, res, WEB, "/partners.html")) return; }
       else if (url === "/partner") { if (serveStatic(req, res, WEB, "/partner.html")) return; }
       else if (url === "/app") { res.writeHead(301, { Location: "/app/" }); res.end(); return; }
@@ -951,7 +949,7 @@ const server = http.createServer(async (req, res) => {
     /* Тарифы и оплата */
     if (req.method === "GET" && url === "/api/billing/status") {
       await syncPending(user.company_id);
-      return send(res, 200, { plan: planView(user.company_id), plans: PLANS, configured: billingConfigured(), legal: legalVersions(), payments: listPayments(user.company_id) });
+      return send(res, 200, { plan: planView(user.company_id), plans: PLANS, configured: billingConfigured(), checkoutEnabled: checkoutEnabled(), legal: legalVersions(), payments: listPayments(user.company_id) });
     }
     if (req.method === "POST" && url === "/api/billing/checkout") {
       throttle("checkout:" + user.id, 20);

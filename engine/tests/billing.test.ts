@@ -11,6 +11,7 @@ beforeAll(async () => {
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "moment-billing-"));
   process.env.YOOKASSA_SHOP_ID = "test-shop";
   process.env.YOOKASSA_SECRET_KEY = "test-secret";
+  process.env.CHECKOUT_ENABLED = "1";
   process.env.LEGAL_OFFER_VERSION = "test-offer";
   process.env.LEGAL_TARIFF_VERSION = "test-tariff";
   process.env.LEGAL_DPA_VERSION = "test-dpa";
@@ -20,9 +21,19 @@ beforeAll(async () => {
   store = await import("../src/store.js");
   billing = await import("../src/billing.js");
 });
-afterEach(() => { globalThis.fetch = oldFetch; vi.useRealTimers(); });
+afterEach(() => { globalThis.fetch = oldFetch; process.env.CHECKOUT_ENABLED = "1"; vi.useRealTimers(); });
 
 describe("платёж ЮKassa", () => {
+  it("не создаёт checkout, когда production gate закрыт", async () => {
+    const user=await store.registerCompany("Checkout locked","Тест","checkout-locked@test.ru","password123");
+    const before=Number((store.db.prepare("SELECT COUNT(*) AS n FROM payments").get() as {n:number}).n);
+    const fetchMock=vi.fn(); globalThis.fetch=fetchMock as unknown as typeof fetch;
+    process.env.CHECKOUT_ENABLED="0";
+    await expect(billing.createCheckout(user,"start","https://timecode.example/app/?paid=1",{accepted:true,offer:"test-offer",tariff:"test-tariff",dpa:"test-dpa"})).rejects.toThrow("закрыта до проверки");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(Number((store.db.prepare("SELECT COUNT(*) AS n FROM payments").get() as {n:number}).n)).toBe(before);
+  });
+
   it("сохраняет старые условия до отдельного акцепта версии 5.0 и журналирует переход", async()=>{
     store.addPartnerApplication({name:"Старый партнёр",email:"legacy-partner@test.ru",telegram:"@legacy",company:"",partnerType:"Самозанятый",inn:"500100732259",note:"",agreementVersion:"4.0",consentVersion:"2.0"});
     const application=store.db.prepare("SELECT id FROM partner_applications WHERE email='legacy-partner@test.ru'").get() as {id:number};
@@ -34,8 +45,8 @@ describe("платёж ЮKassa", () => {
     expect(store.recordPartnerCommission(company.company_id,"legacy-renewal",10000)).toBe(true);
     expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id='legacy-renewal'").get()).toEqual({rate:5});
     expect(store.acceptPartnerAgreementFor(partner.id,"4.0")).toBe(false);
-    expect(store.acceptPartnerAgreementFor(partner.id,"5.0")).toBe(true);
-    expect(store.db.prepare("SELECT COUNT(*) AS n FROM partner_agreement_acceptances WHERE partner_id=? AND version='5.0'").get(partner.id)).toEqual({n:1});
+    expect(store.acceptPartnerAgreementFor(partner.id,"6.0")).toBe(true);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM partner_agreement_acceptances WHERE partner_id=? AND version='6.0'").get(partner.id)).toEqual({n:1});
     expect(store.recordPartnerCommission(company.company_id,"legacy-after-accept",10000)).toBe(true);
     expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id='legacy-after-accept'").get()).toEqual({rate:20});
     expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id='legacy-renewal'").get()).toEqual({rate:5});

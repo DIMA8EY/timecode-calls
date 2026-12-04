@@ -20,6 +20,7 @@ describe("retention policy", () => {
     const audio = store.audioFile(`${id}.mp3`);
     fs.writeFileSync(audio, "synthetic only");
     store.setAudio(id, `${id}.mp3`);
+    expect(store.db.prepare("SELECT action,outcome FROM data_access_events WHERE object_id=? ORDER BY id DESC LIMIT 1").get(id)).toEqual({action:"audio_upload_saved",outcome:"ok"});
     store.finishCall(id, { duration: 10, score: 50, lossAt: null, rejected: 0, model: "test", mock: false, transcript: { lines: [] }, findings: [{ code: "E1" }] });
     const now = Date.now();
     store.db.prepare("UPDATE calls SET audio_created_at=?,transcript_created_at=?,findings_created_at=? WHERE id=?").run(now-91*86400000,now-366*86400000,now-366*86400000,id);
@@ -49,6 +50,23 @@ describe("retention policy", () => {
     const result = store.runRetentionSweep(Date.now());
     expect(result.audio).toBe(0);
     expect(fs.existsSync(store.audioFile("held.mp3"))).toBe(true);
+  });
+
+  it("keeps new audio and logs it until the approved 90-day deadline", () => {
+    const missingBefore=store.storageIntegrityInventory().missingReferences;
+    const id=store.createCall(company.company_id,company.id,company.id,"new-audio.mp3",5);
+    const source=path.join(dir,`source-${id}.mp3`);
+    fs.writeFileSync(source,"synthetic only");
+    const file=store.persistAudio(id,source,".mp3");
+    fs.rmSync(source);
+    expect(store.db.prepare("SELECT retention_legacy_hold FROM calls WHERE id=?").get(id)).toEqual({retention_legacy_hold:0});
+    const result=store.runRetentionSweep(Date.now()+89*86400000);
+    expect(result.audio).toBe(0);
+    expect(fs.existsSync(file)).toBe(true);
+    expect(store.storageIntegrityInventory().missingReferences).toBe(missingBefore);
+    const expired=store.runRetentionSweep(Date.now()+91*86400000);
+    expect(expired.audio).toBe(1);
+    expect(fs.existsSync(file)).toBe(false);
   });
 
   it("queues the 7-day, 24-hour and export-start notices once per owner and subscription expiry", () => {
