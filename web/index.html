@@ -396,8 +396,10 @@ form.lead textarea { min-height: 76px; resize: vertical; }
 .exit-offer-copy { margin: 0 0 26px; color: var(--smoke); font-size: 16px; line-height: 1.6; }
 .exit-offer .btn { width: 100%; min-height: 54px; background: var(--ember); color: var(--void); font-weight: 600; }
 .exit-offer .btn:hover { background: #ff8450; }
+.exit-offer .btn.exit-offer-cta-focus { outline: 3px solid var(--ash); outline-offset: 4px; box-shadow: 0 0 0 9px color-mix(in srgb, var(--ember) 28%, transparent); animation: exit-cta-pulse 1.15s ease-out 2; }
+@keyframes exit-cta-pulse { 50% { box-shadow: 0 0 0 13px color-mix(in srgb, var(--ember) 12%, transparent); } }
 .exit-offer-note { margin: 12px 0 0; color: var(--smoke2); font-size: 13px; text-align: center; }
-@media (prefers-reduced-motion: reduce) { .exit-offer[open] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .exit-offer[open], .exit-offer .btn.exit-offer-cta-focus { animation: none; } }
 .price-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:28px; }
 .price-card { border:1px solid var(--line2); border-radius:18px; padding:24px; background:var(--panel); }
 .price-card h3 { margin:0 0 12px; font-family:var(--serif); font-size:32px; font-weight:500; }
@@ -924,7 +926,7 @@ footer a:hover { color: var(--ash); }
   });
 
   /* ---------- exit-intent: один показ за сессию на desktop ---------- */
-  var exitDialog = $("exitOffer"), exitClose = $("exitOfferClose"), leadFormSubmitted = false;
+  var exitDialog = $("exitOffer"), exitClose = $("exitOfferClose"), exitCta = $("exitOfferCta"), leadFormSubmitted = false;
   var exitIntentDesktop = window.matchMedia && matchMedia("(hover: hover) and (pointer: fine)").matches;
   var exitOfferSeen = false;
   try { exitOfferSeen = sessionStorage.getItem("timecode_exit_offer_seen_v3") === "1"; } catch (e) {}
@@ -936,10 +938,12 @@ footer a:hover { color: var(--ash); }
       exitOfferSeen = true;
       try { sessionStorage.setItem("timecode_exit_offer_seen_v3", "1"); } catch (err) {}
       exitDialog.showModal();
+      if (exitCta) { exitCta.classList.add("exit-offer-cta-focus"); exitCta.focus({ preventScroll: true }); }
     }
     window.addEventListener("mouseout", showExitOffer);
     document.documentElement.addEventListener("mouseleave", showExitOffer);
     exitClose.addEventListener("click", function () { exitDialog.close(); });
+    exitDialog.addEventListener("close", function () { if (exitCta) exitCta.classList.remove("exit-offer-cta-focus"); });
     exitDialog.addEventListener("click", function (e) { if (e.target === exitDialog) exitDialog.close(); });
   }
 })();
