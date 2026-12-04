@@ -385,6 +385,19 @@ form.lead textarea { min-height: 76px; resize: vertical; }
 .fmsg.err { background: rgba(255, 106, 43, .14); color: #ffb08a; }
 .fmsg.ok { background: rgba(123, 214, 168, .14); color: var(--green); }
 .lead .btn { width: 100%; }
+.exit-offer { width: min(560px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); overflow: auto; padding: clamp(26px, 5vw, 44px); border: 1px solid var(--line2); border-radius: 24px; background: var(--panel); color: var(--ash); box-shadow: 0 24px 90px rgba(0, 0, 0, .55); }
+.exit-offer::backdrop { background: rgba(0, 0, 0, .78); backdrop-filter: blur(5px); }
+.exit-offer[open] { animation: exit-offer-in .22s ease-out both; }
+@keyframes exit-offer-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+.exit-offer-close { position: absolute; top: 12px; right: 14px; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line2); border-radius: 50%; background: transparent; color: var(--smoke); font-size: 24px; line-height: 1; cursor: pointer; }
+.exit-offer-close:hover { color: var(--ash); border-color: var(--ember); }
+.exit-offer-kicker { margin: 0 0 10px; color: var(--ember); font: 12px/1.4 var(--m); letter-spacing: .12em; text-transform: uppercase; }
+.exit-offer h2 { max-width: 440px; margin: 0 34px 14px 0; font: 500 clamp(32px, 6vw, 48px)/1.04 var(--serif); letter-spacing: -.02em; }
+.exit-offer-copy { margin: 0 0 26px; color: var(--smoke); font-size: 16px; line-height: 1.6; }
+.exit-offer .btn { width: 100%; min-height: 54px; background: var(--ember); color: var(--void); font-weight: 600; }
+.exit-offer .btn:hover { background: #ff8450; }
+.exit-offer-note { margin: 12px 0 0; color: var(--smoke2); font-size: 13px; text-align: center; }
+@media (prefers-reduced-motion: reduce) { .exit-offer[open] { animation: none; } }
 .price-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:28px; }
 .price-card { border:1px solid var(--line2); border-radius:18px; padding:24px; background:var(--panel); }
 .price-card h3 { margin:0 0 12px; font-family:var(--serif); font-size:32px; font-weight:500; }
@@ -744,6 +757,15 @@ footer a:hover { color: var(--ash); }
   </div>
 </footer>
 
+<dialog class="exit-offer" id="exitOffer" aria-labelledby="exitOfferTitle" aria-describedby="exitOfferCopy">
+  <button class="exit-offer-close" id="exitOfferClose" type="button" aria-label="Закрыть окно">×</button>
+  <p class="exit-offer-kicker">Пробный доступ</p>
+  <h2 id="exitOfferTitle">Уже уходите? Попробуйте Таймкод бесплатно</h2>
+  <p class="exit-offer-copy" id="exitOfferCopy">100 минут анализа звонков и тренажёра — чтобы увидеть, что система найдёт в разговорах вашей команды.</p>
+  <a class="btn" id="exitOfferCta" href="/app/#register">Получить 100 минут</a>
+  <p class="exit-offer-note">Для начала достаточно зарегистрировать компанию.</p>
+</dialog>
+
 <script>
 (function () {
   "use strict";
@@ -896,10 +918,32 @@ footer a:hover { color: var(--ash); }
       method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "moment" },
       body: JSON.stringify({ name: f.name.value, contact: f.contact.value, company: f.company.value, teamSize: f.teamSize.value, note: f.note.value, consent: true, consentVersion: "3.0", referralCode: (function(){try{var u=JSON.parse(localStorage.getItem("timecode_utm")||"{}");return u.ref||u.referral||""}catch(e){return ""}})(), website: f.website.value })
     }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "Не удалось отправить"); return d; }); })
-      .then(function () { form.reset(); say("ok", "Заявка принята. Мы свяжемся с вами по указанному контакту."); })
+      .then(function () { leadFormSubmitted = true; form.reset(); say("ok", "Заявка принята. Мы свяжемся с вами по указанному контакту."); })
       .catch(function (err) { say("err", err.message + ". Попробуйте ещё раз."); })
       .then(function () { btn.disabled = false; });
   });
+
+  /* ---------- exit-intent: один показ за сессию только с мышью ---------- */
+  var exitDialog = $("exitOffer"), exitClose = $("exitOfferClose"), leadFormSubmitted = false;
+  var exitIntentDesktop = window.matchMedia && matchMedia("(hover: hover) and (pointer: fine)").matches;
+  var exitOfferSeen = false, exitOfferReady = false;
+  try { exitOfferSeen = sessionStorage.getItem("timecode_exit_offer_seen") === "1"; } catch (e) {}
+  if (exitIntentDesktop && !exitOfferSeen && exitDialog && typeof exitDialog.showModal === "function") {
+    window.setTimeout(function () { exitOfferReady = true; }, 8000);
+    function showExitOffer(e) {
+      if (!exitOfferReady || exitOfferSeen || leadFormSubmitted || document.visibilityState === "hidden") return;
+      if (e.relatedTarget || e.clientY > 0) return;
+      if (document.activeElement && form.contains(document.activeElement)) return;
+      var demoRect = demo && demo.getBoundingClientRect();
+      if (demoRect && demoRect.top < window.innerHeight && demoRect.bottom > 0) return;
+      exitOfferSeen = true;
+      try { sessionStorage.setItem("timecode_exit_offer_seen", "1"); } catch (err) {}
+      exitDialog.showModal();
+    }
+    window.addEventListener("mouseout", showExitOffer);
+    exitClose.addEventListener("click", function () { exitDialog.close(); });
+    exitDialog.addEventListener("click", function (e) { if (e.target === exitDialog) exitDialog.close(); });
+  }
 })();
 </script>
 </body>
