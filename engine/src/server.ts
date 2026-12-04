@@ -354,8 +354,8 @@ function notifyRegistration(company: string, name: string, email: string) {
 }
 async function notifyOwner(subject: string, body: string) {
   const to = operator().email || "dimasu2008@mail.ru";
-  try { await sendMail(to, subject, body); }
-  catch (e) { console.error("owner notification mail error:", e instanceof Error ? e.message : e); }
+  try { return await sendMail(to, subject, body); }
+  catch (e) { console.error("owner notification mail error:", e instanceof Error ? e.message : e); return false; }
 }
 const noticeCopy = (kind: "7d"|"24h"|"export_started", until: number, exportUntil: number) => {
   const date = (n:number) => new Date(n).toLocaleString("ru-RU",{timeZone:"Europe/Moscow",day:"numeric",month:"long",year:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -632,18 +632,11 @@ const server = http.createServer(async (req, res) => {
       if (b.agreement !== true || b.agreementVersion !== "6.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
       if (b.consent !== true || b.consentVersion !== "3.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
       const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), inn:String(b.inn || ""), invitedByCode:String(b.invitedByCode || ""), agreementVersion: String(b.agreementVersion || ""), consentVersion: String(b.consentVersion || "") };
-      let verifiedNpd:{date:string;active:boolean}|null=null;
-      if(store.partnerRequiresNpd(d.partnerType)) {
-        try { verifiedNpd=await checkNpd(d.inn); } catch(e) { throw new HttpError(400,userMsg(e,"Не удалось подтвердить НПД")); }
-        if(!verifiedNpd.active) throw new HttpError(400,"ФНС не подтвердила действующий статус НПД");
-      }
       try { store.addPartnerApplication(d); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить заявку")); }
-      const appId=(store.db.prepare("SELECT id FROM partner_applications WHERE lower(email)=lower(?) ORDER BY id DESC LIMIT 1").get(d.email) as {id:number}|undefined)?.id;
-      if(appId && verifiedNpd) store.db.prepare("INSERT INTO partner_npd_checks(application_id,checked_at,request_date,status,source) VALUES(?,?,?,1,'FNS API application')").run(appId,Date.now(),verifiedNpd.date);
       const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
-      void notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
-      return send(res, 200, { ok: true });
+      const notified = await notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
+      return send(res, 200, { ok: true, notified });
     }
     if (req.method === "POST" && url === "/api/partner/login") {
       throttle("partner-login:" + ip, 5);
