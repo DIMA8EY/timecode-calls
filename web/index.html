@@ -923,24 +923,22 @@ footer a:hover { color: var(--ash); }
       .then(function () { btn.disabled = false; });
   });
 
-  /* ---------- exit-intent: один показ за сессию только с мышью ---------- */
+  /* ---------- exit-intent: один показ за сессию на desktop ---------- */
   var exitDialog = $("exitOffer"), exitClose = $("exitOfferClose"), leadFormSubmitted = false;
   var exitIntentDesktop = window.matchMedia && matchMedia("(hover: hover) and (pointer: fine)").matches;
-  var exitOfferSeen = false, exitOfferReady = false;
-  try { exitOfferSeen = sessionStorage.getItem("timecode_exit_offer_seen") === "1"; } catch (e) {}
+  var exitOfferSeen = false;
+  try { exitOfferSeen = sessionStorage.getItem("timecode_exit_offer_seen_v2") === "1"; } catch (e) {}
   if (exitIntentDesktop && !exitOfferSeen && exitDialog && typeof exitDialog.showModal === "function") {
-    window.setTimeout(function () { exitOfferReady = true; }, 8000);
     function showExitOffer(e) {
-      if (!exitOfferReady || exitOfferSeen || leadFormSubmitted || document.visibilityState === "hidden") return;
-      if (e.relatedTarget || e.clientY > 0) return;
+      if (exitOfferSeen || leadFormSubmitted || document.visibilityState === "hidden") return;
+      if (e.relatedTarget || e.clientY > 24) return;
       if (document.activeElement && form.contains(document.activeElement)) return;
-      var demoRect = demo && demo.getBoundingClientRect();
-      if (demoRect && demoRect.top < window.innerHeight && demoRect.bottom > 0) return;
       exitOfferSeen = true;
-      try { sessionStorage.setItem("timecode_exit_offer_seen", "1"); } catch (err) {}
+      try { sessionStorage.setItem("timecode_exit_offer_seen_v2", "1"); } catch (err) {}
       exitDialog.showModal();
     }
     window.addEventListener("mouseout", showExitOffer);
+    document.documentElement.addEventListener("mouseleave", showExitOffer);
     exitClose.addEventListener("click", function () { exitDialog.close(); });
     exitDialog.addEventListener("click", function (e) { if (e.target === exitDialog) exitDialog.close(); });
   }
