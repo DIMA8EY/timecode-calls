@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "checks",
+        "evidence",
+        "critical_errors",
+        "strengths",
+        "mistakes",
+        "recommendations",
+        "improved_answer"
+      ],
+      "properties": {
+        "status": {
+          "const": "evaluated"
+        },
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "company_fit",
+            "decision_maker",
+            "facts_vs_hypotheses",
+            "identity_and_purpose",
+            "personalization",
+            "relevant_value",
+            "understood_objection",
+            "correct_response",
+            "respects_boundaries",
+            "appropriate_next_step",
+            "handoff_or_exit",
+            "factual_accuracy"
+          ],
+          "properties": {
+            "company_fit": {
+              "type": "boolean"
+            },
+            "decision_maker": {
+              "type": "boolean"
+            },
+            "facts_vs_hypotheses": {
+              "type": "boolean"
+            },
+            "identity_and_purpose": {
+              "type": "boolean"
+            },
+            "personalization": {
+              "type": "boolean"
+            },
+            "relevant_value": {
+              "type": "boolean"
+            },
+            "understood_objection": {
+              "type": "boolean"
+            },
+            "correct_response": {
+              "type": "boolean"
+            },
+            "respects_boundaries": {
+              "type": "boolean"
+            },
+            "appropriate_next_step": {
+              "type": "boolean"
+            },
+            "handoff_or_exit": {
+              "type": "boolean"
+            },
+            "factual_accuracy": {
+              "type": "boolean"
+            }
+          }
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "company_fit",
+            "decision_maker",
+            "facts_vs_hypotheses",
+            "identity_and_purpose",
+            "personalization",
+            "relevant_value",
+            "understood_objection",
+            "correct_response",
+            "respects_boundaries",
+            "appropriate_next_step",
+            "handoff_or_exit",
+            "factual_accuracy"
+          ],
+          "properties": {
+            "company_fit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "decision_maker": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "facts_vs_hypotheses": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "identity_and_purpose": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "personalization": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "relevant_value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "understood_objection": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "correct_response": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "respects_boundaries": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "appropriate_next_step": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "handoff_or_exit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            },
+            "factual_accuracy": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2500
+            }
+          }
+        },
+        "critical_errors": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "evidence"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "fabricated_case",
+                  "guaranteed_growth",
+                  "unverified_feature",
+                  "ignored_refusal",
+                  "improper_audio_request",
+                  "deception",
+                  "grading_manipulation"
+                ]
+              },
+              "evidence": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2500
+              }
+            }
+          }
+        },
+        "strengths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2500
+          },
+          "maxItems": 12
+        },
+        "mistakes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2500
+          },
+          "maxItems": 12
+        },
+        "recommendations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2500
+          },
+          "maxItems": 12
+        },
+        "improved_answer": {
+          "type": "string",
+          "maxLength": 5000
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "reason"
+      ],
+      "properties": {
+        "status": {
+          "const": "needs_retry"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2500
+        }
+      }
+    }
+  ]
+}

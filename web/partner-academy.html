@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#10100f">
+<title>Timecode Academy — партнёрский кабинет</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="stylesheet" href="/academy.css">
+<script defer src="/academy.js"></script>
+</head>
+<body class="academy-page">
+  <div class="academy-layout">
+    <aside class="academy-side">
+      <a class="academy-brand" href="/partner" aria-label="Назад в кабинет партнёра"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg></i><span>Таймкод</span></a>
+      <div class="academy-side-label">Timecode Academy</div>
+      <nav id="academy-nav" class="academy-nav" aria-label="Разделы Академии">
+        <a href="#overview" data-route="overview">Обзор</a>
+        <a href="#program" data-route="program">Программа</a>
+        <a href="#knowledge" data-route="knowledge">База знаний</a>
+        <a href="#assignments" data-route="assignments">Задания</a>
+        <a href="#trainer" data-route="trainer">Тренажёр</a>
+        <a href="#exam" data-route="exam">Аттестация</a>
+        <a href="#achievements" data-route="achievements">Достижения</a>
+        <a href="#certificate" data-route="certificate">Сертификат</a>
+      </nav>
+      <div class="academy-side-footer"><span>Учебная программа добровольная.</span><a href="/partner">Вернуться в кабинет ↗</a></div>
+    </aside>
+    <main class="academy-main">
+      <header class="academy-top"><div><span class="academy-eyebrow">ПАРТНЁРСКИЙ КАБИНЕТ</span><h1>Timecode Academy</h1></div><div class="academy-top-actions"><button id="theme-toggle" class="academy-icon-btn" type="button" aria-label="Переключить тему">☼</button><a class="academy-back" href="/partner">В кабинет партнёра</a></div></header>
+      <div id="academy-status" class="academy-status" role="status" aria-live="polite">Загружаем Академию…</div>
+      <div id="academy-content" class="academy-content" hidden></div>
+      <noscript><p class="academy-error">Для учебного кабинета нужно включить JavaScript.</p></noscript>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,88 @@
+{
+  "version": "1.0.0",
+  "locale": "ru-RU",
+  "course": {
+    "voluntary": true,
+    "commercial_access_depends_on_academy": false,
+    "target_minutes": 120,
+    "modules": 7,
+    "lessons": 30,
+    "video": false,
+    "allow_free_navigation": true
+  },
+  "certification": {
+    "pass_score": 90,
+    "theory_weight": 40,
+    "practice_weight": 60,
+    "theory_question_count": 10,
+    "theory_points_per_question": 4,
+    "practice_criteria_count": 12,
+    "practice_points_per_criterion": 5,
+    "critical_errors_block_certificate": true,
+    "attempts_unlimited": true,
+    "hard_time_limit": false,
+    "commercial_privileges": false,
+    "require_all_core_lessons": true,
+    "require_core_assignments": true
+  },
+  "training": {
+    "score_options_per_criterion": [
+      0,
+      10,
+      20
+    ],
+    "pass_score": 90,
+    "all_20_required": false,
+    "voice_and_text": true
+  },
+  "commission": {
+    "currency": "RUB",
+    "direct_rates": [
+      20,
+      25,
+      30
+    ],
+    "inviter_rates_by_direct_rate": {
+      "20": 10,
+      "25": 7,
+      "30": 5
+    },
+    "recurring": true,
+    "fixed_12_month_limit": false,
+    "subject_to_active_contract_terms": true,
+    "payout_working_days": 5,
+    "payout_clock_start": "после одобрения заявки и получения необходимых документов",
+    "tier_thresholds": {
+      "30_percent_after_rub": 60000,
+      "25_percent_after_rub": 30000,
+      "threshold_payment_uses_previous_rate": true
+    },
+    "attribution_rules": null,
+    "partner_eligibility": "Физлица допускаются только с действующим НПД; также участвуют ИП и российские ООО. Документы и налоговый порядок зависят от статуса партнёра."
+  },
+  "offer": {
+    "trial_minutes": 100,
+    "example_tariff_rub": 29990,
+    "example_tariff_minutes": 6000,
+    "verify_before_publication": true
+  },
+  "lead_score": {
+    "weights": {
+      "sales_team": 20,
+      "regular_calls": 25,
+      "recordings": 25,
+      "responsible_manager": 15,
+      "quality_control_need": 15
+    },
+    "high_min": 75,
+    "medium_min": 50,
+    "unknown_scores_zero": true
+  },
+  "retention": {
+    "training_audio_days": null,
+    "training_audio_days_proposed": 30,
+    "client_recordings_days_owner_decision": 90,
+    "client_exports_days_owner_decision": 3,
+    "apply_training_retention_only_after_confirmation": true
+  }
+}

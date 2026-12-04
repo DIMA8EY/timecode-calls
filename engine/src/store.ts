@@ -715,6 +715,66 @@ export const MIGRATIONS: string[][] = [
     "ALTER TABLE partner_payout_requests ADD COLUMN approved_at INTEGER",
     "ALTER TABLE partner_payout_requests ADD COLUMN documents_ref TEXT",
   ],
+  [ // 24: добровольная Timecode Academy, строго отдельно от коммерческих прав и финансов
+    `CREATE TABLE IF NOT EXISTS academy_partner_state(
+      partner_id INTEGER PRIMARY KEY REFERENCES partners(id) ON DELETE CASCADE,
+      consent_version TEXT, consent_at INTEGER,
+      content_version TEXT NOT NULL DEFAULT '1.0.0',
+      latest_lesson_id TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS academy_lessons(
+      partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+      lesson_id TEXT NOT NULL, completed_at INTEGER NOT NULL,
+      PRIMARY KEY(partner_id,lesson_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS academy_quiz_attempts(
+      id TEXT PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+      module_id TEXT NOT NULL, content_version TEXT NOT NULL,
+      question_snapshot_json TEXT NOT NULL, created INTEGER NOT NULL,
+      completed_at INTEGER, score INTEGER, passed INTEGER, result_json TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS academy_quiz_partner ON academy_quiz_attempts(partner_id,module_id,created)`,
+    `CREATE TABLE IF NOT EXISTS academy_assignment_attempts(
+      id INTEGER PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+      assignment_id TEXT NOT NULL, content_version TEXT NOT NULL, score REAL NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('passed','not_passed','needs_retry')),
+      critical_errors_json TEXT NOT NULL, criteria_json TEXT NOT NULL,
+      model TEXT NOT NULL, created INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS academy_assignment_latest ON academy_assignment_attempts(partner_id,assignment_id,created)`,
+    `CREATE TABLE IF NOT EXISTS academy_trainer_results(
+      id INTEGER PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+      scenario_id TEXT NOT NULL, content_version TEXT NOT NULL, score INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('passed','not_passed','needs_retry')),
+      critical_errors_json TEXT NOT NULL, criteria_json TEXT NOT NULL,
+      model TEXT NOT NULL, created INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS academy_trainer_latest ON academy_trainer_results(partner_id,scenario_id,created)`,
+    `CREATE TABLE IF NOT EXISTS academy_exam_attempts(
+      id TEXT PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+      content_version TEXT NOT NULL, question_snapshot_json TEXT NOT NULL, case_id TEXT NOT NULL,
+      created INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN ('started','needs_retry','evaluated')),
+      theory_score INTEGER, practice_score INTEGER, total_score INTEGER, passed INTEGER,
+      critical_errors_json TEXT NOT NULL DEFAULT '[]', result_json TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS academy_exam_partner ON academy_exam_attempts(partner_id,created)`,
+    `CREATE TABLE IF NOT EXISTS academy_certificates(
+      id TEXT PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+      exam_attempt_id TEXT NOT NULL UNIQUE REFERENCES academy_exam_attempts(id),
+      score INTEGER NOT NULL CHECK(score>=90 AND score<=100), content_version TEXT NOT NULL,
+      issued_at INTEGER NOT NULL, public_token TEXT UNIQUE, public_opt_in_at INTEGER, revoked_at INTEGER
+    )`,
+    `CREATE TABLE IF NOT EXISTS academy_achievements(
+      id INTEGER PRIMARY KEY, partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+      code TEXT NOT NULL, earned_at INTEGER NOT NULL, details_json TEXT NOT NULL DEFAULT '{}',
+      UNIQUE(partner_id,code)
+    )`,
+    `CREATE TABLE IF NOT EXISTS academy_events(
+      id INTEGER PRIMARY KEY, partner_id INTEGER REFERENCES partners(id) ON DELETE SET NULL,
+      event TEXT NOT NULL, created INTEGER NOT NULL, details_json TEXT NOT NULL DEFAULT '{}'
+    )`,
+    `CREATE INDEX IF NOT EXISTS academy_events_created ON academy_events(created,event)`,
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);

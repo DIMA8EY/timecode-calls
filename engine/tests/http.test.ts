@@ -118,6 +118,51 @@ describe("вход и CSRF", () => {
   });
 });
 
+describe("добровольная Timecode Academy в партнёрском кабинете", () => {
+  it("отдаёт полный учебный контент авторизованному партнёру и не блокирует коммерческий кабинет", async () => {
+    const stamp = Date.now(), email = `academy-http-${stamp}@example.test`;
+    const application = store.db.prepare(`INSERT INTO partner_applications
+      (created,name,email,telegram,company,partner_type,note,agreement_version,agreement_at,status)
+      VALUES(?,?,?,?,?,?,'','6.0',?,'active')`).run(stamp, "Партнёр Академии", email, "@academy_http", null, "ИП", stamp);
+    const applicationId = Number(application.lastInsertRowid);
+    const partnerRow = store.db.prepare("INSERT INTO partners(application_id,created,code,status) VALUES(?,?,?,'active')")
+      .run(applicationId, stamp, `academy-http-${stamp}`);
+    const partnerId = Number(partnerRow.lastInsertRowid);
+    const login = store.createPartnerLoginToken(email)!;
+    const session = store.consumePartnerLoginToken(login.token)!;
+    const cookie = `partner_sid=${session.token}`;
+
+    const page = await call("GET", "/partner/academy");
+    expect(page.status).toBe(200);
+    expect(page.text).toContain("Timecode Academy");
+    expect(page.text).toContain("academy.js");
+    expect((await call("GET", "/partner")).text).toContain("/partner/academy");
+    expect((await call("GET", "/api/partner/academy/overview")).status).toBe(401);
+
+    const content = await call("GET", "/api/partner/academy/content", { cookie });
+    expect(content.status).toBe(200);
+    expect(content.json.course.modules).toHaveLength(7);
+    expect(content.json.course.modules.reduce((n: number, m: any) => n + m.lessons.length, 0)).toBe(30);
+    expect(JSON.stringify(content.json.course)).not.toContain("correct_option_id");
+    expect(JSON.stringify(content.json.course)).not.toContain("correct_index");
+
+    const overview = await call("GET", "/api/partner/academy/overview", { cookie });
+    expect(overview.status).toBe(200);
+    expect(overview.json).toMatchObject({ voluntary: true, commercialAccessDependsOnAcademy: false });
+    const commercial = await call("GET", "/api/partner", { cookie });
+    expect(commercial.status).toBe(200);
+    expect(commercial.json.partner.id).toBe(partnerId);
+    expect(commercial.json.stats.available).toBe(0);
+
+    const lesson = await call("POST", "/api/partner/academy/lessons/m01l01/complete", { cookie, body: {} });
+    expect(lesson.status).toBe(200);
+    expect(lesson.json.completedLessonIds).toContain("m01l01");
+    const refreshedCommercial = await call("GET", "/api/partner", { cookie });
+    expect(refreshedCommercial.status).toBe(200);
+    expect(refreshedCommercial.json.stats.available).toBe(0);
+  });
+});
+
 describe("роли", () => {
   it("управленческий аудит доступен владельцу и РОПу, менеджеру запрещён", async () => {
     const owner = await signup("audit-http@h.ru");

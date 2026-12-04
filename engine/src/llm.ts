@@ -11,6 +11,11 @@ export function llmName(): "yandex" | null {
 
 /** Один вызов модели: тот же выбор провайдера, что и у разбора звонка. */
 export async function complete(system: string, messages: Msg[], temperature = 0.7, fast = false): Promise<string> {
+  return completeWithLimit(system, messages, temperature, fast, 400);
+}
+
+/** Изолированный лимит токенов для структурированных академических оценок; обычный анализ не меняется. */
+export async function completeWithLimit(system: string, messages: Msg[], temperature = 0.7, fast = false, maxTokens = 400): Promise<string> {
   const which = llmName();
   if (which === "yandex") {
     const key = (process.env.YANDEX_GPT_KEY || process.env.YANDEX_API_KEY)!;
@@ -21,7 +26,7 @@ export async function complete(system: string, messages: Msg[], temperature = 0.
       headers: { Authorization: `Api-Key ${key}`, "Content-Type": "application/json", "x-folder-id": folder },
       body: JSON.stringify({
         modelUri: `gpt://${folder}/${model}/latest`,
-        completionOptions: { stream: false, temperature, maxTokens: "400" },
+        completionOptions: { stream: false, temperature, maxTokens: String(Math.max(100, Math.min(8000, Math.trunc(maxTokens)))) },
         messages: [{ role: "system", text: system }, ...messages],
       }),
     }, { timeoutMs: 30000 });

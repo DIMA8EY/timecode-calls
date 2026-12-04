@@ -27,6 +27,9 @@ import * as integ from "./integrations.js";
 import * as crmConnectors from "./crm-connectors.js";
 import { PLANS } from "./plans.js";
 import { checkNpd } from "./npd.js";
+import * as academy from "./academy.js";
+import * as academyAssessment from "./academy-assessment.js";
+import * as academyCertificate from "./academy-certificate.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "../../web");
@@ -493,6 +496,8 @@ const server = http.createServer(async (req, res) => {
       else if (["/privacy", "/consent", "/partner-terms", "/service-agreement", "/tariff-specification", "/data-processing-agreement"].includes(url)) { if (serveStatic(req, res, WEB, url + ".html")) return; }
       else if (url === "/partners") { if (serveStatic(req, res, WEB, "/partners.html")) return; }
       else if (url === "/partner") { if (serveStatic(req, res, WEB, "/partner.html")) return; }
+      else if (url === "/partner/academy") { if (serveStatic(req, res, WEB, "/partner-academy.html")) return; }
+      else if (/^\/partner\/certificate\/[A-Za-z0-9_-]{40,60}$/.test(url)) { if (serveStatic(req, res, WEB, "/certificate-public.html")) return; }
       else if (url === "/app") { res.writeHead(301, { Location: "/app/" }); res.end(); return; }
       else if (url === "/index.html") { res.writeHead(301, { Location: "/" }); res.end(); return; }
       else if (!url.endsWith(".html") || url.startsWith("/app/")) {
@@ -679,6 +684,127 @@ const server = http.createServer(async (req, res) => {
       store.revokePartnerSession(cookie(req, "partner_sid"));
       return send(res, 200, { ok: true }, { "Set-Cookie": "partner_sid=; HttpOnly; SameSite=Lax; Path=/api/partner; Max-Age=0" + secure() });
     }
+    if (url === "/api/partner/academy" || url.startsWith("/api/partner/academy/")) {
+      const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
+      if (!partnerId) throw new HttpError(401, "Войдите в кабинет партнёра");
+      if (req.method === "GET" && url === "/api/partner/academy/overview") return send(res, 200, academy.academyOverview(partnerId));
+      if (req.method === "GET" && url === "/api/partner/academy/content") return send(res, 200, academy.academyContent());
+      if (req.method === "GET" && url === "/api/partner/academy/lesson") {
+        const lessonId = new URL(req.url || "", "http://x").searchParams.get("id") || "";
+        const result = academy.academyLessonContent(lessonId);
+        if (!result) throw new HttpError(404, "Урок не найден");
+        return send(res, 200, result);
+      }
+      const lessonComplete = url.match(/^\/api\/partner\/academy\/lessons\/([a-z0-9]+)\/complete$/);
+      if (req.method === "POST" && lessonComplete) {
+        const result = academy.completeLesson(partnerId, lessonComplete[1]!);
+        return send(res, 200, result);
+      }
+      if (req.method === "POST" && url === "/api/partner/academy/notice") {
+        const b = await json<{ version?: unknown; accepted?: unknown }>(req, 10000);
+        return send(res, 200, academy.acceptAcademyNotice(partnerId, b.version, b.accepted));
+      }
+      if (req.method === "POST" && url === "/api/partner/academy/interactive/answer") {
+        const b = await json<{ lessonId?: unknown; selectedIndex?: unknown }>(req, 10000);
+        return send(res, 200, academy.checkInlineQuiz(partnerId, String(b.lessonId || ""), b.selectedIndex));
+      }
+      if (req.method === "POST" && url === "/api/partner/academy/quiz/start") {
+        const b = await json<{ moduleId?: unknown }>(req, 10000);
+        return send(res, 200, academy.startStudyQuiz(partnerId, String(b.moduleId || "")));
+      }
+      const quizSubmit = url.match(/^\/api\/partner\/academy\/quiz\/([0-9a-f-]{36})\/submit$/i);
+      if (req.method === "POST" && quizSubmit) {
+        const b = await json<{ answers?: unknown }>(req, 50000);
+        return send(res, 200, academy.submitStudyQuiz(partnerId, quizSubmit[1]!, b.answers));
+      }
+      const quizResult = url.match(/^\/api\/partner\/academy\/quiz\/([a-z0-9]+)\/result$/i);
+      if (req.method === "GET" && quizResult) return send(res, 200, { result: academy.moduleQuizResult(partnerId, quizResult[1]!) });
+      if (req.method === "GET" && url === "/api/partner/academy/knowledge") return send(res, 200, { knowledge: academy.academyContent().knowledge });
+      const assignment = url.match(/^\/api\/partner\/academy\/assignments\/([a-z0-9]+)$/i);
+      if (req.method === "GET" && assignment) {
+        const data = academy.publicAssignment(assignment[1]!);
+        if (!data) throw new HttpError(404, "Задание не найдено");
+        return send(res, 200, { assignment: data });
+      }
+      const assignmentSubmit = url.match(/^\/api\/partner\/academy\/assignments\/([a-z0-9]+)\/submit$/i);
+      if (req.method === "POST" && assignmentSubmit) {
+        throttle("academy-ai:" + partnerId, 80);
+        const b = await json<{ answer?: unknown; sources?: unknown }>(req, 50000);
+        return send(res, 200, await academyAssessment.submitAssignment(partnerId, assignmentSubmit[1]!, b.answer, b.sources));
+      }
+      const assignmentResult = url.match(/^\/api\/partner\/academy\/assignments\/([a-z0-9]+)\/result$/i);
+      if (req.method === "GET" && assignmentResult) return send(res, 200, { attempts: academyAssessment.assignmentHistory(partnerId, assignmentResult[1]!) });
+      if (req.method === "GET" && url === "/api/partner/academy/trainer/capabilities") return send(res, 200, academyAssessment.trainerCapabilities());
+      if (req.method === "GET" && url === "/api/partner/academy/trainer/scenarios") {
+        const scenarioId = new URL(req.url || "", "http://x").searchParams.get("id") || undefined;
+        return send(res, 200, { scenarios: academy.publicTrainerScenarios(scenarioId) });
+      }
+      if (req.method === "GET" && url === "/api/partner/academy/trainer/results") {
+        const scenarioId = new URL(req.url || "", "http://x").searchParams.get("id") || undefined;
+        return send(res, 200, { results: academyAssessment.trainerResults(partnerId, scenarioId) });
+      }
+      if (req.method === "POST" && url === "/api/partner/academy/trainer/sessions") {
+        throttle("academy-ai:" + partnerId, 80);
+        const b = await json<{ scenarioId?: unknown; mode?: unknown }>(req, 10000);
+        return send(res, 200, await academyAssessment.startTrainerSession(partnerId, String(b.scenarioId || ""), b.mode));
+      }
+      if (req.method === "POST" && url === "/api/partner/academy/trainer/stt") {
+        throttle("academy-voice:" + partnerId, 30);
+        const wav = await body(req, 1500000);
+        return send(res, 200, await academyAssessment.transcribeTrainerAudio(partnerId, wav));
+      }
+      const trainerTurn = url.match(/^\/api\/partner\/academy\/trainer\/sessions\/([0-9a-f-]{36})\/turn$/i);
+      if (req.method === "POST" && trainerTurn) {
+        throttle("academy-ai:" + partnerId, 80);
+        const b = await json<{ text?: unknown }>(req, 10000);
+        return send(res, 200, await academyAssessment.trainerTurn(partnerId, trainerTurn[1]!, b.text));
+      }
+      const trainerFinish = url.match(/^\/api\/partner\/academy\/trainer\/sessions\/([0-9a-f-]{36})\/finish$/i);
+      if (req.method === "POST" && trainerFinish) {
+        throttle("academy-ai:" + partnerId, 80);
+        return send(res, 200, await academyAssessment.finishTrainerSession(partnerId, trainerFinish[1]!));
+      }
+      if (req.method === "POST" && url === "/api/partner/academy/calculator/commission") {
+        const b = await json<{ payments?: unknown; rate?: unknown }>(req, 10000);
+        return send(res, 200, academy.calculateCommission(b.payments, b.rate));
+      }
+      if (req.method === "GET" && url === "/api/partner/academy/calculator/examples") return send(res, 200, { examples: academy.calculatorExamples() });
+      if (req.method === "POST" && url === "/api/partner/academy/calculator/lead-score") {
+        const b = await json<{ signals?: unknown }>(req, 10000);
+        return send(res, 200, academy.calculateLeadScore(b.signals));
+      }
+      if (req.method === "POST" && url === "/api/partner/academy/exam/start") {
+        throttle("academy-exam:" + partnerId, 80);
+        return send(res, 200, academyAssessment.startExam(partnerId));
+      }
+      if (req.method === "GET" && url === "/api/partner/academy/exam/history") return send(res, 200, { attempts: academyAssessment.examHistory(partnerId) });
+      const examSubmit = url.match(/^\/api\/partner\/academy\/exam\/([0-9a-f-]{36})\/submit$/i);
+      if (req.method === "POST" && examSubmit) {
+        throttle("academy-exam:" + partnerId, 80);
+        const b = await json<{ theoryAnswers?: unknown; practice?: unknown }>(req, 30000);
+        return send(res, 200, await academyAssessment.submitExam(partnerId, examSubmit[1]!, b.theoryAnswers, b.practice));
+      }
+      if (req.method === "GET" && url === "/api/partner/academy/certificate") return send(res, 200, { certificate: academyCertificate.certificateForPartner(partnerId) });
+      if (req.method === "POST" && url === "/api/partner/academy/certificate/public") {
+        const b = await json<{ id?: unknown; visible?: unknown; consent?: unknown }>(req, 10000);
+        return send(res, 200, academyCertificate.setCertificatePublic(partnerId, String(b.id || ""), b.visible, b.consent));
+      }
+      if (req.method === "GET" && url === "/api/partner/academy/certificate.pdf") {
+        const origin = (process.env.SITE_URL || "https://timecode-calls.ru").replace(/\/$/, "");
+        const result = await academyCertificate.certificatePdf(partnerId, origin);
+        res.writeHead(200, { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="timecode-academy-${result.id}.pdf"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
+        res.end(result.bytes);
+        return;
+      }
+      throw new HttpError(404, "Раздел Академии не найден");
+    }
+    const publicCertificate = url.match(/^\/api\/academy\/certificates\/([A-Za-z0-9_-]{40,60})$/);
+    if (req.method === "GET" && publicCertificate) {
+      const certificate = academyCertificate.publicCertificate(publicCertificate[1]!);
+      if (!certificate) throw new HttpError(404, "Публичная проверка сертификата недоступна");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+      return send(res, 200, { certificate: { id: certificate.id, name: certificate.name, score: certificate.score, version: certificate.content_version, issuedAt: certificate.issued_at } });
+    }
     if (req.method === "POST" && url === "/api/partner/payout-request") {
       throttle("partner-payout:" + ip, 5);
       const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
@@ -698,6 +824,11 @@ const server = http.createServer(async (req, res) => {
     }
     if (!user) throw new HttpError(401, "Нужно войти");
     const canManage = user.role !== "mgr";
+
+    if (req.method === "GET" && url === "/api/admin/academy") {
+      if (!store.isAdmin(user)) throw new HttpError(403, "Недостаточно прав");
+      return send(res, 200, academy.academyAdminOverview());
+    }
 
     if (req.method === "POST" && url === "/api/auth/resend") {
       throttle("resend:" + user.id, 3);

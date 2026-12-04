@@ -71,6 +71,10 @@ body.partner-page { min-height:100%; background:var(--bg); }
       var partner = data.partner || {}, stats = data.stats || {};
       app.replaceChildren();
       app.appendChild(el("h2", "Здравствуйте, " + (partner.name || "партнёр")));
+      var academyBox=document.createElement("section"); academyBox.className="partner-payout";
+      academyBox.appendChild(el("h3","Добровольная Timecode Academy"));
+      academyBox.appendChild(el("p","Уроки, практические задания и тренажёр по привлечению B2B-клиентов. Обучение не ограничивает ссылки, начисления и выплаты."));
+      var academyLink=el("a","Открыть академию →"); academyLink.href="/partner/academy"; academyLink.className="btn ghost sm"; academyBox.appendChild(academyLink); app.appendChild(academyBox);
       if (partner.agreement_version !== "6.0") {
         var termsBox=document.createElement("section"); termsBox.className="partner-payout";
         termsBox.appendChild(el("h3","Новая редакция партнёрской программы"));
