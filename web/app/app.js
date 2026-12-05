@@ -58,7 +58,7 @@
     } catch (e) {}
     return out;
   }
-  function track(event) { if (window.ym) window.ym(113725045, "reachGoal", event); api("/api/analytics/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: event, utm: utmData() }) }).catch(function () {}); }
+  function track(event) { api("/api/analytics/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: event, utm: utmData() }) }).then(function (result) { if (result && result.recorded && window.ym) window.ym(113725045, "reachGoal", event); }).catch(function () {}); }
 
   /* ===================== вход и регистрация ===================== */
   function showAuth(mode, notice) {

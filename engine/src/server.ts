@@ -1029,8 +1029,8 @@ const server = http.createServer(async (req, res) => {
       const b = await json<{ event?: unknown; utm?: unknown }>(req);
       const event = typeof b.event === "string" ? b.event : "";
       const utm = b.utm && typeof b.utm === "object" ? b.utm as Record<string, unknown> : undefined;
-      store.recordAnalyticsEvent(user, event, utm);
-      return send(res, 200, { ok: true });
+      const recorded = store.recordAnalyticsEvent(user, event, utm);
+      return send(res, 200, { ok: true, recorded });
     }
     if (req.method === "GET" && url === "/api/admin/env") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
