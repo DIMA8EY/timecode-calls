@@ -329,7 +329,7 @@ describe("статика", () => {
     const terms = await call("GET", "/partner-terms");
     expect(terms.status).toBe(200);
     expect(terms.text).toContain("Платёж, которым достигнут порог, начисляется по прежней ставке");
-    expect(terms.text).toContain("Редакция 6.0");
+    expect(terms.text).toContain("Редакция 6.1");
     expect((await call("GET", "/net-takoy-stranicy")).status).toBe(404);
   });
   it("публикует три клиентских документа с общей датированной версией", async () => {
@@ -347,7 +347,7 @@ describe("статика", () => {
     expect(home.text).toContain('href="/data-processing-agreement"');
   });
   it("партнёрская заявка требует актуальные условия и отдельное согласие", async () => {
-    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Самозанятый (НПД)", inn:"500100732259", company: "", note: "", agreement: true, agreementVersion: "6.0", consent: true, consentVersion: "3.0" };
+    const payload = { name: "Партнёр", email: "partner-http@example.ru", telegram: "@partner_http", partnerType: "Самозанятый (НПД)", inn:"500100732259", company: "", note: "", agreement: true, agreementVersion: "6.1", consent: true, consentVersion: "3.0" };
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreement: false } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, agreementVersion: "3.0" } })).status).toBe(400);
     expect((await call("POST", "/api/partners/apply", { body: { ...payload, consent: false } })).status).toBe(400);
@@ -359,7 +359,7 @@ describe("статика", () => {
     expect((await call("POST", "/api/partners/apply", { body: payload })).status).toBe(200);
     globalThis.fetch=oldFetch;
     const saved = store.db.prepare("SELECT agreement_version, consent_version, agreement_at, consent_at, inn FROM partner_applications WHERE email = ?").get(payload.email) as any;
-    expect(saved).toMatchObject({ agreement_version: "6.0", consent_version: "3.0", inn: "500100732259" });
+    expect(saved).toMatchObject({ agreement_version: "6.1", consent_version: "3.0", inn: "500100732259" });
     expect(saved.agreement_at).toBeGreaterThan(0);
     expect(saved.consent_at).toBeGreaterThan(0);
   });
@@ -378,8 +378,8 @@ describe("статика", () => {
     expect(verified.cookie).toMatch(/^partner_sid=/);
     expect((await call("POST", "/api/partner/verify", { body: {token:issued.token} })).status).toBe(400);
     expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"6.0",accepted:false}})).status).toBe(400);
-    expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"6.0",accepted:true}})).status).toBe(200);
-    expect((await call("GET", "/api/partner", {cookie:verified.cookie})).json.partner.agreement_version).toBe("6.0");
+    expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"6.1",accepted:true}})).status).toBe(200);
+    expect((await call("GET", "/api/partner", {cookie:verified.cookie})).json.partner.agreement_version).toBe("6.1");
     const root = await call("GET","/");
     expect(root.text).toContain('!out.ref && !out.referral');
     const created = await call("POST","/api/auth/register",{body:{company:"Payout test",name:"Клиент",email:"payout-client@example.ru",password:"password123",consent:true,consentVersion:"3.0",dataBasisConfirmed:true,dataBasisVersion:"1.0",referralCode:partner.code}});

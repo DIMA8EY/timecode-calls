@@ -632,7 +632,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/api/partners/apply") {
       throttle("partner:" + ip);
       const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; company?: unknown; partnerType?: unknown; note?: unknown; inn?:unknown; invitedByCode?:unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
-      if (b.agreement !== true || b.agreementVersion !== "6.0") throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
+      if (b.agreement !== true || b.agreementVersion !== store.PARTNER_AGREEMENT_VERSION) throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
       if (b.consent !== true || b.consentVersion !== "3.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
       const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), inn:String(b.inn || ""), invitedByCode:String(b.invitedByCode || ""), agreementVersion: String(b.agreementVersion || ""), consentVersion: String(b.consentVersion || "") };
       try { store.addPartnerApplication(d); }
@@ -677,8 +677,8 @@ const server = http.createServer(async (req, res) => {
       const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
       if (!partnerId) throw new HttpError(401, "Войдите в кабинет партнёра");
       const b=await json<{version?:unknown;accepted?:unknown}>(req);
-      if(b.accepted!==true || b.version!=="6.0" || !store.acceptPartnerAgreementFor(partnerId,"6.0")) throw new HttpError(400,"Примите действующую редакцию условий");
-      return send(res,200,{ok:true,version:"6.0"});
+      if(b.accepted!==true || b.version!==store.PARTNER_AGREEMENT_VERSION || !store.acceptPartnerAgreementFor(partnerId,store.PARTNER_AGREEMENT_VERSION)) throw new HttpError(400,"Примите действующую редакцию условий");
+      return send(res,200,{ok:true,version:store.PARTNER_AGREEMENT_VERSION});
     }
     if (req.method === "POST" && url === "/api/partner/logout") {
       store.revokePartnerSession(cookie(req, "partner_sid"));

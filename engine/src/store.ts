@@ -15,6 +15,8 @@ export const AUDIT_VOLUME_LIMIT_SECONDS = 100 * 60;
 export const PARTNER_LOGIN_TTL_MS = 15 * 60 * 1000;
 export const PARTNER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const DATA_BASIS_ACK_VERSION = "1.0";
+export const PARTNER_AGREEMENT_VERSION = "6.1";
+export const PARTNER_TIER_THRESHOLDS = { silver: 20_000, gold: 60_000 } as const;
 
 const dir = path.resolve(process.env.DATA_DIR || "data");
 fs.mkdirSync(dir, { recursive: true });
@@ -1682,7 +1684,7 @@ export function setPartnerApplicationStatus(id: number, status: "approved" | "re
         do { code = crypto.randomBytes(5).toString("hex"); } while (db.prepare("SELECT 1 FROM partners WHERE code = ?").get(code));
         const parent = existing.invited_by_code ? db.prepare("SELECT id FROM partners WHERE code=? AND status='active'").get(existing.invited_by_code) as {id:number}|undefined : undefined;
         db.prepare("INSERT INTO partners (application_id,created,code,status,invited_by_partner_id) VALUES (?,?,?,'active',?)").run(id, now(), code, parent?.id ?? null);
-        if(existing.agreement_version==='5.0' || existing.agreement_version==='6.0') db.prepare("INSERT OR IGNORE INTO partner_agreement_acceptances(partner_id,version,accepted_at) VALUES((SELECT id FROM partners WHERE application_id=?),?,?)").run(id,existing.agreement_version,existing.agreement_at);
+        if(existing.agreement_version==='5.0' || existing.agreement_version==='6.0' || existing.agreement_version==='6.1') db.prepare("INSERT OR IGNORE INTO partner_agreement_acceptances(partner_id,version,accepted_at) VALUES((SELECT id FROM partners WHERE application_id=?),?,?)").run(id,existing.agreement_version,existing.agreement_at);
       }
     }
     if (status === "rejected") db.prepare("UPDATE partners SET status = 'disabled' WHERE application_id = ?").run(id);
@@ -1698,7 +1700,7 @@ export function recordPartnerCommission(companyId: number, paymentId: string, pa
   if (!ref || paymentAmount <= 0) return false;
   const child=db.prepare("SELECT p.status,a.agreement_version FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=?").get(ref.partner_id) as {status:string;agreement_version:string}|undefined;
   if(child?.status!=='active') return false;
-  const newTerms=child.agreement_version==='5.0' || child.agreement_version==='6.0';
+  const newTerms=child.agreement_version==='5.0' || child.agreement_version==='6.0' || child.agreement_version==='6.1';
   const companyPayments = db.prepare("SELECT COUNT(*) AS n, MIN(COALESCE(payments.paid_at,partner_commissions.created)) AS first_at FROM partner_commissions LEFT JOIN payments ON payments.id=partner_commissions.payment_id WHERE partner_commissions.company_id = ? AND partner_commissions.status <> 'reversed'").get(companyId) as { n:number; first_at:number|null };
   const renewal = Number(companyPayments.n) > 0;
   const firstPaymentAnniversary = companyPayments.first_at == null ? null : addUtcCalendarMonths(Number(companyPayments.first_at), 12);
@@ -1711,7 +1713,8 @@ export function recordPartnerCommission(companyId: number, paymentId: string, pa
   const salesBefore = Number((db.prepare("SELECT COALESCE(SUM(payment_amount),0) AS total FROM partner_commissions WHERE partner_id = ? AND status <> 'reversed'").get(ref.partner_id) as {total:number}).total);
   // Текущий платёж получает уровень, уже заработанный ДО этой оплаты.
   // Платёж, которым партнёр достигает порога, открывает повышенную ставку для следующих новых клиентов.
-  const rate = !newTerms && renewal ? 5 : salesBefore >= 60000 ? 30 : salesBefore >= 30000 ? 25 : 20;
+  const silverThreshold = child.agreement_version === PARTNER_AGREEMENT_VERSION ? PARTNER_TIER_THRESHOLDS.silver : 30000;
+  const rate = !newTerms && renewal ? 5 : salesBefore >= PARTNER_TIER_THRESHOLDS.gold ? 30 : salesBefore >= silverThreshold ? 25 : 20;
   const amount = Math.round(paymentAmount * rate / 100);
   const inserted=db.prepare("INSERT OR IGNORE INTO partner_commissions (partner_id,company_id,payment_id,payment_amount,rate,amount,created,status) VALUES (?,?,?,?,?,?,?,'available')")
     .run(ref.partner_id, companyId, paymentId, paymentAmount, rate, amount, now());
@@ -1719,7 +1722,7 @@ export function recordPartnerCommission(companyId: number, paymentId: string, pa
     const commissionId=Number(inserted.lastInsertRowid);
     db.prepare("INSERT INTO commission_events(kind,commission_id,payment_id,event,delta,created) VALUES('main',?,?,'accrual',?,?)").run(commissionId,paymentId,amount,now());
     const parent=db.prepare("SELECT invited_by_partner_id AS id FROM partners WHERE id=?").get(ref.partner_id) as {id:number|null}|undefined;
-    const parentActive=parent?.id ? db.prepare("SELECT p.id FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active' AND a.agreement_version IN ('5.0','6.0')").get(parent.id) as {id:number}|undefined : undefined;
+        const parentActive=parent?.id ? db.prepare("SELECT p.id FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active' AND a.agreement_version IN ('5.0','6.0','6.1')").get(parent.id) as {id:number}|undefined : undefined;
     if(newTerms && parentActive && parentActive.id!==ref.partner_id){
       const parentRate=rate===20?10:rate===25?7:5;
       const bonus=Math.round(paymentAmount*parentRate/100);
@@ -1807,13 +1810,14 @@ export function partnerDashboardFor(partnerId: number) {
   const adjustments=db.prepare("SELECT amount,created,status,kind,refund_id FROM partner_adjustments WHERE partner_id=? ORDER BY created DESC").all(p.id) as {amount:number;created:number;status:string;kind:string;refund_id:string}[];
   const payoutRequests = db.prepare("SELECT id,amount,created,status,approved_at,processed_at,payout_ref,note FROM partner_payout_requests WHERE partner_id=? ORDER BY created DESC LIMIT 20").all(p.id);
   const sales=rows.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.payment_amount,0);
-  const tierRate=sales>=60000?30:sales>=30000?25:20;
+  const silverThreshold=p.agreement_version===PARTNER_AGREEMENT_VERSION?PARTNER_TIER_THRESHOLDS.silver:30000;
+  const tierRate=sales>=PARTNER_TIER_THRESHOLDS.gold?30:sales>=silverThreshold?25:20;
   const pendingRequest=payoutRequests.find((r:any)=>r.status==='pending')||null;
   const all=[...rows,...subRows,...adjustments];
-  return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?30000:tierRate===25?60000:null, accrued:all.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:all.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:all.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:all.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, subCommissions:subRows, adjustments, payoutRequests, pendingPayoutRequest:pendingRequest };
+  return { partner:p, stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?silverThreshold:tierRate===25?PARTNER_TIER_THRESHOLDS.gold:null, accrued:all.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:all.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:all.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:all.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, subCommissions:subRows, adjustments, payoutRequests, pendingPayoutRequest:pendingRequest };
 }
 export function acceptPartnerAgreementFor(partnerId:number,version:string):boolean {
-  if(version!=='6.0') return false;
+  if(version!==PARTNER_AGREEMENT_VERSION) return false;
   db.exec('BEGIN IMMEDIATE');
   try {
     const updated=db.prepare("UPDATE partner_applications SET agreement_version=?,agreement_at=? WHERE id=(SELECT application_id FROM partners WHERE id=? AND status='active')").run(version,now(),partnerId);

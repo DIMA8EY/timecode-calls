@@ -39,7 +39,7 @@
 <header class="partner-header"><a class="partner-brand" href="/"><span class="partner-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg></span>Таймкод</a><a class="partner-login" href="/app/">Войти</a></header>
 <main class="partners"><a class="alt-link" href="/">← На главную</a><h1>Станьте партнёром <em>Timecode Calls</em></h1>
 <p class="lead">Рекомендуйте ИИ-сервис для контроля качества продаж и получайте вознаграждение за привлечённых клиентов.</p>
-<div class="partner-terms"><div>Физлица допускаются только с действующим НПД. Также могут участвовать ИП с НПД или без него и российские ООО. Обычные физлица без НПД не допускаются.</div><div>За каждую подтверждённую оплату привлечённого клиента партнёр получает 20%, затем 25% после 30 000 ₽ учитываемого оборота и 30% после 60 000 ₽.</div><div>Оплата, которой достигнут порог, начисляется по прежней ставке; повышенная ставка применяется к следующему платежу.</div><div>Комиссия начисляется и за повторные оплаты без ограничения 12 месяцами, пока договор действует и клиент платит.</div><div>Пригласивший партнёра получает дополнительно 10%, 7% или 5% оплаты клиента в зависимости от уровня приглашённого. Комиссия приглашённого не уменьшается; действуют условия субпартнёрства.</div><div>Запросить выплату можно из кабинета; срок выплаты — 5 рабочих дней после одобрения заявки и получения необходимых документов. Для НПД проверяется статус по ФНС и требуется чек «Мой налог». Для ИП и организаций оформляются применимые платёжные и учётные документы.</div><div>Демо, подключение и сопровождение клиента проводит команда Timecode Calls.</div></div>
+<div class="partner-terms"><div>Физлица допускаются только с действующим НПД. Также могут участвовать ИП с НПД или без него и российские ООО. Обычные физлица без НПД не допускаются.</div><div>За каждую подтверждённую оплату привлечённого клиента партнёр получает 20%, затем 25% после 20 000 ₽ учитываемого оборота и 30% после 60 000 ₽.</div><div>Оплата, которой достигнут порог, начисляется по прежней ставке; повышенная ставка применяется к следующему платежу.</div><div>Комиссия начисляется и за повторные оплаты без ограничения 12 месяцами, пока договор действует и клиент платит.</div><div>Пригласивший партнёра получает дополнительно 10%, 7% или 5% оплаты клиента в зависимости от уровня приглашённого. Комиссия приглашённого не уменьшается; действуют условия субпартнёрства.</div><div>Запросить выплату можно из кабинета; срок выплаты — 5 рабочих дней после одобрения заявки и получения необходимых документов. Для НПД проверяется статус по ФНС и требуется чек «Мой налог». Для ИП и организаций оформляются применимые платёжные и учётные документы.</div><div>Демо, подключение и сопровождение клиента проводит команда Timecode Calls.</div></div>
 <section class="partner-card"><h2>Стать партнёром</h2><p>Оставьте контакты — мы проверим заявку и свяжемся с вами.</p><div id="partnerMsg" hidden></div>
 <form class="partner-form" id="partnerForm">
 <label>Контактное лицо / ФИО ИП<input name="name" required maxlength="160" autocomplete="name"></label>
@@ -50,7 +50,7 @@
 <label>Код пригласившего партнёра, если есть<input name="invitedByCode" maxlength="40" autocomplete="off"></label>
 <label>Полное наименование ООО (для ООО обязательно)<input name="company" maxlength="200" autocomplete="organization"></label>
 <label>Комментарий<textarea name="note" maxlength="1000"></textarea></label>
-<label class="cons"><input name="agreement" type="checkbox" required><span>Принимаю <a href="/partner-terms" target="_blank" rel="noopener">условия партнёрской программы</a>, редакция <b>6.0</b>.</span></label>
+<label class="cons"><input name="agreement" type="checkbox" required><span>Принимаю <a href="/partner-terms" target="_blank" rel="noopener">условия партнёрской программы</a>, редакция <b>6.1</b>.</span></label>
 <label class="cons"><input name="consent" type="checkbox" required><span>Даю отдельное <a href="/consent" target="_blank" rel="noopener">согласие на обработку персональных данных</a>. С <a href="/privacy" target="_blank" rel="noopener">политикой обработки</a> ознакомлен.</span></label>
 <button class="btn main" type="submit">Отправить заявку</button>
 </form></section></main>
@@ -103,7 +103,7 @@
         company: data.get('company'),
         note: data.get('note'),
         agreement: data.get('agreement') === 'on',
-        agreementVersion: '6.0',
+        agreementVersion: '6.1',
         consent: data.get('consent') === 'on',
         consentVersion: '3.0'
       })

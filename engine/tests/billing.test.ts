@@ -45,8 +45,8 @@ describe("платёж ЮKassa", () => {
     expect(store.recordPartnerCommission(company.company_id,"legacy-renewal",10000)).toBe(true);
     expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id='legacy-renewal'").get()).toEqual({rate:5});
     expect(store.acceptPartnerAgreementFor(partner.id,"4.0")).toBe(false);
-    expect(store.acceptPartnerAgreementFor(partner.id,"6.0")).toBe(true);
-    expect(store.db.prepare("SELECT COUNT(*) AS n FROM partner_agreement_acceptances WHERE partner_id=? AND version='6.0'").get(partner.id)).toEqual({n:1});
+    expect(store.acceptPartnerAgreementFor(partner.id,"6.1")).toBe(true);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM partner_agreement_acceptances WHERE partner_id=? AND version='6.1'").get(partner.id)).toEqual({n:1});
     expect(store.recordPartnerCommission(company.company_id,"legacy-after-accept",10000)).toBe(true);
     expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id='legacy-after-accept'").get()).toEqual({rate:20});
     expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id='legacy-renewal'").get()).toEqual({rate:5});
