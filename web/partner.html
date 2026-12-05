@@ -11,6 +11,11 @@
 <link rel="stylesheet" href="/style.css">
 <style>
 body.partner-page{min-height:100%;background:var(--bg)}
+html:has(body.partner-page){scrollbar-color:var(--acc) color-mix(in srgb,var(--bg) 82%,#fff);scrollbar-width:thin}
+html:has(body.partner-page)::-webkit-scrollbar{width:10px}
+html:has(body.partner-page)::-webkit-scrollbar-track{background:color-mix(in srgb,var(--bg) 82%,#fff)}
+html:has(body.partner-page)::-webkit-scrollbar-thumb{background:var(--acc);border:2px solid var(--bg);border-radius:9px}
+html:has(body.partner-page)::-webkit-scrollbar-thumb:hover{background:var(--acc-dim)}
 #app.partner-body{display:block;min-height:0}
 .partner-layout{min-height:100vh;display:grid;grid-template-columns:244px minmax(0,1fr)}
 .partner-side{position:sticky;top:0;height:100vh;background:var(--nav);color:var(--nav-ink);padding:22px 14px;display:flex;flex-direction:column}
@@ -238,6 +243,7 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
 <a class="partner-brand" href="/" aria-label="Таймкод, на главную"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="M3 12h3"/><path pathLength="1" d="M6 12 8.5 5"/><path pathLength="1" d="M8.5 5 12.5 19"/><path pathLength="1" d="M12.5 19 15 10"/><path pathLength="1" d="M15 10l1.8 4"/><path pathLength="1" d="M16.8 14H21"/></svg></i>Таймкод</a>
 <div class="partner-side-label">Партнёрский кабинет</div>
 <nav class="partner-nav" aria-label="Навигация по кабинету">
+<a href="/partner/academy">Академия</a>
 <a href="#overview" aria-current="page">Обзор</a>
 <a href="#links">Ссылки</a>
 <a href="#statistics">Статистика</a>
@@ -251,7 +257,6 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
 <a href="#contacts">Контакты</a>
 <a href="#rules">Правила и условия</a>
 <a href="#blog">Блог</a>
-<a href="/partner/academy">Академия</a>
 </nav>
 <div class="partner-side-bottom"><b>Timecode Calls</b>Партнёрская программа</div>
 </aside>
