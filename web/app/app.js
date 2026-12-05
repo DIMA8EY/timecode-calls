@@ -143,9 +143,10 @@
       $("#acctRole").textContent = ROLE_NAME[me.role] + " · " + info.company;
       if (paidReturn && me.role === "owner") showPaymentResult(returnedPaymentId);
       else go("dash");
+      if (window.TimecodeHello) window.TimecodeHello.play();
       if (!paidReturn && sessionStorage.getItem("timecode_start_tour") === "1") {
         sessionStorage.removeItem("timecode_start_tour");
-        setTimeout(startTour, 400);
+        setTimeout(startTour, 2250);
       }
     }).catch(function (e) { if (e.code === 401) showAuth("login"); else showAuth("login", "Сервер недоступен: " + e.message); });
   }

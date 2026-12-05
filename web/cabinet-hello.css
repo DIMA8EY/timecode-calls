@@ -1,0 +1,58 @@
+.tc-hello-intro {
+  position: fixed;
+  z-index: 3000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--ink);
+  background: var(--bg);
+  animation: tc-hello-arrive .32s ease-out both;
+}
+.tc-hello-glow {
+  position: absolute;
+  width: min(74vw, 680px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--acc) 18%, transparent), transparent 68%);
+  opacity: .8;
+  transform: translateY(3%);
+}
+.tc-hello-copy {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  transform: translateY(12px);
+  animation: tc-hello-copy-in .55s cubic-bezier(.2,.8,.2,1) .08s both;
+}
+.tc-hello-word {
+  color: var(--ink);
+  font: italic 600 clamp(78px, 16vw, 156px)/.9 var(--serif, Georgia, serif);
+  letter-spacing: -.075em;
+  padding-right: .075em;
+  text-shadow: 0 0 16px color-mix(in srgb, var(--acc) 45%, transparent), 0 0 54px color-mix(in srgb, var(--acc) 24%, transparent);
+  clip-path: inset(0 100% 0 0);
+  animation: tc-hello-write .92s cubic-bezier(.35,.05,.22,1) .12s forwards;
+}
+.tc-hello-caption {
+  color: var(--ink2);
+  font: 500 12px/1.4 var(--f, system-ui, sans-serif);
+  letter-spacing: .22em;
+  text-transform: uppercase;
+  opacity: 0;
+  animation: tc-hello-caption-in .32s ease .58s forwards;
+}
+.tc-hello-intro--lift {
+  animation: tc-hello-lift .72s cubic-bezier(.75,0,.2,1) both;
+}
+@keyframes tc-hello-arrive { from { opacity: 0 } to { opacity: 1 } }
+@keyframes tc-hello-copy-in { from { opacity: 0; transform: translateY(26px) scale(.985) } to { opacity: 1; transform: translateY(12px) scale(1) } }
+@keyframes tc-hello-write { to { clip-path: inset(0 0 0 0) } }
+@keyframes tc-hello-caption-in { to { opacity: 1 } }
+@keyframes tc-hello-lift { to { transform: translateY(-105%); visibility: hidden } }
+@media (prefers-reduced-motion: reduce) {
+  .tc-hello-intro,.tc-hello-copy,.tc-hello-word,.tc-hello-caption { animation: none !important }
+  .tc-hello-word { clip-path: none }
+}
