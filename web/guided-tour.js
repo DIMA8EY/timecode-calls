@@ -12,7 +12,7 @@
     var steps = options.steps || [];
     if (!steps.length) return function () {};
     if (window.TimecodeTour.active) window.TimecodeTour.active();
-    var index = 0, closed = false, timer = null, audio = new Audio(), voiceOn = false, audioMap = {};
+    var index = 0, closed = false, timer = null, audio = new Audio(), voiceOn = true, audioMap = {};
     var previousFocus = document.activeElement;
     var mask = node("div", "tour-mask");
     var spot = node("div", "tour-spot");
@@ -116,7 +116,11 @@
       if (!voiceOn || audio.ended) { voiceOn = true; playCurrent(); }
       else { voiceOn = false; stopAudio(); voice.textContent = "▶ Слушать голос"; }
     });
-    audio.addEventListener("ended", function () { voice.textContent = "▶ Прослушать ещё раз"; });
+    audio.addEventListener("ended", function () {
+      if (closed) return;
+      if (index < steps.length - 1) { index++; show(); }
+      else voice.textContent = "▶ Прослушать ещё раз";
+    });
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     document.addEventListener("keydown", onKeydown);
