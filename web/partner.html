@@ -156,17 +156,13 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
 .partner-kpi:hover{transform:translateY(-3px);box-shadow:0 16px 32px rgba(20,12,8,.1)}
 .partner-kpi-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .partner-kpi-label{color:var(--ink2);font-size:14px;font-weight:600}
-.partner-kpi-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:13px;background:var(--acc-soft);color:var(--acc)}
-.partner-kpi-icon svg{width:22px;height:22px}
-.partner-kpi-icon svg>*{stroke-dasharray:1;stroke-dashoffset:0}
+.partner-kpi-icon{display:flex;align-items:center;justify-content:center;box-sizing:border-box;flex:0 0 42px;width:42px;height:42px;padding:0;border-radius:13px;background:var(--acc-soft);color:var(--acc);line-height:0}
+.partner-kpi-icon svg{display:block;flex:none;width:21px;height:21px;overflow:visible}
+.partner-kpi-icon svg>*{stroke-dasharray:none;stroke-dashoffset:0}
+.partner-ruble-mark{display:block;font:600 23px/1 Arial,sans-serif;transform:translateY(-.5px)}
 .partner-kpi:hover .partner-kpi-icon,.partner-kpi:focus-within .partner-kpi-icon{transform:translateY(-2px) scale(1.08);box-shadow:0 5px 16px color-mix(in srgb,var(--acc) 20%,transparent)}
 .partner-kpi-icon{transition:transform .2s ease,background-color .2s ease,box-shadow .2s ease}
-.partner-kpi:hover .partner-kpi-icon svg>*,.partner-kpi:focus-within .partner-kpi-icon svg>*{animation:partner-kpi-icon-draw .56s cubic-bezier(.2,.8,.2,1) both}
-.partner-kpi:hover .partner-kpi-icon svg>*:nth-child(2),.partner-kpi:focus-within .partner-kpi-icon svg>*:nth-child(2){animation-delay:.06s}
-.partner-kpi:hover .partner-kpi-icon svg>*:nth-child(3),.partner-kpi:focus-within .partner-kpi-icon svg>*:nth-child(3){animation-delay:.12s}
-.partner-kpi:hover .partner-kpi-icon svg>*:nth-child(4),.partner-kpi:focus-within .partner-kpi-icon svg>*:nth-child(4){animation-delay:.18s}
-.partner-kpi:hover .partner-kpi-icon svg>*:nth-child(5),.partner-kpi:focus-within .partner-kpi-icon svg>*:nth-child(5){animation-delay:.24s}
-.partner-kpi-value{display:block;margin:10px 0 0;font:600 clamp(26px,2.4vw,36px)/1.08 var(--m);letter-spacing:-.06em;font-variant-numeric:tabular-nums}
+.partner-kpi-value{display:block;margin:10px 0 0;font:600 clamp(26px,2.4vw,36px)/1.08 var(--f);letter-spacing:-.035em;font-variant-numeric:tabular-nums}
 .partner-kpi-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;color:var(--ink2);font-size:13px}
 .partner-kpi-referrals{background:#171411;color:#f7f3ed;border-color:#171411}
 .partner-kpi-referrals .partner-kpi-label,.partner-kpi-referrals .partner-kpi-foot{color:#c4bcb2}
@@ -231,7 +227,6 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
 .partner-brand svg path:nth-of-type(6){animation-duration:.11s;animation-delay:.66s}
 .partner-kpi:hover,.partner-step:hover,.partner-material:hover,.partner-model:hover{transform:none}
 @keyframes partner-icon-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
-@keyframes partner-kpi-icon-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 @keyframes partner-brand-beat{0%,100%{transform:scale(1);box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 24%,transparent)}14%{transform:scale(1.09);box-shadow:0 0 0 5px color-mix(in srgb,var(--acc) 16%,transparent),0 0 26px color-mix(in srgb,var(--acc) 72%,transparent)}28%{transform:scale(1);box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 26%,transparent)}43%{transform:scale(1.07);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 12%,transparent),0 0 22px color-mix(in srgb,var(--acc) 62%,transparent)}60%{transform:scale(1);box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 24%,transparent)}}
 @keyframes partner-ecg-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 @media(max-width:1180px){.partner-welcome{grid-template-columns:1fr;gap:20px}.partner-link-card{max-width:none}.partner-columns{grid-template-columns:1fr}}
@@ -288,7 +283,7 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
  function el(tag,value){var n=document.createElement(tag);n.textContent=String(value==null?"":value);return n}
  function money(v){var n=Number(v);return (Number.isFinite(n)?currency.format(n):"0")+" ₽"}
  function spark(values){var svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("class","partner-spark");svg.setAttribute("viewBox","0 0 100 30");svg.setAttribute("aria-hidden","true");var nums=(values||[]).map(Number),max=Math.max.apply(null,nums.concat([1])),min=Math.min.apply(null,nums.concat([0])),span=Math.max(1,max-min),points=nums.map(function(v,i){var x=nums.length<2?50:5+i*90/(nums.length-1),y=25-(v-min)/span*19;return x.toFixed(1)+","+y.toFixed(1)}).join(" ");if(!points)points="5,24 95,24";var line=document.createElementNS("http://www.w3.org/2000/svg","polyline");line.setAttribute("points",points);svg.appendChild(line);return svg}
- function metric(label,value,foot,variant,icon,visual){var card=el("article","");card.className="partner-kpi partner-kpi-"+variant;var head=el("div","");head.className="partner-kpi-head";var title=el("span",label);title.className="partner-kpi-label";var mark=el("span","");mark.className="partner-kpi-icon";mark.setAttribute("aria-hidden","true");mark.innerHTML=icon;Array.prototype.forEach.call(mark.querySelectorAll("svg > *"),function(shape){shape.setAttribute("pathLength","1")});head.append(title,mark);var number=el("strong",value);number.className="partner-kpi-value";var bottom=el("div","");bottom.className="partner-kpi-foot";bottom.appendChild(el("span",foot));if(visual)bottom.appendChild(visual);card.append(head,number,bottom);return card}
+ function metric(label,value,foot,variant,icon,visual){var card=el("article","");card.className="partner-kpi partner-kpi-"+variant;var head=el("div","");head.className="partner-kpi-head";var title=el("span",label);title.className="partner-kpi-label";var mark=el("span","");mark.className="partner-kpi-icon";mark.setAttribute("aria-hidden","true");mark.innerHTML=icon;head.append(title,mark);var number=el("strong",value);number.className="partner-kpi-value";var bottom=el("div","");bottom.className="partner-kpi-foot";bottom.appendChild(el("span",foot));if(visual)bottom.appendChild(visual);card.append(head,number,bottom);return card}
  function statusName(s){return s==="available"?"Доступна":s==="requested"?"В запросе":s==="paid"?"Выплачена":s==="pending"?"На проверке":s==="rejected"?"Отклонена":"Сторнирована"}
  function statusClass(s){return s==="available"||s==="paid"?"available":s==="requested"||s==="pending"?"requested":""}
  function error(title,desc){app.replaceChildren();var box=el("div","");box.className="partner-error";box.append(el("b",title),el("span",desc));app.appendChild(box)}
@@ -331,7 +326,7 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
   var companyIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.3 10.9 7.4-3.8M8.3 13.1l7.4 3.8"/></svg>';
   var paidIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 14h3m3 1 2 2 3-4"/></svg>';
   var chartIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 6-7"/></svg>';
-  var rubleIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 21V3h6a5 5 0 0 1 0 10H7m0-4h11M7 17h11"/></svg>';
+  var rubleIcon='<span class="partner-ruble-mark" aria-hidden="true">₽</span>';
   kpis.append(metric("Привлечено компаний",String(clients),paidClients+" с оплатой","referrals",companyIcon,null));
   kpis.append(metric("Оплатили подписку",String(paidClients),clients?paidRate+"% от привлечённых":"Пока нет оплаченных компаний","paid",paidIcon,null));
   kpis.append(metric("Оборот",money(stats.sales),"По оплатам привлечённых компаний","volume",chartIcon,spark(monthData.map(function(m){return m.sales}))));
