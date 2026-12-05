@@ -95,6 +95,11 @@ body.partner-page{transition:background-color .22s ease,color .22s ease}
 .partner-brand i{width:38px;height:38px;border-radius:12px;box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 24%,transparent)}
 .partner-side-label{font-size:12px}
 .partner-nav{gap:5px}
+.partner-nav{scrollbar-color:var(--acc) color-mix(in srgb,var(--nav) 78%,#fff);scrollbar-width:thin}
+.partner-nav::-webkit-scrollbar{width:8px}
+.partner-nav::-webkit-scrollbar-track{background:color-mix(in srgb,var(--nav) 78%,#fff);border-radius:8px}
+.partner-nav::-webkit-scrollbar-thumb{background:var(--acc);border:2px solid var(--nav);border-radius:8px}
+.partner-nav::-webkit-scrollbar-thumb:hover{background:var(--acc-dim)}
 .partner-nav a{min-height:42px;padding:9px 11px;font-size:14px;border:1px solid transparent;transition:background .18s ease,border-color .18s ease,color .18s ease}
 .partner-nav a:hover,.partner-nav a[aria-current="page"]{border-color:color-mix(in srgb,var(--nav-ink) 8%,transparent)}
 .partner-side-bottom{font-size:13px}
