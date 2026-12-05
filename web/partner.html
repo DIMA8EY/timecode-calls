@@ -450,6 +450,10 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
    tourSteps.forEach(function(step){if(step.route)step.target="#partner-view-title-"+step.route});
    window.TimecodeTour.start({voiceGroup:"partner",steps:tourSteps,onStep:function(step){if(step.route)activateRoute(step.route,true)}});
   });
+  if(sessionStorage.getItem("timecode_partner_tour_seen")!=="1"){
+   sessionStorage.setItem("timecode_partner_tour_seen","1");
+   setTimeout(function(){if(!window.TimecodeTour.active)tourButton.click()},350);
+  }
  })
  .catch(function(e){if(e.message==="Войдите по ссылке из письма")showLogin();else error("Не удалось открыть кабинет",e.message||"Попробуйте ещё раз.")});
 })();

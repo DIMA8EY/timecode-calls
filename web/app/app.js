@@ -82,7 +82,7 @@
       var p = reg
         ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, consent: consent.checked, consentVersion: "3.0", dataBasisConfirmed: dataBasis.checked, dataBasisVersion: "1.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
         : jpost("/api/auth/login", { email: email.value, password: pass.value });
-      p.then(function () { if (reg) { track("registration"); sessionStorage.setItem("timecode_start_tour", "1"); } box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
+      p.then(function () { if (reg) track("registration"); sessionStorage.setItem("timecode_start_tour", "1"); box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
     }
     go.addEventListener("click", submit);
     [email, pass].forEach(function (i) { i.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); }); });

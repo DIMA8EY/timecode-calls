@@ -78,7 +78,7 @@
       if (!source || !voiceOn) return;
       audio.src = source;
       audio.play().then(function () { voice.textContent = "Ⅱ Пауза"; }).catch(function () {
-        voiceOn = false; voice.textContent = "▶ Слушать голос";
+        voiceOn = false; voice.textContent = "▶ Включить голос";
       });
     }
     function show() {
@@ -94,7 +94,7 @@
       back.disabled = index === 0;
       next.textContent = index === steps.length - 1 ? "Готово" : "Далее";
       voice.hidden = !audioMap[step.id];
-      voice.textContent = voiceOn ? "Ⅱ Пауза" : "▶ Слушать голос";
+      voice.textContent = voiceOn ? "Ⅱ Пауза" : "▶ Включить голос";
       timer = setTimeout(place, 80);
       if (voiceOn) playCurrent();
       next.focus();
@@ -136,6 +136,7 @@
         if (typeof path === "string" && /^\/assets\/tours\/[a-z0-9/_-]+\.(mp3|m4a|ogg|wav)$/i.test(path)) audioMap[key] = path;
       });
       voice.hidden = !audioMap[steps[index].id];
+      if (voiceOn) playCurrent();
       place();
     }).catch(function () {});
     return close;
