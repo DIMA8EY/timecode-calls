@@ -1,4 +1,20 @@
 {
-  "owner": {},
-  "partner": {}
+  "owner": {
+    "dash": "/assets/tours/owner/01-dash.ogg",
+    "integr": "/assets/tours/owner/02-integr.ogg",
+    "upload": "/assets/tours/owner/03-upload.ogg",
+    "calls": "/assets/tours/owner/04-calls.ogg",
+    "audit": "/assets/tours/owner/05-audit.ogg",
+    "team": "/assets/tours/owner/06-team.ogg",
+    "support": "/assets/tours/owner/07-support.ogg"
+  },
+  "partner": {
+    "overview": "/assets/tours/partner/01-overview.ogg",
+    "links": "/assets/tours/partner/02-links.ogg",
+    "statistics": "/assets/tours/partner/03-statistics.ogg",
+    "materials": "/assets/tours/partner/04-materials.ogg",
+    "commissions": "/assets/tours/partner/05-commissions.ogg",
+    "payout": "/assets/tours/partner/06-payout.ogg",
+    "academy": "/assets/tours/partner/07-academy.ogg"
+  }
 }

@@ -113,10 +113,10 @@
     back.addEventListener("click", function () { if (index > 0) { index--; show(); } });
     next.addEventListener("click", function () { if (index === steps.length - 1) close(); else { index++; show(); } });
     voice.addEventListener("click", function () {
-      voiceOn = !voiceOn;
-      if (voiceOn) playCurrent(); else { stopAudio(); voice.textContent = "▶ Слушать голос"; }
+      if (!voiceOn || audio.ended) { voiceOn = true; playCurrent(); }
+      else { voiceOn = false; stopAudio(); voice.textContent = "▶ Слушать голос"; }
     });
-    audio.addEventListener("ended", function () { voice.textContent = "▶ Прослушать ещё раз"; voiceOn = false; });
+    audio.addEventListener("ended", function () { voice.textContent = "▶ Прослушать ещё раз"; });
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     document.addEventListener("keydown", onKeydown);
