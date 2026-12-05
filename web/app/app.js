@@ -91,7 +91,7 @@
     authSupport.addEventListener("click", function () { showSupport(false); });
     box.appendChild(h("div", { class: "auth-box" }, [
       h("div", { class: "brand" }, [
-        h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg>' }),
+        h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path pathLength="1" d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg>' }),
         h("span", {}, [h("b", {}, ["Таймкод"])])
       ]),
       h("h1", {}, [reg ? "Зарегистрируйте компанию" : "Вход в кабинет"]),
@@ -305,7 +305,7 @@
     items.forEach(function (x) {
       var cur = state.screen === x.k || (state.screen === "call" && x.k === "calls");
       n.appendChild(h("button", { class: "nv", type: "button", "aria-current": String(cur), onclick: function () { go(x.k); } }, [
-        h("span", { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="' + ICONS[x.i] + '"/></svg>' }),
+        h("span", { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="' + ICONS[x.i] + '"/></svg>' }),
         x.t
       ]));
     });
@@ -1851,7 +1851,7 @@
         .catch(function (e) { err.hidden = false; err.textContent = e.message; go2.disabled = false; });
     });
     box.appendChild(h("div", { class: "auth-box" }, [
-      h("div", { class: "brand" }, [h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg>' }), h("span", {}, [h("b", {}, ["Таймкод"])])]),
+      h("div", { class: "brand" }, [h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path pathLength="1" d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg>' }), h("span", {}, [h("b", {}, ["Таймкод"])])]),
       h("h1", {}, ["Восстановление доступа"]),
       h("p", { class: "sub" }, ["Введите почту, код восстановления из «Настроек» и новый пароль. Кода нет? Тогда вернуть доступ может только поддержка."]),
       err, h("div", { class: "fields" }, [email, code, pass]), go2,
