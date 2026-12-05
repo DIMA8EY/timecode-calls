@@ -97,6 +97,8 @@ body.partner-page{transition:background-color .22s ease,color .22s ease}
 .partner-layout{grid-template-columns:256px minmax(0,1fr)}
 .partner-side{padding:24px 16px;background:linear-gradient(180deg,var(--nav),color-mix(in srgb,var(--nav) 88%,#52220f));border-right:1px solid var(--nav-line)}
 :root[data-theme="light"] .partner-side{--nav:var(--bg);--nav-ink:var(--ink);--nav-ink2:var(--ink2);--nav-act:var(--sunk);--nav-line:var(--line);background:var(--bg)}
+:root[data-theme="dark"] .partner-side{--nav:var(--bg);--nav-act:var(--sunk);--nav-line:var(--line);background:var(--bg)}
+:root[data-theme="dark"] .partner-side{background:var(--bg)}
 :root[data-theme="light"] .partner-nav{scrollbar-color:var(--acc) var(--bg)}
 :root[data-theme="light"] .partner-nav::-webkit-scrollbar-track{background:var(--bg)}
 :root[data-theme="light"] .partner-nav::-webkit-scrollbar-thumb{border-color:var(--bg)}
