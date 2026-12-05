@@ -20,37 +20,30 @@
   --hello-ink: #171513;
   --hello-muted: #77716c;
 }
-.tc-hello-glow {
-  position: absolute;
-  z-index: -1;
-  width: min(105vw, 1100px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--hello-accent) 15%, transparent), transparent 67%);
-  opacity: .9;
-  transform: translateY(8%);
-  animation: tc-hello-glow-in 1.2s cubic-bezier(.2,.8,.2,1) both;
-}
 .tc-hello-copy {
   display: grid;
   justify-items: center;
-  gap: clamp(18px, 3vh, 30px);
+  gap: clamp(22px, 4vh, 38px);
   width: 100%;
   padding: 24px;
   transform: translateY(2vh);
   animation: tc-hello-copy-in .8s cubic-bezier(.2,.8,.2,1) .06s both;
 }
 .tc-hello-word {
-  color: var(--hello-ink);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, "Helvetica Neue", Arial, sans-serif;
-  font-size: clamp(92px, 21vw, 280px);
-  font-weight: 600;
-  line-height: .82;
-  letter-spacing: -.105em;
-  padding-right: .105em;
-  text-wrap: nowrap;
-  clip-path: inset(0 100% 0 0);
-  animation: tc-hello-write 1.05s cubic-bezier(.22,.7,.18,1) .16s forwards;
+  display: block;
+  width: min(78vw, 1320px);
+  height: auto;
+  overflow: visible;
+}
+.tc-hello-word path {
+  fill: none;
+  stroke: var(--hello-ink);
+  stroke-width: 12;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: tc-hello-draw 2.2s cubic-bezier(.34,.02,.2,1) .12s forwards;
 }
 .tc-hello-caption {
   color: var(--hello-muted);
@@ -61,7 +54,7 @@
   text-transform: uppercase;
   opacity: 0;
   transform: translateY(8px);
-  animation: tc-hello-caption-in .48s ease .72s forwards;
+  animation: tc-hello-caption-in .48s ease 1.55s forwards;
 }
 .tc-hello-progress {
   position: absolute;
@@ -81,23 +74,23 @@
   content: "";
   transform: scaleX(0);
   transform-origin: left center;
-  animation: tc-hello-progress-fill 1.55s cubic-bezier(.35,.05,.22,1) .1s both;
+  animation: tc-hello-progress-fill 2.55s cubic-bezier(.35,.05,.22,1) .08s both;
 }
 .tc-hello-intro--lift { animation: tc-hello-lift .78s cubic-bezier(.72,0,.2,1) both; }
 @keyframes tc-hello-arrive { from { opacity: 0 } to { opacity: 1 } }
 @keyframes tc-hello-copy-in { from { opacity: 0; transform: translateY(5vh) scale(.985) } to { opacity: 1; transform: translateY(2vh) scale(1) } }
-@keyframes tc-hello-write { to { clip-path: inset(0 0 0 0) } }
+@keyframes tc-hello-draw { to { stroke-dashoffset: 0 } }
 @keyframes tc-hello-caption-in { to { opacity: 1; transform: translateY(0) } }
-@keyframes tc-hello-glow-in { from { opacity: 0; transform: translateY(13%) scale(.88) } to { opacity: .9; transform: translateY(8%) scale(1) } }
 @keyframes tc-hello-progress-fill { to { transform: scaleX(1) } }
 @keyframes tc-hello-lift { to { transform: translateY(-102%); visibility: hidden } }
 @media (max-width: 600px) {
-  .tc-hello-word { font-size: clamp(82px, 25vw, 150px); }
+  .tc-hello-word { width: 94vw; }
+  .tc-hello-word path { stroke-width: 10; }
   .tc-hello-caption { letter-spacing: .18em; }
   .tc-hello-progress { right: 18px; bottom: max(18px, env(safe-area-inset-bottom)); left: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tc-hello-intro,.tc-hello-glow,.tc-hello-copy,.tc-hello-word,.tc-hello-caption,.tc-hello-progress,.tc-hello-progress::after { animation: none !important; }
-  .tc-hello-word { clip-path: none; }
+  .tc-hello-intro,.tc-hello-copy,.tc-hello-word,.tc-hello-word path,.tc-hello-caption,.tc-hello-progress,.tc-hello-progress::after { animation: none !important; }
+  .tc-hello-word path { stroke-dashoffset: 0; }
   .tc-hello-caption { opacity: 1; transform: none; }
 }
