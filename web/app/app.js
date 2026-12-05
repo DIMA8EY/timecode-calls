@@ -211,52 +211,27 @@
   });
 
   /* ---- экскурсия по кабинету ---- */
-  var tourCleanup = null;
   function startTour() {
     if (!me) return;
-    if (tourCleanup) tourCleanup();
-    var steps = [
-      { screen: "dash", key: "dash", title: "Ваш кабинет", body: "Здесь появятся оценки звонков, повторяющиеся проблемы и динамика команды." },
-      { screen: "upload", key: "upload", title: "Загрузите запись", body: "Подойдут mp3, wav, ogg, amr и m4a. Загружайте только разговоры, о записи которых клиент предупреждён." },
-      { screen: "calls", key: "calls", title: "Смотрите разбор", body: "После обработки здесь появятся расшифровка, оценка и конкретные моменты разговора." },
-      { screen: "team", key: "team", title: "Добавьте команду", body: "Владелец добавляет руководителей и менеджеров. Руководитель может добавлять менеджеров." },
-      { selector: "#support", title: "Мы на связи", body: "Если не получается загрузить запись или разобраться с отчётом, нажмите сюда и напишите нам." }
-    ].filter(function (s) { return !s.key || NAV.some(function (n) { return n.k === s.key && n.r.indexOf(me.role) >= 0; }); });
-    var mask = h("div", { class: "tour-mask" });
-    var spot = h("div", { class: "tour-spot" });
-    var title = h("b", { class: "tour-title" });
-    var body = h("p", { class: "tour-copy" });
-    var count = h("span", { class: "sub2" });
-    var prev = h("button", { class: "btn ghost sm", type: "button" }, ["Назад"]);
-    var next = h("button", { class: "btn sm", type: "button" }, ["Далее"]);
-    var skip = h("button", { class: "lnk", type: "button" }, ["Закрыть"]);
-    var bubble = h("div", { class: "tour-bubble", role: "dialog", "aria-label": "Инструкция по кабинету" }, [title, body, h("div", { class: "tour-actions" }, [count, prev, next, skip])]);
-    document.body.appendChild(mask); document.body.appendChild(spot); document.body.appendChild(bubble);
-    var index = 0;
-    function close() { mask.remove(); spot.remove(); bubble.remove(); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); document.removeEventListener("keydown", keydown); tourCleanup = null; }
-    tourCleanup = close;
-    function place() {
-      var s = steps[index], el = s.selector ? $(s.selector) : Array.from(document.querySelectorAll("#nav .nv")).find(function (n) { return n.textContent.trim() === NAV.find(function (x) { return x.k === s.key && x.r.indexOf(me.role) >= 0; }).t; });
-      if (!el) return;
-      var rect = el.getBoundingClientRect(), pad = 5;
-      spot.style.left = Math.max(0, rect.left - pad) + "px"; spot.style.top = Math.max(0, rect.top - pad) + "px";
-      spot.style.width = rect.width + pad * 2 + "px"; spot.style.height = rect.height + pad * 2 + "px";
-      var below = rect.bottom + 14, bh = bubble.offsetHeight, bw = bubble.offsetWidth;
-      bubble.style.left = Math.max(12, Math.min(rect.left, innerWidth - bw - 12)) + "px";
-      bubble.style.top = (below + bh < innerHeight - 12 ? below : Math.max(12, rect.top - bh - 14)) + "px";
-    }
-    function show() {
-      var s = steps[index]; if (s.screen && state.screen !== s.screen) go(s.screen);
-      title.textContent = s.title; body.textContent = s.body; count.textContent = (index + 1) + " / " + steps.length;
-      prev.disabled = index === 0; next.textContent = index === steps.length - 1 ? "Понятно" : "Далее";
-      setTimeout(place, 60);
-    }
-    function keydown(e) { if (e.key === "Escape") close(); }
-    prev.addEventListener("click", function () { if (index > 0) { index--; show(); } });
-    next.addEventListener("click", function () { if (++index >= steps.length) close(); else show(); });
-    skip.addEventListener("click", close);
-    window.addEventListener("resize", place); window.addEventListener("scroll", place, true); document.addEventListener("keydown", keydown);
-    show();
+    var steps = me.role === "owner" ? [
+      { id:"dash", screen:"dash", key:"dash", title:"Ваш дашборд", text:"Здесь видно, сколько звонков разобрано, какие проблемы повторяются и что происходит с качеством разговоров в команде." },
+      { id:"integr", screen:"integr", key:"integr", title:"Источники звонков", text:"В интеграциях показаны варианты подключения CRM и телефонии. Доступность зависит от вашей системы и настроек; при необходимости мы поможем с подключением." },
+      { id:"upload", screen:"upload", key:"upload", title:"Первые записи", text:"Для начала можно загрузить звонок вручную. Звонки и тренажёр расходуют общий лимит минут пробного доступа." },
+      { id:"calls", screen:"calls", key:"calls", title:"Разбор каждого разговора", text:"Откройте звонок, чтобы увидеть расшифровку, оценку по критериям и моменты, которые стоит обсудить с менеджером." },
+      { id:"audit", screen:"audit", key:"audit", title:"Отчёт по отделу", text:"Этот отчёт собирает общую картину по разобранным звонкам: сильные стороны, повторяющиеся ошибки и следующий шаг для команды." },
+      { id:"team", screen:"team", key:"team", title:"Команда", text:"Добавьте руководителя и менеджеров, чтобы у каждого были свои права доступа и результаты." },
+      { id:"support", target:"#support", title:"Поможем разобраться", text:"Если понадобится помощь с подключением или разбором отчёта, напишите нам через эту кнопку." }
+    ] : [
+      { id:"dash", screen:"dash", key:"dash", title:"Ваш кабинет", text:"Здесь видны ваши звонки, оценки и задачи команды." },
+      { id:"upload", screen:"upload", key:"upload", title:"Загрузите запись", text:"Загружайте разговоры, о записи которых собеседник предупреждён." },
+      { id:"calls", screen:"calls", key:"calls", title:"Смотрите разбор", text:"Здесь появятся расшифровка, оценка и конкретные моменты разговора." },
+      { id:"support", target:"#support", title:"Мы на связи", text:"Если возникнет вопрос, напишите нам через эту кнопку." }
+    ];
+    steps = steps.filter(function (step) { return !step.key || NAV.some(function (nav) { return nav.k === step.key && nav.r.indexOf(me.role) >= 0; }); });
+    steps.forEach(function (step) {
+      if (step.key) step.target = function () { return Array.from(document.querySelectorAll("#nav .nv")).find(function (button) { return button.textContent.trim() === NAV.find(function (nav) { return nav.k === step.key && nav.r.indexOf(me.role) >= 0; }).t; }); };
+    });
+    window.TimecodeTour.start({ voiceGroup: me.role === "owner" ? "owner" : "staff", steps: steps, onStep: function (step) { if (step.screen && state.screen !== step.screen) go(step.screen); } });
   }
   $("#tourHelp").addEventListener("click", startTour);
 

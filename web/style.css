@@ -185,6 +185,19 @@ tbody tr:hover { background: var(--sunk); }
 .tour-copy { margin:9px 0 16px; color:var(--ink2); line-height:1.5; }
 .tour-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .tour-actions .lnk { margin-left:auto; }
+.tour-top { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+.tour-kicker { color:var(--acc); font-size:10px; font-weight:700; letter-spacing:.12em; }
+.tour-close { flex:none; width:30px; height:30px; border:1px solid var(--line); border-radius:8px; background:var(--sunk); color:var(--ink); cursor:pointer; font-size:22px; line-height:1; }
+.tour-bubble .tour-title { margin:0; font:500 25px/1.1 var(--serif); }
+.tour-bubble .tour-copy { margin:12px 0 16px; font-size:14px; }
+.tour-voice { display:inline-flex; align-items:center; margin-bottom:16px; padding:8px 11px; border:1px solid var(--line); border-radius:9px; background:var(--sunk); color:var(--ink); font:inherit; font-size:13px; cursor:pointer; }
+.tour-voice[hidden] { display:none; }
+.tour-progress { height:4px; overflow:hidden; border-radius:6px; background:var(--line); margin-bottom:16px; }
+.tour-progress-bar { display:block; height:100%; border-radius:6px; background:var(--acc); transition:width .25s ease; }
+.tour-bubble .tour-actions { display:flex; gap:8px; }
+.tour-bubble .tour-count { margin-left:auto; color:var(--ink2); font:12px var(--m); }
+.tour-bubble :focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+@media(max-width:600px){.tour-bubble{width:calc(100vw - 24px);max-height:min(65vh,420px)}.tour-spot{border-radius:8px}}
 
 /* фильтры */
 .filters { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; padding: 13px 17px; border-bottom: 1px solid var(--line2); }

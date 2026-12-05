@@ -191,6 +191,10 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
 .partner-view-heading span{color:var(--acc);font-size:11px;font-weight:700;letter-spacing:.13em;text-transform:uppercase}
 .partner-view-heading h2{margin:0;font-size:clamp(28px,3vw,38px);letter-spacing:-.04em;line-height:1.08}
 .partner-view-heading p{margin:0;color:var(--ink2);font-size:14px;line-height:1.5}
+.partner-tour-button{border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);padding:9px 13px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.partner-tour-button:hover{border-color:var(--acc);color:var(--acc)}
+.partner-tour-mobile{display:none}
+@media(max-width:480px){.partner-tour-button{padding:8px 9px}.partner-tour-desktop{display:none}.partner-tour-mobile{display:inline}}
 .partner-welcome-simple{display:block;min-height:180px;padding:32px clamp(24px,3vw,40px)}
 .partner-welcome-simple h2{max-width:760px}
 .partner-nav-icon{width:18px;height:18px;flex:none;overflow:visible;color:currentColor}
@@ -247,10 +251,11 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
 <div class="partner-side-bottom"><b>Timecode Calls</b>Партнёрская программа</div>
 </aside>
 <main class="partner-main">
-<header class="partner-top"><h1>Партнёрский кабинет</h1><div class="partner-top-actions"><button class="partner-theme-toggle" id="partner-theme-toggle" type="button" aria-label="Включить светлую тему" title="Включить светлую тему"><svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg><svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.4 8.4 0 0 1 9.8 3.5 8.7 8.7 0 1 0 20.5 14.2Z"/></svg><span class="partner-theme-label" id="partner-theme-label">Светлая тема</span></button><span class="partner-code" id="partner-code"></span></div></header>
+<header class="partner-top"><h1>Партнёрский кабинет</h1><div class="partner-top-actions"><button class="partner-tour-button" id="partner-tour" type="button" title="Экскурсия по кабинету" hidden><span class="partner-tour-desktop">▶ Обзор кабинета</span><span class="partner-tour-mobile">▶ Тур</span></button><button class="partner-theme-toggle" id="partner-theme-toggle" type="button" aria-label="Включить светлую тему" title="Включить светлую тему"><svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg><svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.4 8.4 0 0 1 9.8 3.5 8.7 8.7 0 1 0 20.5 14.2Z"/></svg><span class="partner-theme-label" id="partner-theme-label">Светлая тема</span></button><span class="partner-code" id="partner-code"></span></div></header>
 <div id="app" class="partner-body" aria-live="polite"><div class="partner-error">Загрузка кабинета…</div></div>
 </main>
 </div>
+<script src="/guided-tour.js"></script>
 <script>
 (function(){
  if(location.search)history.replaceState(null,"",location.pathname+location.hash);
@@ -413,6 +418,20 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
   navLinks.forEach(function(a){a.addEventListener("click",function(event){var route=(a.getAttribute("href")||"").slice(1);if(!views[route])return;event.preventDefault();if(location.hash!=="#"+route)history.pushState({partnerRoute:route},"","#"+route);activateRoute(route,true)})});
   window.addEventListener("popstate",function(){activateRoute(routeFromHash(),true)});window.addEventListener("hashchange",function(){activateRoute(routeFromHash(),true)});
   activateRoute(routeFromHash(),false)
+  var tourButton=document.getElementById("partner-tour");tourButton.hidden=false;
+  tourButton.addEventListener("click",function(){
+   var tourSteps=[
+    {id:"overview",route:"overview",title:"Ваш партнёрский кабинет",text:"Здесь видны основные показатели и подсказки для начала работы. Обучение в Академии добровольное."},
+    {id:"links",route:"links",title:"Персональная ссылка",text:"Передайте эту ссылку потенциальному клиенту до регистрации. Код сохранится за компанией, а оплаты появятся в статистике."},
+    {id:"statistics",route:"statistics",title:"Статистика",text:"Следите за привлечёнными компаниями, оплатами и начисленным вознаграждением. Цифры здесь берутся из реальных операций."},
+    {id:"materials",route:"materials",title:"Материалы для разговора",text:"Здесь собраны тексты и ссылки, которые помогут объяснить, чем полезен Таймкод. Их можно адаптировать под свой стиль."},
+    {id:"commissions",route:"commissions",title:"Начисления",text:"Проверяйте историю комиссий по оплатам клиентов. Доход рассчитывается по действующим условиям вашей партнёрской программы."},
+    {id:"payout",route:"payout",title:"Запрос выплаты",text:"Когда появится доступная сумма, отправьте запрос здесь. Мы сверим начисления и документы, после чего подтвердим выплату."},
+    {id:"academy",target:'.partner-nav a[href="/partner/academy"]',title:"Академия",text:"Если захотите, пройдите уроки и потренируйтесь в продажах. Обучение не ограничивает доступ к ссылкам, начислениям или выплатам."}
+   ];
+   tourSteps.forEach(function(step){if(step.route)step.target="#partner-view-title-"+step.route});
+   window.TimecodeTour.start({voiceGroup:"partner",steps:tourSteps,onStep:function(step){if(step.route)activateRoute(step.route,true)}});
+  });
  })
  .catch(function(e){if(e.message==="Войдите по ссылке из письма")showLogin();else error("Не удалось открыть кабинет",e.message||"Попробуйте ещё раз.")});
 })();
