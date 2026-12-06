@@ -78,7 +78,7 @@ describe("Timecode Academy v1.0 approved content", () => {
     expect(trainerPublic()).toHaveLength(20);
     expect(policy.course.voluntary).toBe(true);
     expect(policy.course.commercial_access_depends_on_academy).toBe(false);
-    expect(policy.commission).toMatchObject({ payout_working_days: 5, tier_thresholds: { "25_percent_after_rub": 20000, "30_percent_after_rub": 59870, threshold_payment_uses_previous_rate: true } });
+      expect(policy.commission).toMatchObject({ payout_working_days: 5, tier_thresholds: { "25_percent_after_rub": 29990, "30_percent_after_rub": 59870, threshold_payment_uses_previous_rate: true } });
     expect(policy.commission.partner_eligibility).toContain("ИП и российские ООО");
     expect(policy.offer.example_tariff_rub).toBe(29990);
     expect(modules.find((m) => m.id === "m07")!.lessons[1]!.body).toContain("временно закрыта до пилотной проверки");
