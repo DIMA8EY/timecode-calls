@@ -242,6 +242,12 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
 .partner-tour-button:hover{border-color:var(--acc);color:var(--acc)}
 .partner-tour-mobile{display:none}
 @media(max-width:480px){.partner-tour-button{padding:8px 9px}.partner-tour-desktop{display:none}.partner-tour-mobile{display:inline}}
+.partner-npd-dialog{width:min(460px,calc(100vw - 32px));max-width:none;padding:25px;border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--ink);box-shadow:0 24px 80px rgba(20,12,8,.28)}
+.partner-npd-dialog::backdrop{background:rgba(18,15,12,.62);backdrop-filter:blur(3px)}
+.partner-npd-dialog h2{margin:0;font-size:23px;line-height:1.15;letter-spacing:-.03em}
+.partner-npd-dialog p{margin:12px 0 0;color:var(--ink2);font-size:14px;line-height:1.55}
+.partner-npd-dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:22px}
+@media(max-width:480px){.partner-npd-dialog{padding:20px}.partner-npd-dialog-actions{flex-direction:column-reverse}.partner-npd-dialog-actions .btn{width:100%}}
 .partner-welcome-simple{display:block;min-height:180px;padding:32px clamp(24px,3vw,40px)}
 .partner-welcome-simple h2{max-width:760px}
 .partner-nav-icon{width:18px;height:18px;flex:none;overflow:visible;color:currentColor}
@@ -350,9 +356,10 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
   var referral=location.origin+"/?ref="+encodeURIComponent(partner.code||"");var link=el("a",referral);link.href=referral;linkInfo.appendChild(link);
   var copy=el("button","Копировать");copy.type="button";copy.className="btn ghost sm";copy.addEventListener("click",function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(referral).then(function(){copy.textContent="Скопировано";setTimeout(function(){copy.textContent="Копировать"},1800)}).catch(function(){window.prompt("Скопируйте ссылку",referral)})}else window.prompt("Скопируйте ссылку",referral)});
   linkCard.append(linkInfo,copy);welcome.appendChild(intro);app.appendChild(welcome);
-  var npdNotice=el("section","");npdNotice.className="partner-panel";npdNotice.style.cssText="padding:18px 20px;margin:0 0 20px;border-color:var(--acc-dim)";
-  if(data.npd&&data.npd.verified){npdNotice.append(el("strong","НПД подтверждён"),el("p","После каждой выплаты сформируйте чек в «Мой налог» и передайте его нам. До получения чека следующий запрос выплаты будет недоступен."));}
-  else {npdNotice.append(el("strong","Чтобы получать выплаты, подтвердите статус НПД"),el("p","Кабинет и персональная ссылка уже доступны. Укажите ИНН — мы проверим статус в ФНС. Начисления сохраняются, пока статус не подтверждён."));var npdForm=document.createElement("form");npdForm.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px";var innInput=document.createElement("input");innInput.inputMode="numeric";innInput.pattern="[0-9]{12}";innInput.maxLength=12;innInput.required=true;innInput.placeholder="ИНН · 12 цифр";innInput.value=data.npd&&data.npd.inn||"";innInput.className="input";innInput.setAttribute("aria-label","ИНН для проверки статуса НПД");innInput.style.cssText="width:min(100%,260px);padding:11px 13px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font:inherit";var checkButton=el("button","Проверить НПД");checkButton.type="submit";checkButton.className="btn";var npdStatus=el("span","");npdStatus.setAttribute("role","status");npdForm.append(innInput,checkButton,npdStatus);npdForm.addEventListener("submit",function(event){event.preventDefault();checkButton.disabled=true;npdStatus.textContent="Проверяем…";fetch("/api/partner/npd/verify",{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"moment"},body:JSON.stringify({inn:innInput.value})}).then(function(res){return res.json().then(function(x){if(!res.ok)throw Error(x.error||"Не удалось проверить статус");return x})}).then(function(x){npdStatus.textContent=x.message;setTimeout(function(){location.reload()},700)}).catch(function(e){npdStatus.textContent=e.message;checkButton.disabled=false})});npdNotice.appendChild(npdForm);}
+  var npdIsVerified=Boolean(data.npd&&data.npd.verified),npdInput=null;
+  var npdNotice=el("section","");npdNotice.id="partner-npd-notice";npdNotice.className="partner-panel";npdNotice.style.cssText="padding:18px 20px;margin:0 0 20px;border-color:var(--acc-dim)";
+  if(npdIsVerified){npdNotice.append(el("strong","НПД подтверждён"),el("p","После каждой выплаты сформируйте чек в «Мой налог» и передайте его нам. До получения чека следующий запрос выплаты будет недоступен."));}
+  else {npdNotice.append(el("strong","Чтобы получать выплаты, подтвердите статус НПД"),el("p","Кабинет и персональная ссылка уже доступны. Укажите личный ИНН из 12 цифр — ИНН организации из 10 цифр не подойдёт. Мы проверим статус в ФНС. Начисления сохраняются, пока статус не подтверждён."));var npdForm=document.createElement("form");npdForm.style.cssText="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px";var innInput=document.createElement("input");npdInput=innInput;innInput.id="partner-npd-inn";innInput.type="text";innInput.inputMode="numeric";innInput.pattern="[0-9]{12}";innInput.maxLength=12;innInput.required=true;innInput.placeholder="Личный ИНН · 12 цифр";innInput.value=data.npd&&data.npd.inn||"";innInput.className="input";innInput.setAttribute("aria-label","Личный ИНН из 12 цифр для проверки статуса НПД");innInput.style.cssText="width:min(100%,260px);padding:11px 13px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font:inherit";var checkButton=el("button","Проверить статус НПД");checkButton.type="submit";checkButton.className="btn";var npdStatus=el("span","");npdStatus.setAttribute("role","status");npdForm.append(innInput,checkButton,npdStatus);npdForm.addEventListener("submit",function(event){event.preventDefault();checkButton.disabled=true;npdStatus.textContent="Проверяем статус в ФНС…";fetch("/api/partner/npd/verify",{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"moment"},body:JSON.stringify({inn:innInput.value})}).then(function(res){return res.json().then(function(x){if(!res.ok)throw Error(x.error||"Не удалось проверить статус");return x})}).then(function(x){npdStatus.textContent=x.message;setTimeout(function(){location.reload()},700)}).catch(function(e){npdStatus.textContent=e.message;checkButton.disabled=false})});npdNotice.appendChild(npdForm);}
   app.appendChild(npdNotice);
   var guide=document.createElement("section");guide.className="partner-guide";
   var steps=document.createElement("div");steps.className="partner-steps";
@@ -481,6 +488,23 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
   activateRoute(routeFromHash(),false)
   var tourButton=document.getElementById("partner-tour");tourButton.hidden=false;
   if(window.TimecodeHello)window.TimecodeHello.play();
+  var npdReminderKey="timecode_partner_npd_reminder_dismissed_"+(partner.code||"account"),npdPromptSessionKey="timecode_partner_npd_prompt_shown_"+(partner.code||"account");
+  function showNpdPrompt(){
+   if(npdIsVerified||localStorage.getItem(npdReminderKey)==="1"||sessionStorage.getItem(npdPromptSessionKey)==="1")return;
+   sessionStorage.setItem(npdPromptSessionKey,"1");
+   var dialog=document.createElement("dialog");dialog.className="partner-npd-dialog";dialog.setAttribute("aria-labelledby","partner-npd-dialog-title");
+   var title=el("h2","Подтвердите ИНН для выплат");title.id="partner-npd-dialog-title";
+   var copy=el("p","Укажите личный ИНН из 12 цифр. Мы проверим статус НПД в ФНС. Без подтверждения выплаты будут недоступны.");
+   var actions=document.createElement("div");actions.className="partner-npd-dialog-actions";
+   var later=el("button","Позже");later.type="button";later.className="btn ghost sm";
+   var go=el("button","Перейти к подтверждению");go.type="button";go.className="btn sm";
+   actions.append(later,go);dialog.append(title,copy,actions);document.body.appendChild(dialog);
+   dialog.addEventListener("close",function(){dialog.remove()});
+   later.addEventListener("click",function(){localStorage.setItem(npdReminderKey,"1");dialog.close()});
+   go.addEventListener("click",function(){dialog.close();var overviewLink=document.querySelector('.partner-nav a[href="#overview"]');if(overviewLink)overviewLink.click();else activateRoute("overview",true);window.setTimeout(function(){npdNotice.scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"center"});if(npdInput){try{npdInput.focus({preventScroll:true})}catch(_){npdInput.focus()}}},140)});
+   dialog.addEventListener("click",function(event){if(event.target===dialog)dialog.close()});
+   dialog.showModal();
+  }
   tourButton.addEventListener("click",function(){
    var tourSteps=[
     {id:"overview",route:"overview",title:"Ваш партнёрский кабинет",text:"Здесь видны основные показатели и подсказки для начала работы. Обучение в Академии добровольное."},
@@ -492,12 +516,12 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
     {id:"academy",target:'.partner-nav a[href="/partner/academy"]',title:"Академия",text:"Если захотите, пройдите уроки и потренируйтесь в продажах. Обучение не ограничивает доступ к ссылкам, начислениям или выплатам."}
    ];
    tourSteps.forEach(function(step){if(step.route)step.target=step.route==="academy"?'.partner-nav a[href="/partner/academy"]':'.partner-nav a[href="#'+step.route+'"]'});
-   window.TimecodeTour.start({voiceGroup:"partner",steps:tourSteps,onStep:function(step){if(step.route)activateRoute(step.route,true)}});
+   window.TimecodeTour.start({voiceGroup:"partner",steps:tourSteps,onStep:function(step){if(step.route)activateRoute(step.route,true)},onClose:showNpdPrompt});
   });
   if(sessionStorage.getItem("timecode_partner_tour_seen")!=="1"){
    sessionStorage.setItem("timecode_partner_tour_seen","1");
    setTimeout(function(){if(!window.TimecodeTour.active)tourButton.click()},350);
-  }
+  }else if(!npdIsVerified&&sessionStorage.getItem(npdPromptSessionKey)!=="1")setTimeout(showNpdPrompt,3150);
  })
  .catch(function(e){if(e.message==="Войдите по ссылке из письма")showLogin();else error("Не удалось открыть кабинет",e.message||"Попробуйте ещё раз.")});
 })();

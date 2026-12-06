@@ -11,7 +11,7 @@
   function start(options) {
     var steps = options.steps || [];
     if (!steps.length) return function () {};
-    if (window.TimecodeTour.active) window.TimecodeTour.active();
+    if (window.TimecodeTour.active) window.TimecodeTour.active(false);
     var index = 0, closed = false, timer = null, audio = new Audio(), voiceOn = true, audioMap = {};
     var previousFocus = document.activeElement;
     var mask = node("div", "tour-mask");
@@ -39,7 +39,7 @@
     document.body.append(mask, spot, bubble);
 
     function stopAudio() { audio.pause(); audio.currentTime = 0; }
-    function close() {
+    function close(notify) {
       if (closed) return;
       closed = true; clearTimeout(timer); stopAudio(); audio.removeAttribute("src");
       window.removeEventListener("resize", place);
@@ -48,6 +48,7 @@
       mask.remove(); spot.remove(); bubble.remove();
       if (window.TimecodeTour.active === close) window.TimecodeTour.active = null;
       if (previousFocus && previousFocus.isConnected && previousFocus.focus) previousFocus.focus();
+      if (notify !== false && typeof options.onClose === "function") options.onClose();
     }
     window.TimecodeTour.active = close;
 
