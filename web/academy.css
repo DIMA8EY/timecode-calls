@@ -11,3 +11,4 @@
 :root[data-theme="light"] .academy-brand i{color:#fff}
 
 .academy-quiz-launch{margin-top:16px}
+.academy-notice-close{width:30px;height:30px;margin:-5px -7px 0 0;padding:0;border-radius:50%;background:var(--a-card);color:var(--a-text);font-size:18px;line-height:1}

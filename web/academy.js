@@ -65,7 +65,7 @@
   function renderOverview() {
     var v = node("section", null, "academy-view");
     var hero = node("div", null, "academy-hero");
-    hero.append(node("span", "Timecode Academy", "academy-kicker"), node("h2", "Влюбись в Таймкод"), node("p", "Семь коротких модулей помогут узнать продукт, находить компании и уверенно начинать деловые разговоры."));
+    hero.append(node("span", "Timecode Academy", "academy-kicker"), node("h2", "Влюбись в продукт"), node("p", "Семь коротких модулей помогут узнать Таймкод, находить компании и уверенно начинать деловые разговоры."));
     var actions = node("div", null, "academy-hero-actions");
     var next = allLessons().find(function (l) { return !state.overview.modules.some(function (m) { return m.id === l.id.slice(0, 3) && m.completed; }) && !isLessonDone(l.id); }) || allLessons()[0];
     actions.append(btn("Продолжить обучение", function () { openLesson(next.id); }), btn("Открыть программу", function () { setRoute("program", true); }, "secondary")); hero.append(actions); v.append(hero);
@@ -101,7 +101,8 @@
     var certNoticeDismissed = false; try { certNoticeDismissed = localStorage.getItem("timecode-academy-cert-notice-dismissed-v1") === "1"; } catch (_) {}
     if (!certNoticeDismissed) {
       var notice = node("div", null, "academy-notice academy-notice-dismissible"), noticeCopy = node("div", "Сертификационные требования относятся только к добровольному сертификату. Они не влияют на коммерческий статус партнёра.", "academy-notice-copy");
-      var closeNotice = btn("×", function () { notice.remove(); try { localStorage.setItem("timecode-academy-cert-notice-dismissed-v1", "1"); } catch (_) {} }, "academy-notice-close"); closeNotice.setAttribute("aria-label", "Закрыть уведомление"); closeNotice.title = "Закрыть уведомление";
+      var closeNotice = node("button", "×", "academy-notice-close"); closeNotice.type = "button"; closeNotice.setAttribute("aria-label", "Закрыть уведомление"); closeNotice.title = "Закрыть уведомление";
+      closeNotice.addEventListener("click", function () { notice.remove(); try { localStorage.setItem("timecode-academy-cert-notice-dismissed-v1", "1"); } catch (_) {} });
       notice.setAttribute("role", "note"); notice.append(noticeCopy, closeNotice); v.append(notice);
     }
     if (state.lessonId) { v.append(renderLesson(state.lessonId)); footer(v); setView(v); return; }
