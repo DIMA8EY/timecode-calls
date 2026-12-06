@@ -61,7 +61,7 @@ export function validateAcademyContent(): void {
   uniqueIds(scenarios, "trainer scenarios");
   uniqueIds(examCases, "exam cases");
   uniqueIds(achievements, "achievements");
-  if (modules.length !== 7 || flatLessons.length !== 30 || studyQuestions.length !== 60 || examQuestions.length !== 24 || scenarios.length !== 20 || examCases.length !== 6 || assignments.length !== 6 || evaluationFixtures.length !== 8 || achievements.length !== 12) {
+  if (modules.length !== 7 || flatLessons.length !== 30 || studyQuestions.length !== 60 || examQuestions.length !== 24 || scenarios.length !== 20 || examCases.length !== 6 || assignments.length !== 5 || evaluationFixtures.length !== 8 || achievements.length !== 12) {
     throw new Error("Timecode Academy: approved package counts do not match the versioned content");
   }
   const moduleIds = new Set(modules.map((m) => m.id));

@@ -729,8 +729,8 @@ const server = http.createServer(async (req, res) => {
       const assignmentSubmit = url.match(/^\/api\/partner\/academy\/assignments\/([a-z0-9]+)\/submit$/i);
       if (req.method === "POST" && assignmentSubmit) {
         throttle("academy-ai:" + partnerId, 80);
-        const b = await json<{ answer?: unknown; sources?: unknown }>(req, 50000);
-        return send(res, 200, await academyAssessment.submitAssignment(partnerId, assignmentSubmit[1]!, b.answer, b.sources));
+        const b = await json<{ answer?: unknown }>(req, 50000);
+        return send(res, 200, await academyAssessment.submitAssignment(partnerId, assignmentSubmit[1]!, b.answer));
       }
       const assignmentResult = url.match(/^\/api\/partner\/academy\/assignments\/([a-z0-9]+)\/result$/i);
       if (req.method === "GET" && assignmentResult) return send(res, 200, { attempts: academyAssessment.assignmentHistory(partnerId, assignmentResult[1]!) });

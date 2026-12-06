@@ -67,15 +67,17 @@ beforeAll(async () => {
 
 afterAll(() => { try { store?.db.close(); } catch { /* already closed */ } if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true }); });
 
-describe("Timecode Academy v1.0 approved content", () => {
+describe("Timecode Academy v1.0.1 approved content", () => {
   it("loads all approved content and preserves voluntary commercial access", () => {
     expect(() => validateAcademyContent()).not.toThrow();
-    expect(CONTENT_VERSION).toBe("1.0.0");
+    expect(CONTENT_VERSION).toBe("1.0.1");
     expect(modules).toHaveLength(7);
     expect(modules.flatMap((m) => m.lessons)).toHaveLength(30);
     expect(studyQuestions).toHaveLength(60);
     expect(examQuestions).toHaveLength(24);
-    expect(assignments).toHaveLength(6);
+    expect(assignments.map((assignment) => assignment.id)).toEqual(["a01", "a02", "a04", "a05", "a06"]);
+    const m03l05 = courseForClient().modules.find((module) => module.id === "m03")!.lessons.find((lesson) => lesson.id === "m03l05")!;
+    expect(m03l05.interaction).toMatchObject({ type: "template_ref", reference: "knowledge.json#lead_template" });
     expect(trainerPublic()).toHaveLength(20);
     expect(policy.course.voluntary).toBe(true);
     expect(policy.course.commercial_access_depends_on_academy).toBe(false);
@@ -303,13 +305,4 @@ describe("isolated academy services", () => {
     expect(certificates.publicCertificate(token)).toBeNull();
   }, 15000);
 
-  it("rejects local and private network addresses before fetching assignment sources", async () => {
-    expect(assessment.isAllowedPublicIp("8.8.8.8")).toBe(true);
-    expect(assessment.isAllowedPublicIp("127.0.0.1")).toBe(false);
-    expect(assessment.isAllowedPublicIp("10.1.2.3")).toBe(false);
-    expect(assessment.isAllowedPublicIp("169.254.169.254")).toBe(false);
-    expect(assessment.isAllowedPublicIp("::1")).toBe(false);
-    await expect(assessment.fetchPinnedHttps("https://127.0.0.1/metadata")).rejects.toThrow(/публичн/i);
-    await expect(assessment.fetchPinnedHttps("http://example.com/")).rejects.toThrow(/HTTPS/i);
-  });
 });
