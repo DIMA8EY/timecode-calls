@@ -76,7 +76,15 @@
     }); v.append(stats);
     v.append(sectionHead("Модули программы", "7 модулей · около 120 минут учебных материалов"));
     var grid = node("div", null, "academy-grid"); state.course.modules.forEach(function (m) { grid.append(moduleCard(m)); }); v.append(grid);
-    var note = node("div", null, "academy-notice"); note.append(node("strong", "Коммерческие инструменты доступны независимо от обучения."), document.createTextNode(" Ставки, начисления, выплаты и реферальный кабинет Академия не меняет.")); v.append(note); footer(v); setView(v);
+    var noteDismissed = false; try { noteDismissed = localStorage.getItem("timecode-academy-commercial-notice-dismissed") === "1"; } catch (_) {}
+    if (!noteDismissed) {
+      var note = node("div", null, "academy-notice academy-notice-dismissible"), copy = node("div", null, "academy-notice-copy");
+      copy.append(node("strong", "Коммерческие инструменты доступны независимо от обучения."), document.createTextNode(" Ставки, начисления, выплаты и реферальный кабинет Академия не меняет."));
+      var closeNote = node("button", "×", "academy-notice-close"); closeNote.type = "button"; closeNote.setAttribute("aria-label", "Закрыть уведомление"); closeNote.title = "Закрыть уведомление";
+      closeNote.addEventListener("click", function () { note.remove(); try { localStorage.setItem("timecode-academy-commercial-notice-dismissed", "1"); } catch (_) {} });
+      note.append(copy, closeNote); v.append(note);
+    }
+    footer(v); setView(v);
   }
   function earnedCount() { return state.overview.achievements.filter(function (a) { return a.earned; }).length; }
   function isLessonDone(id) { return Array.isArray(state.overview.completedLessonIds) && state.overview.completedLessonIds.indexOf(id) >= 0; }
