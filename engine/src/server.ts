@@ -1400,6 +1400,7 @@ const server = http.createServer(async (req, res) => {
     send(res, 404, { error: "Не найдено" });
   } catch (e) {
     if (e instanceof HttpError) return send(res, e.code, { error: e.message });
+    if (e instanceof academy.AcademyError) return send(res, e.status, { error: e.message });
     console.error(e);
     if (!res.headersSent) send(res, 500, { error: "Внутренняя ошибка. Попробуйте ещё раз." });
     else res.end();

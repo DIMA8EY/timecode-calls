@@ -12,6 +12,7 @@ const mockLlm = vi.hoisted(() => ({ response: "", calls: 0 }));
 vi.mock("../src/llm.js", () => ({
   llmName: () => "test-yandexgpt",
   completeWithLimit: async () => { mockLlm.calls++; return mockLlm.response; },
+  completeStructuredJson: async () => { mockLlm.calls++; return mockLlm.response; },
 }));
 
 let tempDir = "";
@@ -228,14 +229,22 @@ describe("isolated academy services", () => {
       .rejects.toThrow(/ознакомьтесь с правилами/i);
     expect(mockLlm.calls).toBe(callsBefore);
     academy.acceptAcademyNotice(partner, academy.ACADEMY_CONSENT_VERSION, true);
-    const learnerAnswer = "COURSE_ANSWER_SECRET: эта компания продаёт по телефону, руководитель хочет проверять качество звонков.";
+    const learnerAnswer = "COURSE_ANSWER_SECRET: Timecode Calls анализирует записи завершённых переговоров и помогает руководителю системно видеть повторяющиеся ошибки в общении менеджеров. Это упрощает контроль качества и помогает выбрать тему для обучения команды. Сервис не обещает рост продаж и не принимает решения вместо руководителя. Предлагаю бесплатно проверить до ста минут записей, если у вас есть подходящие материалы и такой анализ будет полезен. После теста обсудим результаты и решим, нужен ли следующий шаг.";
     const assignment = assignments.find((a) => a.id === "a01")!;
-    mockLlm.response = JSON.stringify({ status: "evaluated", criteria: assignment.criteria.map((c) => ({ name: c.name, score: c.max_points, evidence: "«руководитель хочет проверять качество звонков»" })), critical_errors: [], strengths: [], mistakes: [], recommendations: [], improved_answer: "" });
+    mockLlm.response = JSON.stringify({ status: "evaluated", criteria: assignment.criteria.map((c) => ({ name: c.name, score: c.max_points, evidence: "«Timecode Calls анализирует записи завершённых переговоров»" })), critical_errors: [], strengths: [], mistakes: [], recommendations: [], improved_answer: "" });
     const result = await assessment.submitAssignment(partner, "a01", learnerAnswer);
     expect(result).toMatchObject({ status: "evaluated", passed: true, score: 100 });
     const row = store.db.prepare("SELECT criteria_json FROM academy_assignment_attempts WHERE partner_id=? AND assignment_id='a01'").get(partner) as { criteria_json: string };
     expect(row.criteria_json).not.toContain("COURSE_ANSWER_SECRET");
     expect(JSON.stringify(assessment.assignmentHistory(partner, "a01"))).not.toContain("COURSE_ANSWER_SECRET");
+  });
+
+  it("asks for the required 40–70 word presentation before calling the grader", async () => {
+    const partner = makePartner("short-assignment");
+    academy.acceptAcademyNotice(partner, academy.ACADEMY_CONSENT_VERSION, true);
+    const callsBefore = mockLlm.calls;
+    await expect(assessment.submitAssignment(partner, "a01", "чм")).resolves.toMatchObject({ status: "needs_retry", passed: false, reason: expect.stringMatching(/40–70 слов/) });
+    expect(mockLlm.calls).toBe(callsBefore);
   });
 
   it("allows retry after invalid model evidence, then scores the exam once without storing written answers", async () => {

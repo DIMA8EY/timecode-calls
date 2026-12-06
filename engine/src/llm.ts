@@ -36,3 +36,31 @@ export async function completeWithLimit(system: string, messages: Msg[], tempera
   }
   throw new Error("Нет ключа модели: задайте YANDEX_GPT_KEY и YANDEX_FOLDER_ID");
 }
+
+/** Оценивание заданий Академии требует структурированного JSON; оставляем остальные LLM-вызовы без изменений. */
+export async function completeStructuredJson(system: string, messages: Msg[], schema: Record<string, unknown>, modelName?: string, maxTokens = 2500): Promise<string> {
+  const key = process.env.YANDEX_GPT_KEY || process.env.YANDEX_API_KEY;
+  const folder = process.env.YANDEX_FOLDER_ID;
+  if (!key || !folder) throw new Error("Нет ключа модели: задайте YANDEX_GPT_KEY и YANDEX_FOLDER_ID");
+  const model = modelName || process.env.YANDEX_GPT_MODEL || "yandexgpt";
+  // The legacy model alias needs an explicit latest revision in the Chat Completions URI.
+  const modelPath = model === "yandexgpt" ? "yandexgpt/latest" : model;
+  const response = await fetchRetry("https://ai.api.cloud.yandex.net/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Api-Key ${key}`, "Content-Type": "application/json", "OpenAI-Project": folder },
+    body: JSON.stringify({
+      model: `gpt://${folder}/${modelPath}`,
+      messages: [{ role: "system", content: system }, ...messages.map((message) => ({ role: message.role, content: message.text }))],
+      max_tokens: Math.max(100, Math.min(8000, Math.trunc(maxTokens))),
+      temperature: 0.1,
+      stream: false,
+      response_format: { type: "json_schema", json_schema: { name: "academy_assignment_grade", description: "Проверяемая оценка учебного задания Timecode Academy", strict: true, schema } },
+    }),
+  }, { timeoutMs: 30000 });
+  const data = await response.json() as { choices?: { message?: { content?: string; refusal?: string } }[]; error?: { message?: string } };
+  if (!response.ok) throw new Error(`YandexGPT: ${data.error?.message ?? response.status}`);
+  const choice = data.choices?.[0]?.message;
+  if (choice?.refusal) throw new Error("Модель не смогла проверить этот ответ");
+  if (typeof choice?.content !== "string" || !choice.content.trim()) throw new Error("Модель не вернула результат проверки");
+  return choice.content.trim();
+}
