@@ -487,7 +487,7 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
     {id:"payout",route:"payout",title:"Запрос выплаты",text:"Когда появится доступная сумма, отправьте запрос здесь. Мы сверим начисления и документы, после чего подтвердим выплату."},
     {id:"academy",target:'.partner-nav a[href="/partner/academy"]',title:"Академия",text:"Если захотите, пройдите уроки и потренируйтесь в продажах. Обучение не ограничивает доступ к ссылкам, начислениям или выплатам."}
    ];
-   tourSteps.forEach(function(step){if(step.route)step.target="#partner-view-title-"+step.route});
+   tourSteps.forEach(function(step){if(step.route)step.target=step.route==="academy"?'.partner-nav a[href="/partner/academy"]':'.partner-nav a[href="#'+step.route+'"]'});
    window.TimecodeTour.start({voiceGroup:"partner",steps:tourSteps,onStep:function(step){if(step.route)activateRoute(step.route,true)}});
   });
   if(sessionStorage.getItem("timecode_partner_tour_seen")!=="1"){
