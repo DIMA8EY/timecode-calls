@@ -212,7 +212,7 @@
 
   function renderKnowledge() {
     var v = node("section", null, "academy-view"); v.append(header("База знаний", "Скрипты, примеры компаний, ответы на возражения, словарь, шаблоны и план на первую неделю."));
-    var categories = [{key:"company_examples",label:"Компании"},{key:"scripts",label:"Скрипты"},{key:"objections",label:"Возражения"},{key:"dictionary",label:"Словарь"},{key:"templates",label:"Шаблоны"},{key:"playbook",label:"План работы"},{key:"week_plan",label:"7 дней"},{key:"commission_examples",label:"Комиссии"},{key:"trial_dialogues",label:"Диалоги"},{key:"honesty_memo",label:"Честные обещания"},{key:"precall_checklist",label:"Чек-лист"},{key:"feedback_templates",label:"Обратная связь"}];
+    var categories = [{key:"company_examples",label:"Компании"},{key:"scripts",label:"Скрипты"},{key:"objections",label:"Возражения"},{key:"dictionary",label:"Словарь"},{key:"templates",label:"Шаблоны"},{key:"playbook",label:"План работы"},{key:"week_plan",label:"7 дней"},{key:"commission_examples",label:"Комиссии"},{key:"trial_dialogues",label:"Диалоги"},{key:"precall_checklist",label:"Чек-листы"}];
     var bar = node("div", null, "academy-kb-search"), search = document.createElement("input"); search.type = "search"; search.placeholder = "Найти в материалах…"; search.className = "academy-field"; search.setAttribute("aria-label", "Поиск в базе знаний"); var filter = node("button", "Найти", "academy-btn secondary"); bar.append(search, filter); v.append(bar);
     var tags = node("div", null, "academy-tags"), list = node("div", null, "academy-kb-grid"), selected = "company_examples";
     function renderCategory() { tags.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.key === selected ? "true" : "false"); }); list.replaceChildren(); var q = search.value.trim().toLocaleLowerCase("ru-RU"); var entries = categoryItems(selected).filter(function (x) { return !q || JSON.stringify(x).toLocaleLowerCase("ru-RU").includes(q); }); if (!entries.length) list.append(node("p", "По этому запросу ничего не найдено.", "academy-empty")); entries.forEach(function (item, i) { appendKnowledgeItem(list, item, selected, i); }); }
@@ -223,9 +223,7 @@
     var k = state.knowledge;
     if (key === "templates") return [{title:"Карточка потенциального клиента",body:k.lead_template},{title:"Передача лида основателю",body:k.handoff_template}];
     if (key === "playbook") return [k.playbook];
-    if (key === "honesty_memo") return [{title:"Памятка честных обещаний",body:k.honesty_memo}];
-    if (key === "precall_checklist") return [{title:"Чек-лист перед контактом",body:k.precall_checklist}];
-    if (key === "feedback_templates") return [k.feedback_templates];
+    if (key === "precall_checklist") return [{title:"Перед контактом",body:k.precall_checklist},{title:"Передача лида основателю",body:k.handoff_checklist}];
     if (key === "week_plan") return (k.week_plan || []).concat([{title:"Примечание",text:k.week_plan_note}]);
     var value = k[key]; return Array.isArray(value) ? value : value == null ? [] : [value];
   }
@@ -288,15 +286,6 @@
       title("Коротко о работе партнёра");
       [["Продукт",item.product],["Кому подходит",item.target],["Как начать разговор",item.interest],["Передача клиента",item.handoff],["Важно",item.forbidden]].forEach(function (row) { kbField(content, row[0], row[1]); });
       copyText = [["Продукт",item.product],["Кому подходит",item.target],["Как начать разговор",item.interest],["Передача клиента",item.handoff]].map(function (row) { return row.join(": "); }).join("\n");
-    } else if (category === "feedback_templates") {
-      title("Шаблоны обратной связи");
-      [["Успешная проверка",item.pass],["Что улучшить",item.fail],["Техническая ошибка",item.technical]].forEach(function (row) { kbField(content, row[0], row[1]); });
-      copyText = [item.pass,item.fail,item.technical].filter(Boolean).join("\n\n");
-    } else if (category === "honesty_memo") {
-      title("Памятка честных обещаний", "Рекомендации");
-      var memo = typeof item === "string" ? item : item.body;
-      kbField(content, "", memo);
-      copyText = memo || "";
     } else {
       title(item.title || (typeof item === "string" ? item : "Материал"));
       if (typeof item === "string") kbField(content, "", item);
