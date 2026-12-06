@@ -631,18 +631,18 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url === "/api/partners/apply") {
       throttle("partner:" + ip);
-      const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; invitedByCode?:unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
+      const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; partnerType?: unknown; company?: unknown; invitedByCode?:unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
       if (b.agreement !== true || b.agreementVersion !== store.PARTNER_AGREEMENT_VERSION) throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
       if (b.consent !== true || b.consentVersion !== "3.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
-      const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company:"", partnerType:"Самозанятый (НПД)", note:"", inn:"", invitedByCode:String(b.invitedByCode || ""), agreementVersion: String(b.agreementVersion || ""), consentVersion: String(b.consentVersion || "") };
-      let registration:{code:string;applicationId:number};
+      const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company:String(b.company || ""), partnerType:String(b.partnerType || "Самозанятый (НПД)"), note:"", inn:"", invitedByCode:String(b.invitedByCode || ""), agreementVersion: String(b.agreementVersion || ""), consentVersion: String(b.consentVersion || "") };
+      let registration:{code:string;applicationId:number;partnerType:string};
       try { registration=store.addPartnerApplication(d); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить заявку")); }
       const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
       const partnerUrl=`${siteUrl(req)}/partner`;
       const referralUrl=`${siteUrl(req)}/?ref=${encodeURIComponent(registration.code)}`;
-      void notifyOwner("Новый партнёр зарегистрирован", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
-      return send(res, 200, { ok: true, partnerUrl, referralUrl });
+      void notifyOwner("Новый партнёр зарегистрирован", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nФорма участия: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
+      return send(res, 200, { ok: true, partnerUrl, referralUrl, partnerType:registration.partnerType });
     }
     if (req.method === "POST" && url === "/api/partner/login") {
       throttle("partner-login:" + ip, 5);
@@ -682,11 +682,23 @@ const server = http.createServer(async (req, res) => {
       const b=await json<{inn?:unknown}>(req);
       const inn=String(b.inn||"").trim();
       try { store.savePartnerNpdInn(partnerId,inn); } catch(e) { throw new HttpError(400,userMsg(e,"Проверьте ИНН")); }
+      const partner=store.partnerDashboardFor(partnerId)?.partner;
+      const mailSent=await notifyOwner("Партнёр добавил ИНН для проверки НПД",`Партнёр: ${partner?.name || "—"}\nEmail: ${partner?.email || "—"}\nФорма участия: ${partner?.partner_type || "—"}\nИНН: ${inn}`);
       let verified;
       try { verified=await checkNpd(inn); } catch(e) { throw new HttpError(503,userMsg(e,"ФНС временно недоступна. Попробуйте позже.")); }
       store.recordNpdCheck(partnerId,verified.date,verified.active);
-      if(!verified.active) throw new HttpError(422,"ФНС не подтвердила действующий статус НПД. Начисления сохраняются, выплата пока недоступна.");
-      return send(res,200,{ok:true,verified:true,message:"Статус НПД подтверждён. Выплаты доступны."});
+      if(!verified.active) throw new HttpError(422,"ФНС не подтвердила действующий статус НПД. Начисления сохраняются, выплата пока недоступна."+(mailSent?"":" Письмо команде не отправилось."));
+      return send(res,200,{ok:true,verified:true,message:mailSent?"Статус НПД подтверждён. Выплаты доступны.":"Статус НПД подтверждён, но письмо команде не отправилось."});
+    }
+    if(req.method==="POST" && url==="/api/partner/tax-inn") {
+      const partnerId=store.partnerIdBySession(cookie(req,"partner_sid"));
+      if(!partnerId) throw new HttpError(401,"Войдите в кабинет партнёра");
+      const b=await json<{inn?:unknown}>(req);
+      const inn=String(b.inn||"").trim();
+      try { store.savePartnerBusinessInn(partnerId,inn); } catch(e) { throw new HttpError(400,userMsg(e,"Проверьте ИНН")); }
+      const partner=store.partnerDashboardFor(partnerId)?.partner;
+      const mailSent=await notifyOwner("Партнёр добавил ИНН",`Партнёр: ${partner?.name || "—"}\nEmail: ${partner?.email || "—"}\nФорма участия: ${partner?.partner_type || "—"}\nКомпания: ${partner?.company || "—"}\nИНН: ${inn}`);
+      return send(res,200,{ok:true,message:mailSent?"ИНН сохранён. Команда получила уведомление.":"ИНН сохранён, но письмо команде не отправилось. Напишите в поддержку."});
     }
     if (req.method === "POST" && url === "/api/partner/accept-terms") {
       const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
@@ -983,17 +995,9 @@ const server = http.createServer(async (req, res) => {
       const b = await json<{ id?: unknown; status?: unknown }>(req);
       const status = b.status === "approved" || b.status === "rejected" ? b.status : "";
       const id = Number(b.id);
-      let verified: {date:string;active:boolean}|null=null;
       const partnerType=status === "approved" ? store.applicationPartnerType(id) : null;
       if(status === "approved" && !partnerType) throw new HttpError(400,"Заявка партнёра не найдена");
-      if(status === "approved" && partnerType && store.partnerRequiresNpd(partnerType)) {
-        const inn=store.applicationInn(id);
-        if(!inn) throw new HttpError(400,"Для допуска партнёра на НПД нужен ИНН");
-        try { verified=await checkNpd(inn); } catch(e) { throw new HttpError(503,userMsg(e,"ФНС недоступна")); }
-        if(!verified.active) throw new HttpError(400,"ФНС не подтвердила действующий статус НПД");
-      }
       if (!status || !store.setPartnerApplicationStatus(id, status)) throw new HttpError(400, "Не удалось изменить статус заявки");
-      if(verified) store.recordNpdCheckForApplication(id,verified.date,true);
       const application = store.partnerApplication(id);
       const partnerUrl = application?.code ? `${siteUrl(req)}/partner` : null;
       const referralUrl = application?.code ? `${siteUrl(req)}/?ref=${encodeURIComponent(application.code)}` : null;

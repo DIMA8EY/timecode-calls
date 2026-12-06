@@ -349,13 +349,12 @@ export async function submitExam(partnerId: number, attemptId: string, theoryAns
   const passed = isExamPassingScore(total, assessment.criticalErrors.length);
   const overview = await import("./academy.js").then((m) => m.academyOverview(partnerId));
   const eligible = overview.certification.eligibleToCertify;
-  const certEnabled = process.env.ACADEMY_CERTIFICATION_ENABLED === "1";
-  const canIssue = passed && eligible && certEnabled;
+  const canIssue = passed && eligible;
   let certificate: { id: string; issuedAt: number } | null = null;
   const compactResult = () => ({
     theoryScore, practiceScore, totalScore: total, examPassed: passed,
     certificationEligible: eligible, certificateIssued: Boolean(certificate),
-    certificationEnabled: certEnabled,
+    certificationEnabled: true,
     criticalErrorCodes: assessment.criticalErrors.map((e) => e.code),
     checks: Object.fromEntries(EXAM_CHECKS.map((k) => [k, assessment.checks[k]])),
   });
@@ -374,7 +373,7 @@ export async function submitExam(partnerId: number, attemptId: string, theoryAns
     db.prepare("INSERT INTO academy_events(partner_id,event,created,details_json) VALUES(?,?,?,?)").run(partnerId, "exam_scored", now(), stringify({ attemptId, totalScore: total, passed, certificationEligible: eligible, certificateIssued: Boolean(certificate), criticalErrorCount: assessment.criticalErrors.length }));
     db.exec("COMMIT");
   } catch (e) { try { db.exec("ROLLBACK"); } catch { /* transaction may already be closed */ } throw e; }
-  return { status: "evaluated", theoryScore, theoryCorrect: theory.correct, theoryCount: theory.count, practiceScore, totalScore: total, passScore: PASS_SCORE, examPassed: passed, criticalErrors: assessment.criticalErrors, checks: assessment.checks, evidence: assessment.evidence, strengths: assessment.strengths, mistakes: assessment.mistakes, recommendations: assessment.recommendations, improvedAnswer: assessment.improvedAnswer, certificationEligible: eligible, certificationEnabled: certEnabled, certificate: certificate ? { id: certificate.id, issuedAt: certificate.issuedAt } : null, model: process.env.YANDEX_GPT_MODEL || "yandexgpt" };
+  return { status: "evaluated", theoryScore, theoryCorrect: theory.correct, theoryCount: theory.count, practiceScore, totalScore: total, passScore: PASS_SCORE, examPassed: passed, criticalErrors: assessment.criticalErrors, checks: assessment.checks, evidence: assessment.evidence, strengths: assessment.strengths, mistakes: assessment.mistakes, recommendations: assessment.recommendations, improvedAnswer: assessment.improvedAnswer, certificationEligible: eligible, certificationEnabled: true, certificate: certificate ? { id: certificate.id, issuedAt: certificate.issuedAt } : null, model: process.env.YANDEX_GPT_MODEL || "yandexgpt" };
 }
 
 function modulesForExamCompletion() { return ["m07l01", "m07l02"]; }

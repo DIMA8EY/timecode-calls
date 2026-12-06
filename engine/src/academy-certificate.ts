@@ -13,7 +13,7 @@ const certificateToken = () => crypto.randomBytes(32).toString("base64url");
 const certificateId = () => `TCA-${crypto.randomBytes(8).toString("hex").toUpperCase()}`;
 
 export function issueCertificate(partnerId: number, examAttemptId: string, score: number, version: string) {
-  if (score < 90 || score > 100 || !Number.isInteger(score) || process.env.ACADEMY_CERTIFICATION_ENABLED !== "1") throw new AcademyError("Выдача сертификатов пока закрыта до пилотной проверки", 503);
+  if (score < 90 || score > 100 || !Number.isInteger(score)) throw new AcademyError("Для сертификата необходимо набрать не менее 90 баллов", 422);
   const existing = db.prepare("SELECT id,issued_at FROM academy_certificates WHERE partner_id=? AND exam_attempt_id=?").get(partnerId, examAttemptId) as { id: string; issued_at: number } | undefined;
   if (existing) return { id: existing.id, issuedAt: existing.issued_at };
   const token = certificateToken(), certId = certificateId(), stamp = Date.now();

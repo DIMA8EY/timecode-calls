@@ -1619,15 +1619,21 @@ export function addPartnerApplication(d: { name: string; email: string; telegram
   if (name.length < 2) throw new UserError("Укажите имя");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new UserError("Укажите корректный email");
   if (!/^@[A-Za-z][A-Za-z0-9_]{4,31}$/.test(telegram)) throw new UserError("Укажите Telegram в формате @username");
-  const partnerType = "Самозанятый (НПД)";
+  const allowedTypes = ["Самозанятый", "Самозанятый (НПД)", "ИП (НПД)", "ИП", "ООО"];
+  const partnerType = d.partnerType.trim();
+  const company = d.company.trim().slice(0, 240);
+  const inn = d.inn.trim();
+  if (!allowedTypes.includes(partnerType)) throw new UserError("Выберите форму участия");
+  if (partnerType === "ООО" && !company) throw new UserError("Укажите название ООО");
+  if (inn && !new RegExp(`^\\d{${partnerType === "ООО" ? 10 : 12}}$`).test(inn)) throw new UserError("Проверьте длину ИНН для выбранной формы участия");
   const activateImmediately = d.agreementVersion === PARTNER_AGREEMENT_VERSION;
   const invitedBy = d.invitedByCode?.trim() || null;
   if (invitedBy && !db.prepare("SELECT id FROM partners WHERE code=? AND status='active'").get(invitedBy)) throw new UserError("Код пригласившего партнёра не найден");
   const stamp = now();
   db.exec("BEGIN IMMEDIATE");
   try {
-    const result=db.prepare("INSERT INTO partner_applications (created,name,email,telegram,company,partner_type,note,agreement_version,agreement_at,consent_version,consent_at,status,inn,invited_by_code) VALUES (?,?,?,?,?,?,?,?,?,?,?, ?,NULL,?)")
-      .run(stamp, name, email, telegram, "", partnerType, "", d.agreementVersion, stamp, d.consentVersion, stamp, activateImmediately?"approved":"pending", invitedBy);
+    const result=db.prepare("INSERT INTO partner_applications (created,name,email,telegram,company,partner_type,note,agreement_version,agreement_at,consent_version,consent_at,status,inn,invited_by_code) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(stamp, name, email, telegram, company, partnerType, "", d.agreementVersion, stamp, d.consentVersion, stamp, activateImmediately?"approved":"pending", inn || null, invitedBy);
     let code="";
     if(activateImmediately){
       do { code=crypto.randomBytes(5).toString("hex"); } while(db.prepare("SELECT 1 FROM partners WHERE code=?").get(code));
@@ -1635,7 +1641,7 @@ export function addPartnerApplication(d: { name: string; email: string; telegram
       db.prepare("INSERT INTO partners (application_id,created,code,status,invited_by_partner_id) VALUES (?,?,?,'active',?)").run(Number(result.lastInsertRowid),stamp,code,parent?.id??null);
     }
     db.exec("COMMIT");
-    return {code,applicationId:Number(result.lastInsertRowid)};
+    return {code,applicationId:Number(result.lastInsertRowid),partnerType};
   } catch(e) { db.exec("ROLLBACK"); throw e; }
 }
 export function listPartnerApplications() {
@@ -1665,19 +1671,33 @@ export function partnerTypeForPayout(requestId:number): string | null {
 export function partnerRequiresNpd(partnerType:string): boolean {
   return ["Самозанятый", "Самозанятый (НПД)", "ИП (НПД)"].includes(partnerType);
 }
+export function partnerRequiresBusinessInn(partnerType:string): boolean {
+  return ["ИП", "ООО"].includes(partnerType);
+}
 export function recordNpdCheck(partnerId:number, date:string, active:boolean): void {
   db.prepare("INSERT INTO partner_npd_checks(partner_id,checked_at,request_date,status,source) VALUES(?,?,?,?,?)").run(partnerId,now(),date,active?1:0,"FNS API");
 }
 export function savePartnerNpdInn(partnerId:number,inn:string):void {
   if(!/^\d{12}$/.test(inn)) throw new UserError("Введите ИНН из 12 цифр");
+  const partnerType=(db.prepare("SELECT a.partner_type FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {partner_type:string}|undefined)?.partner_type;
+  if(!partnerType || !partnerRequiresNpd(partnerType)) throw new UserError("Для выбранной формы участия проверка НПД не нужна");
   const updated=db.prepare("UPDATE partner_applications SET inn=? WHERE id=(SELECT application_id FROM partners WHERE id=? AND status='active')").run(inn,partnerId);
   if(!Number(updated.changes)) throw new UserError("Кабинет партнёра не найден");
   db.prepare("UPDATE partner_npd_checks SET status=0 WHERE partner_id=?").run(partnerId);
 }
+export function savePartnerBusinessInn(partnerId:number,inn:string):void {
+  const partner=db.prepare("SELECT a.partner_type,a.company FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {partner_type:string;company:string|null}|undefined;
+  if(!partner || !partnerRequiresBusinessInn(partner.partner_type)) throw new UserError("Для этой формы участия ввод ИНН организации недоступен");
+  const digits=partner.partner_type === "ООО" ? 10 : 12;
+  if(!new RegExp(`^\\d{${digits}}$`).test(inn)) throw new UserError(`Введите ИНН ${partner.partner_type === "ООО" ? "ООО из 10" : "ИП из 12"} цифр`);
+  if(partner.partner_type === "ООО" && !partner.company?.trim()) throw new UserError("В профиле не указано название ООО. Напишите в поддержку кабинета.");
+  const updated=db.prepare("UPDATE partner_applications SET inn=? WHERE id=(SELECT application_id FROM partners WHERE id=? AND status='active')").run(inn,partnerId);
+  if(!Number(updated.changes)) throw new UserError("Кабинет партнёра не найден");
+}
 export function partnerNpdStatus(partnerId:number):{verified:boolean;checkedAt:number|null;inn:string|null} {
   const row=db.prepare("SELECT c.status,c.checked_at FROM partner_npd_checks c WHERE c.partner_id=? ORDER BY c.checked_at DESC,c.id DESC LIMIT 1").get(partnerId) as {status:number;checked_at:number}|undefined;
   const inn=partnerInn(partnerId);
-  return {verified:row?.status===1,checkedAt:row?.checked_at??null,inn:row?.status===1?inn:null};
+  return {verified:row?.status===1,checkedAt:row?.checked_at??null,inn};
 }
 export function recordNpdCheckForApplication(applicationId:number,date:string,active:boolean):void {
   const partner=db.prepare("SELECT id FROM partners WHERE application_id=?").get(applicationId) as {id:number}|undefined;
@@ -1829,7 +1849,7 @@ export function partnerDashboard(code: string) {
   return partnerDashboardFor(Number((db.prepare("SELECT id FROM partners WHERE code=?").get(code) as {id:number}).id));
 }
 export function partnerDashboardFor(partnerId: number) {
-  const p = db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram,a.agreement_version,a.partner_type FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string;agreement_version:string;partner_type:string}|undefined;
+  const p = db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram,a.agreement_version,a.partner_type,a.company,a.inn FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string;agreement_version:string;partner_type:string;company:string|null;inn:string|null}|undefined;
   if (!p) return null;
   const rows = db.prepare("SELECT payment_amount,rate,amount,created,status,paid_at,payout_ref FROM partner_commissions WHERE partner_id=? ORDER BY created DESC").all(p.id) as {payment_amount:number;rate:number;amount:number;created:number;status:string;paid_at:number|null;payout_ref:string|null}[];
   const subRows=db.prepare("SELECT amount,created,status FROM subpartner_commissions WHERE parent_partner_id=? ORDER BY created DESC").all(p.id) as {amount:number;created:number;status:string}[];
@@ -1866,6 +1886,7 @@ export function createPartnerPayoutRequestFor(partnerId:number) {
   const partner=db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram,a.partner_type,a.agreement_version FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string;partner_type:string;agreement_version:string}|undefined;
   if(!partner) throw new UserError("Партнёр не найден");
   if(partner.agreement_version==="6.4" && partnerRequiresNpd(partner.partner_type) && !partnerNpdStatus(partner.id).verified) throw new UserError("Подтвердите действующий статус НПД в кабинете перед запросом выплаты");
+  if(partnerRequiresBusinessInn(partner.partner_type) && !partnerInn(partner.id)) throw new UserError("Добавьте ИНН для выбранной формы участия в кабинете перед запросом выплаты");
   db.exec("BEGIN IMMEDIATE");
   try {
     const pending=db.prepare("SELECT id,amount,created,status FROM partner_payout_requests WHERE partner_id=? AND status='pending' ORDER BY created DESC LIMIT 1").get(partner.id) as {id:number;amount:number;created:number;status:string}|undefined;

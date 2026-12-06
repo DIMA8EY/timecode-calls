@@ -55,7 +55,6 @@ beforeAll(async () => {
   process.env.DATA_DIR = tempDir;
   process.env.SKIP_DOTENV = "1";
   process.env.NO_LISTEN = "1";
-  process.env.ACADEMY_CERTIFICATION_ENABLED = "0";
   delete process.env.YANDEX_GPT_KEY;
   delete process.env.YANDEX_GPT_API_KEY;
   [store, academy, assessment, certificates] = await Promise.all([
@@ -264,7 +263,7 @@ describe("isolated academy services", () => {
     practice.first_contact += ` ${answerSecret}`;
     mockLlm.response = validExamAssessment();
     const result = await assessment.submitExam(partner, attempt.attemptId, answers, practice);
-    expect(result).toMatchObject({ status: "evaluated", totalScore: 100, examPassed: true, certificate: null, certificationEnabled: false });
+    expect(result).toMatchObject({ status: "evaluated", totalScore: 100, examPassed: true, certificate: null, certificationEnabled: true });
     const saved = store.db.prepare("SELECT question_snapshot_json,result_json FROM academy_exam_attempts WHERE id=?").get(attempt.attemptId) as { question_snapshot_json: string; result_json: string };
     expect(saved.question_snapshot_json).not.toContain(answerSecret);
     expect(saved.result_json).not.toContain(answerSecret);

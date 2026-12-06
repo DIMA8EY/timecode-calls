@@ -95,7 +95,7 @@ export function academyOverview(partnerId: number) {
     latestLessonId: state.latest_lesson_id,
     latestActivity: recent?.created ?? state.updated,
     consent: { version: state.consent_version, acceptedAt: state.consent_at },
-    certification: { eligibleToCertify: allCoreComplete, enabled: process.env.ACADEMY_CERTIFICATION_ENABLED === "1", passScore: PASS_SCORE, attemptsUnlimited: true, hardTimeLimit: false, certificate: certificate ? { id: certificate.id, score: certificate.score, version: certificate.content_version, issuedAt: certificate.issued_at, public: Boolean(certificate.public_opt_in_at && !certificate.revoked_at), revoked: Boolean(certificate.revoked_at) } : null },
+    certification: { eligibleToCertify: allCoreComplete, enabled: true, passScore: PASS_SCORE, attemptsUnlimited: true, hardTimeLimit: false, certificate: certificate ? { id: certificate.id, score: certificate.score, version: certificate.content_version, issuedAt: certificate.issued_at, public: Boolean(certificate.public_opt_in_at && !certificate.revoked_at), revoked: Boolean(certificate.revoked_at) } : null },
     achievements: achievementDefs,
     commercial: { partnerName: dashboard.partner.name, referralCode: dashboard.partner.code },
     limitations: { firstQualifiedLeadAchievement: "not_trackable_in_current_partner_lead_flow" },
@@ -217,7 +217,7 @@ export function academyAdminOverview() {
       aiRetries: Number((db.prepare("SELECT COUNT(*) AS n FROM academy_exam_attempts WHERE status='needs_retry'").get() as { n: number }).n),
     },
     modules: modules.map((m) => ({ id: m.id, title: m.title, completions: partnerIds.filter((partnerId) => moduleRequirements(partnerId).find((status) => status.id === m.id)?.completed).length })),
-    certificationEnabled: process.env.ACADEMY_CERTIFICATION_ENABLED === "1",
+    certificationEnabled: true,
     latestEvents: (db.prepare("SELECT event,created,details_json FROM academy_events ORDER BY created DESC,id DESC LIMIT 50").all() as { event: string; created: number; details_json: string }[]).map((e) => ({ event: e.event, created: e.created, details: parse(e.details_json, {}) })),
   };
 }
