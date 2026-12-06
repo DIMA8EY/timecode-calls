@@ -631,15 +631,18 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url === "/api/partners/apply") {
       throttle("partner:" + ip);
-      const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; company?: unknown; partnerType?: unknown; note?: unknown; inn?:unknown; invitedByCode?:unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
+      const b = await json<{ name?: unknown; email?: unknown; telegram?: unknown; invitedByCode?:unknown; agreement?: unknown; agreementVersion?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
       if (b.agreement !== true || b.agreementVersion !== store.PARTNER_AGREEMENT_VERSION) throw new HttpError(400, "Нужно принять актуальные условия партнёрской программы");
       if (b.consent !== true || b.consentVersion !== "3.0") throw new HttpError(400, "Нужно дать отдельное согласие на обработку персональных данных");
-      const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company: String(b.company || ""), partnerType: String(b.partnerType || ""), note: String(b.note || ""), inn:String(b.inn || ""), invitedByCode:String(b.invitedByCode || ""), agreementVersion: String(b.agreementVersion || ""), consentVersion: String(b.consentVersion || "") };
-      try { store.addPartnerApplication(d); }
+      const d = { name: String(b.name || ""), email: String(b.email || ""), telegram: String(b.telegram || ""), company:"", partnerType:"Самозанятый (НПД)", note:"", inn:"", invitedByCode:String(b.invitedByCode || ""), agreementVersion: String(b.agreementVersion || ""), consentVersion: String(b.consentVersion || "") };
+      let registration:{code:string;applicationId:number};
+      try { registration=store.addPartnerApplication(d); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить заявку")); }
       const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
-      void notifyOwner("Новая заявка партнёра", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nТип: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
-      return send(res, 200, { ok: true });
+      const partnerUrl=`${siteUrl(req)}/partner`;
+      const referralUrl=`${siteUrl(req)}/?ref=${encodeURIComponent(registration.code)}`;
+      void notifyOwner("Новый партнёр зарегистрирован", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
+      return send(res, 200, { ok: true, partnerUrl, referralUrl });
     }
     if (req.method === "POST" && url === "/api/partner/login") {
       throttle("partner-login:" + ip, 5);
@@ -672,6 +675,18 @@ const server = http.createServer(async (req, res) => {
       const d = store.partnerDashboardFor(partnerId);
       if (!d) throw new HttpError(401, "Кабинет партнёра недоступен");
       return send(res, 200, d);
+    }
+    if(req.method==="POST" && url==="/api/partner/npd/verify") {
+      const partnerId=store.partnerIdBySession(cookie(req,"partner_sid"));
+      if(!partnerId) throw new HttpError(401,"Войдите в кабинет партнёра");
+      const b=await json<{inn?:unknown}>(req);
+      const inn=String(b.inn||"").trim();
+      try { store.savePartnerNpdInn(partnerId,inn); } catch(e) { throw new HttpError(400,userMsg(e,"Проверьте ИНН")); }
+      let verified;
+      try { verified=await checkNpd(inn); } catch(e) { throw new HttpError(503,userMsg(e,"ФНС временно недоступна. Попробуйте позже.")); }
+      store.recordNpdCheck(partnerId,verified.date,verified.active);
+      if(!verified.active) throw new HttpError(422,"ФНС не подтвердила действующий статус НПД. Начисления сохраняются, выплата пока недоступна.");
+      return send(res,200,{ok:true,verified:true,message:"Статус НПД подтверждён. Выплаты доступны."});
     }
     if (req.method === "POST" && url === "/api/partner/accept-terms") {
       const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
