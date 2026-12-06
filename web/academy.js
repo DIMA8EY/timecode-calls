@@ -65,7 +65,7 @@
   function renderOverview() {
     var v = node("section", null, "academy-view");
     var hero = node("div", null, "academy-hero");
-    hero.append(node("span", "Timecode Academy", "academy-kicker"), node("h2", "Влюбись в продукт"), node("p", "Семь коротких модулей помогут узнать Таймкод, находить компании и уверенно начинать деловые разговоры."));
+    hero.append(node("span", "Timecode Academy", "academy-kicker"), node("h2", "Научись привлекать B2B-клиентов и развивай навыки переговоров"), node("p", "Семь коротких модулей: продукт, поиск компаний, деловое общение и передача лида. Иди в удобном порядке, возвращайся к урокам с любого устройства."));
     var actions = node("div", null, "academy-hero-actions");
     var next = allLessons().find(function (l) { return !state.overview.modules.some(function (m) { return m.id === l.id.slice(0, 3) && m.completed; }) && !isLessonDone(l.id); }) || allLessons()[0];
     actions.append(btn("Продолжить обучение", function () { openLesson(next.id); }), btn("Открыть программу", function () { setRoute("program", true); }, "secondary")); hero.append(actions); v.append(hero);
@@ -92,7 +92,7 @@
   function moduleCard(m) {
     var status = moduleStatus(m.id), c = node("article", null, "academy-module");
     var top = node("div", null, "academy-module-top"); top.append(node("span", m.id.toUpperCase(), "academy-module-id"), node("span", (status && status.completed ? "Завершён" : status && status.lessonsCompleted ? "В процессе" : "Не начат"), "academy-pill" + (status && status.completed ? " done" : ""))); c.append(top);
-    c.append(node("h3", moduleDisplayTitle(m)), node("p", (status ? status.lessonsCompleted : 0) + " из " + m.lessons.length + " уроков · " + m.target_minutes + " минут")); c.append(btn("Открыть модуль", function () { state.moduleId = m.id; state.lessonId = null; setRoute("program", true); renderProgram(); }, "secondary small")); return c;
+    c.append(node("h3", m.id === "m01" ? "Влюбись в продукт" : moduleDisplayTitle(m)), node("p", (status ? status.lessonsCompleted : 0) + " из " + m.lessons.length + " уроков · " + m.target_minutes + " минут")); c.append(btn("Открыть модуль", function () { state.moduleId = m.id; state.lessonId = null; setRoute("program", true); renderProgram(); }, "secondary small")); return c;
   }
   function sectionHead(title, text) { var x = node("div", null, "academy-section-head"); x.append(node("h3", title), node("span", text)); return x; }
 
