@@ -84,10 +84,32 @@
 @keyframes tc-hello-progress-fill { to { transform: scaleX(1) } }
 @keyframes tc-hello-lift { to { transform: translateY(-102%); visibility: hidden } }
 @media (max-width: 600px) {
-  .tc-hello-word { width: 94vw; }
-  .tc-hello-word path { stroke-width: 10; }
-  .tc-hello-caption { letter-spacing: .18em; }
-  .tc-hello-progress { right: 18px; bottom: max(18px, env(safe-area-inset-bottom)); left: 18px; }
+  .tc-hello-intro { min-height: 100svh; min-height: 100dvh; }
+  .tc-hello-copy {
+    gap: clamp(16px, 3vh, 24px);
+    padding: 20px 24px;
+    transform: none;
+    animation-name: tc-hello-copy-in-mobile;
+    animation-duration: .55s;
+  }
+  .tc-hello-word { width: min(78vw, 430px); max-height: 24svh; }
+  .tc-hello-word path { stroke-width: 10; animation-duration: 1.3s; }
+  .tc-hello-caption {
+    max-width: 32ch;
+    font-size: clamp(10px, 2.8vw, 12px);
+    line-height: 1.6;
+    letter-spacing: .13em;
+    text-align: center;
+    animation-delay: .85s;
+    animation-duration: .4s;
+  }
+  .tc-hello-progress { right: 18px; bottom: max(14px, env(safe-area-inset-bottom)); left: 18px; }
+  .tc-hello-progress::after { animation-duration: 1.55s; }
+  .tc-hello-intro--lift { animation-duration: .55s; }
+}
+@keyframes tc-hello-copy-in-mobile {
+  from { opacity: 0; transform: translateY(3vh) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
   .tc-hello-intro,.tc-hello-copy,.tc-hello-word,.tc-hello-word path,.tc-hello-caption,.tc-hello-progress,.tc-hello-progress::after { animation: none !important; }

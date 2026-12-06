@@ -30,12 +30,13 @@
     intro.innerHTML = '<div class="tc-hello-copy"><svg class="tc-hello-word" viewBox="0 -200 620 230" focusable="false"><path d="' + buildHelloPath() + '" pathLength="1" /></svg><span class="tc-hello-caption">Добро пожаловать в Таймкод</span></div><div class="tc-hello-progress" aria-hidden="true"></div>';
     document.body.appendChild(intro);
 
+    var compact = window.matchMedia && window.matchMedia("(max-width: 600px)").matches;
     window.setTimeout(function () {
       intro.classList.add("tc-hello-intro--lift");
-    }, 2640);
+    }, compact ? 1650 : 2640);
     window.setTimeout(function () {
       intro.remove();
-    }, 3420);
+    }, compact ? 2220 : 3420);
   }
 
   window.TimecodeHello = { play: play };
