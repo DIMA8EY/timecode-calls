@@ -12,3 +12,4 @@
 
 .academy-quiz-launch{margin-top:16px}
 .academy-notice-close{width:30px;height:30px;margin:-5px -7px 0 0;padding:0;border-radius:50%;background:var(--a-card);color:var(--a-text);font-size:18px;line-height:1}
+.academy-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.academy-lesson-complete{margin-top:24px}.academy-lesson-nav{margin-top:12px}.academy-interaction>.academy-btn{margin-top:12px}

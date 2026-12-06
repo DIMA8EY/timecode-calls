@@ -127,8 +127,8 @@
     box.append(node("h2", data.title)); renderSafeText(box, data.body); renderInteraction(box, data);
     var done = isLessonDone(id); var completeBtn = btn(done ? "Урок завершён" : "Отметить урок завершённым", function () {
       completeBtn.disabled = true; api("/lessons/" + encodeURIComponent(id) + "/complete", {}, "POST").then(function (o) { state.overview = o; state._lessonsDone = state._lessonsDone || {}; state._lessonsDone[id] = true; renderProgram(); }).catch(function (e) { showInline(box, e.message, true); completeBtn.disabled = false; });
-    }, done ? "secondary" : ""); completeBtn.disabled = done; var completeActions = node("div", null, "academy-row-actions"); completeActions.append(completeBtn); box.append(completeActions);
-    var all = allLessons(), idx = all.findIndex(function (x) { return x.id === id; }), nav = node("div", null, "academy-row-actions");
+    }, done ? "secondary" : ""); completeBtn.disabled = done; var completeActions = node("div", null, "academy-row-actions academy-lesson-complete"); completeActions.append(completeBtn); box.append(completeActions);
+    var all = allLessons(), idx = all.findIndex(function (x) { return x.id === id; }), nav = node("div", null, "academy-row-actions academy-lesson-nav");
     if (idx > 0) nav.append(btn("← Предыдущий", function () { openLesson(all[idx - 1].id); }, "secondary small")); if (idx < all.length - 1) nav.append(btn("Следующий урок →", function () { openLesson(all[idx + 1].id); }, "secondary small")); box.append(nav);
     return box;
   }
@@ -158,7 +158,7 @@
     } else if (it.type === "example_report") {
       wrap.append(node("p", "Вымышленный учебный отчёт: " + Number(it.score || 0) + " из 100.")); (it.checks || []).forEach(function (yes, i) { wrap.append(node("p", "Критерий " + (i + 1) + ": " + (yes ? "выполнен" : "не выполнен"))); });
     } else if (it.type === "trial_calculator") {
-      var avg = inputNumber("Средняя длительность одного звонка, минут", 5, 0.1, 1000), calc = btn("Посчитать пример", function () { var n = Number(avg.value); if (n <= 0) return showInline(wrap, "Введите число больше нуля.", true); showInline(wrap, "В 100 минут помещается до " + Math.floor(100 / n) + " звонков такой длительности. Это расчётный пример; звонки и тренажёр расходуют общий лимит.", false); }); wrap.append(avg, calc);
+      var avg = inputNumber("Средняя длительность одного звонка, минут", 5, 0.1, 1000), avgInput = avg.querySelector("input"), calc = btn("Посчитать пример", function () { var n = Number(avgInput.value); if (!Number.isFinite(n) || n <= 0) return showInline(wrap, "Введите среднюю длительность больше нуля.", true); showInline(wrap, "В 100 минут помещается до " + Math.floor(100 / n) + " полных звонков длительностью около " + n + " минут. Звонки и тренажёр расходуют общий лимит.", false); }); wrap.append(avg, calc);
     } else if (it.type === "lead_score") {
       var names = [["sales_team","Есть отдел продаж"],["regular_calls","Регулярные звонки"],["recordings","Записи звонков"],["responsible_manager","Известен руководитель"],["quality_control_need","Есть подтверждённая задача контроля"]], fields = {};
       names.forEach(function (item) { var label = node("label", null, "academy-label"), select = document.createElement("select"); select.className = "academy-field"; [["unknown","Неизвестно"],["true","Да"],["false","Нет"]].forEach(function (o) { var option = node("option", o[1]); option.value = o[0]; select.append(option); }); label.append(node("span", item[1]), select); wrap.append(label); fields[item[0]] = select; });
