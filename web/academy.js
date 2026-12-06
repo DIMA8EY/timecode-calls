@@ -89,10 +89,11 @@
   function earnedCount() { return state.overview.achievements.filter(function (a) { return a.earned; }).length; }
   function isLessonDone(id) { return Array.isArray(state.overview.completedLessonIds) && state.overview.completedLessonIds.indexOf(id) >= 0; }
   function moduleDisplayTitle(m) { return m.id === "m01" ? "Знакомство с Таймкодом" : m.title; }
+  function moduleCardTitle(m) { return ({m01:"Влюбись в продукт",m02:"Кто наш клиент?",m03:"Как найти клиентов?",m04:"Как начать разговор?",m05:"Что ответить на возражения?",m06:"Как получить вознаграждение?",m07:"Финальная проверка"})[m.id] || moduleDisplayTitle(m); }
   function moduleCard(m) {
     var status = moduleStatus(m.id), c = node("article", null, "academy-module");
     var top = node("div", null, "academy-module-top"); top.append(node("span", m.id.toUpperCase(), "academy-module-id"), node("span", (status && status.completed ? "Завершён" : status && status.lessonsCompleted ? "В процессе" : "Не начат"), "academy-pill" + (status && status.completed ? " done" : ""))); c.append(top);
-    c.append(node("h3", m.id === "m01" ? "Влюбись в продукт" : moduleDisplayTitle(m)), node("p", (status ? status.lessonsCompleted : 0) + " из " + m.lessons.length + " уроков · " + m.target_minutes + " минут")); c.append(btn("Открыть модуль", function () { state.moduleId = m.id; state.lessonId = null; setRoute("program", true); renderProgram(); }, "secondary small")); return c;
+    c.append(node("h3", moduleCardTitle(m)), node("p", (status ? status.lessonsCompleted : 0) + " из " + m.lessons.length + " уроков · " + m.target_minutes + " минут" + (m.id === "m07" ? " · добровольно, для сертификата" : ""))); c.append(btn("Открыть модуль", function () { state.moduleId = m.id; state.lessonId = null; setRoute("program", true); renderProgram(); }, "secondary small")); return c;
   }
   function sectionHead(title, text) { var x = node("div", null, "academy-section-head"); x.append(node("h3", title), node("span", text)); return x; }
 
