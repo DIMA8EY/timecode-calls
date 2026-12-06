@@ -212,8 +212,8 @@
     var v = node("section", null, "academy-view"); v.append(header("База знаний", "Скрипты, примеры компаний, ответы на возражения, словарь, шаблоны и план на первую неделю."));
     var categories = [{key:"company_examples",label:"Компании"},{key:"scripts",label:"Скрипты"},{key:"objections",label:"Возражения"},{key:"dictionary",label:"Словарь"},{key:"templates",label:"Шаблоны"},{key:"playbook",label:"План работы"},{key:"week_plan",label:"7 дней"},{key:"commission_examples",label:"Комиссии"},{key:"trial_dialogues",label:"Диалоги"},{key:"honesty_memo",label:"Честные обещания"},{key:"precall_checklist",label:"Чек-лист"},{key:"feedback_templates",label:"Обратная связь"}];
     var bar = node("div", null, "academy-kb-search"), search = document.createElement("input"); search.type = "search"; search.placeholder = "Найти в материалах…"; search.className = "academy-field"; search.setAttribute("aria-label", "Поиск в базе знаний"); var filter = node("button", "Найти", "academy-btn secondary"); bar.append(search, filter); v.append(bar);
-    var tags = node("div", null, "academy-tags"), list = node("div", null, "academy-panel"), selected = "company_examples"; 
-    function renderCategory() { tags.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.key === selected ? "true" : "false"); }); list.replaceChildren(); var q = search.value.trim().toLocaleLowerCase("ru-RU"); var entries = categoryItems(selected).filter(function (x) { return !q || JSON.stringify(x).toLocaleLowerCase("ru-RU").includes(q); }); if (!entries.length) list.append(node("p", "По этому запросу ничего не найдено.", "academy-empty")); entries.forEach(function (item) { appendKnowledgeItem(list, item); }); }
+    var tags = node("div", null, "academy-tags"), list = node("div", null, "academy-kb-grid"), selected = "company_examples";
+    function renderCategory() { tags.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.key === selected ? "true" : "false"); }); list.replaceChildren(); var q = search.value.trim().toLocaleLowerCase("ru-RU"); var entries = categoryItems(selected).filter(function (x) { return !q || JSON.stringify(x).toLocaleLowerCase("ru-RU").includes(q); }); if (!entries.length) list.append(node("p", "По этому запросу ничего не найдено.", "academy-empty")); entries.forEach(function (item, i) { appendKnowledgeItem(list, item, selected, i); }); }
     categories.forEach(function (c) { var b = node("button", c.label, "academy-tag"); b.type = "button"; b.dataset.key = c.key; b.setAttribute("aria-pressed", "false"); b.addEventListener("click", function () { selected = c.key; renderCategory(); }); tags.append(b); });
     filter.addEventListener("click", renderCategory); search.addEventListener("input", renderCategory); v.append(tags, list); renderCategory(); footer(v); setView(v);
   }
@@ -227,13 +227,84 @@
     if (key === "week_plan") return (k.week_plan || []).concat([{title:"Примечание",text:k.week_plan_note}]);
     var value = k[key]; return Array.isArray(value) ? value : value == null ? [] : [value];
   }
-  function itemTitle(item) { return item && typeof item === "object" ? String(item.title || item.name || item.company || item.term || item.id || item.code || "Материал") : "Материал"; }
-  function itemText(item) { if (typeof item === "string") return item; if (item == null) return ""; if (Array.isArray(item)) return item.map(itemText).join("\n"); return Object.keys(item).filter(function (k) { return !["id","code","icon"].includes(k); }).map(function (k) { var v = item[k]; return k.replace(/_/g," ") + ": " + (typeof v === "object" ? JSON.stringify(v) : String(v)); }).join("\n"); }
-  function appendKnowledgeItem(parent, item) {
-    var c = node("article", null, "academy-kb-card"); c.append(node("h3", itemTitle(item))); var textValue = itemText(item); c.append(node("p", textValue));
-    var copy = btn("Скопировать", function () { navigator.clipboard.writeText(textValue).then(function () { copy.textContent = "Скопировано"; setTimeout(function () { copy.textContent = "Скопировать"; }, 1400); }).catch(function () { window.prompt("Скопируйте текст", textValue); }); }, "secondary small academy-copy"); c.append(copy); parent.append(c);
+  function kbField(parent, label, value, cls) { if (value == null || value === "") return; var field = node("div", null, "academy-kb-field" + (cls ? " " + cls : "")); field.append(node("span", label), node("p", value)); parent.append(field); }
+  function kbCopy(parent, text, label) { if (!text) return; var copy = btn(label || "Скопировать", function () { navigator.clipboard.writeText(text).then(function () { copy.textContent = "Скопировано"; setTimeout(function () { copy.textContent = label || "Скопировать"; }, 1400); }).catch(function () { window.prompt("Скопируйте текст", text); }); }, "secondary small academy-copy"); parent.append(copy); }
+  function appendKnowledgeItem(parent, item, category, index) {
+    var c = node("article", null, "academy-kb-card"), content = node("div", null, "academy-kb-card-content"), copyText = "";
+    function title(value, badge) { var head = node("div", null, "academy-kb-card-head"); head.append(node("h3", value || "Материал")); if (badge) head.append(node("span", badge, "academy-kb-badge")); c.append(head); }
+    if (category === "company_examples") {
+      title(item.description, "Учебный пример");
+      kbField(content, "Потенциал", String(item.priority || "").replace("Высокий потенциальный", "Высокий"), "academy-kb-highlight");
+      kbField(content, "Почему подходит", item.reason);
+      copyText = item.description || "";
+    } else if (category === "scripts") {
+      title("Разговор: " + (item.channel || "с клиентом"));
+      kbField(content, "Можно сказать", item.good, "academy-kb-positive");
+      kbField(content, "Избегай такой формулировки", item.bad, "academy-kb-caution");
+      kbField(content, "Почему это работает", item.explanation);
+      kbField(content, "Следующий шаг", item.next_action);
+      copyText = item.good || "";
+    } else if (category === "objections") {
+      title(item.objection, "Возражение");
+      kbField(content, "Что может стоять за ответом", item.possible_reason);
+      kbField(content, "Ответ в разговоре", item.phone_reply || item.chat_reply, "academy-kb-positive");
+      if (item.phone_reply && item.chat_reply) kbField(content, "Ответ в переписке", item.chat_reply);
+      kbField(content, "Что делать дальше", item.next_action);
+      kbField(content, "Не делай так", item.avoid, "academy-kb-caution");
+      copyText = item.phone_reply || item.chat_reply || "";
+    } else if (category === "dictionary") {
+      title(item.term);
+      kbField(content, "Простыми словами", item.definition);
+      copyText = [item.term, item.definition].filter(Boolean).join(" — ");
+    } else if (category === "trial_dialogues") {
+      title(item.title, "Пример диалога");
+      (item.turns || []).forEach(function (turn) { var line = node("div", null, "academy-kb-turn"); line.append(node("strong", turn.role), node("p", turn.text)); content.append(line); });
+      copyText = (item.turns || []).map(function (turn) { return turn.role + ": " + turn.text; }).join("\n");
+    } else if (category === "commission_examples") {
+      var total = (item.payments_rub || []).reduce(function (sum, n) { return sum + Number(n || 0); }, 0);
+      title("Пример при оплате " + money(total), "Расчёт");
+      kbField(content, "Ваша ставка", Number(item.direct_rate) + "%");
+      kbField(content, "Ваше вознаграждение", money(item.direct_rub), "academy-kb-highlight");
+      kbField(content, "Бонус пригласившему партнёру", money(item.inviter_rub));
+      copyText = "Оплата клиента: " + money(total) + "\nСтавка партнёра: " + item.direct_rate + "%\nВознаграждение: " + money(item.direct_rub) + "\nБонус пригласившему: " + money(item.inviter_rub);
+    } else if (category === "week_plan") {
+      if (item.day) {
+        title("День " + item.day + " · " + (item.goal || "План работы"));
+        kbField(content, "Тема", item.theory);
+        kbField(content, "Ориентир", item.expected);
+        kbField(content, "Проверь себя", item.check);
+        kbField(content, "Поддержка", item.mentor_action);
+      } else { title(item.title || "Важно на первой неделе", "Ориентир"); kbField(content, "Важно", item.text); }
+      copyText = [item.goal, item.theory, item.expected, item.check].filter(Boolean).join("\n");
+      if (item.text) copyText = item.text;
+    } else if (category === "templates" || category === "precall_checklist") {
+      var rows = Array.isArray(item.body) ? item.body : (Array.isArray(item) ? item : []);
+      title(item.title || (category === "precall_checklist" ? "Перед разговором" : "Шаблон"), category === "precall_checklist" ? "Чек-лист" : "Шаблон");
+      var ul = node("ul", null, "academy-kb-checklist"); rows.forEach(function (row) { ul.append(node("li", row)); }); content.append(ul);
+      copyText = rows.join("\n");
+    } else if (category === "playbook") {
+      title("Коротко о работе партнёра");
+      [["Продукт",item.product],["Кому подходит",item.target],["Как начать разговор",item.interest],["Передача клиента",item.handoff],["Важно",item.forbidden]].forEach(function (row) { kbField(content, row[0], row[1]); });
+      copyText = [["Продукт",item.product],["Кому подходит",item.target],["Как начать разговор",item.interest],["Передача клиента",item.handoff]].map(function (row) { return row.join(": "); }).join("\n");
+    } else if (category === "feedback_templates") {
+      title("Шаблоны обратной связи");
+      [["Успешная проверка",item.pass],["Что улучшить",item.fail],["Техническая ошибка",item.technical]].forEach(function (row) { kbField(content, row[0], row[1]); });
+      copyText = [item.pass,item.fail,item.technical].filter(Boolean).join("\n\n");
+    } else if (category === "honesty_memo") {
+      title("Памятка честных обещаний", "Рекомендации");
+      var memo = typeof item === "string" ? item : item.body;
+      kbField(content, "", memo);
+      copyText = memo || "";
+    } else {
+      title(item.title || (typeof item === "string" ? item : "Материал"));
+      if (typeof item === "string") kbField(content, "", item);
+      else if (item && item.body) kbField(content, "", Array.isArray(item.body) ? item.body.join("\n") : item.body);
+      else if (item && item.text) kbField(content, "", item.text);
+      copyText = typeof item === "string" ? item : Array.isArray(item && item.body) ? item.body.join("\n") : item && (item.body || item.text) || "";
+    }
+    c.append(content); kbCopy(c, copyText, category === "scripts" ? "Скопировать фразу" : "Скопировать"); parent.append(c);
   }
-  function renderKnowledgeValue(parent, value) { if (value == null) return; if (Array.isArray(value)) value.forEach(function (x) { appendKnowledgeItem(parent, x); }); else appendKnowledgeItem(parent, value); }
+  function renderKnowledgeValue(parent, value) { if (value == null) return; if (Array.isArray(value)) value.forEach(function (x, i) { appendKnowledgeItem(parent, x, "", i); }); else appendKnowledgeItem(parent, value, "", 0); }
 
   function renderAssignments() {
     var v = node("section", null, "academy-view"); v.append(header("Практические задания", "Шесть заданий помогают закрепить темы. Они нужны только для добровольной сертификации; коммерческую работу не ограничивают."));
