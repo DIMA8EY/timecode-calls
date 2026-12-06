@@ -166,7 +166,8 @@
       wrap.append(btn("Оценить по известным признакам", function () { var signals = {}; Object.keys(fields).forEach(function (key) { signals[key] = fields[key].value === "unknown" ? null : fields[key].value === "true"; }); api("/calculator/lead-score", { signals: signals }).then(function (result) { showInline(wrap, result.priority + " · " + result.score + " баллов · неизвестных признаков: " + result.unknown.length + ". " + result.note, false); }).catch(function (e) { showInline(wrap, e.message, true); }); }));
     } else if (it.type === "script_refs" || it.type === "objection_refs") {
       var source = it.type === "script_refs" ? state.knowledge.scripts : state.knowledge.objections, wanted = it.ids || [];
-      wanted.forEach(function (id) { var item = (source || []).find(function (x) { return x.id === id; }); if (item) appendKnowledgeItem(wrap, item); });
+      var category = it.type === "script_refs" ? "scripts" : "objections";
+      wanted.forEach(function (id) { var item = (source || []).find(function (x) { return x.id === id; }); if (item) appendKnowledgeItem(wrap, item, category); });
     } else if (it.type === "checklist") {
       (it.items || []).forEach(function (value) { var label = node("label", null, "academy-option"), box = document.createElement("input"); box.type = "checkbox"; label.append(box, document.createTextNode(String(value))); wrap.append(label); });
     } else if (it.type === "template_ref") {
