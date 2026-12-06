@@ -433,7 +433,7 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
   ];faqItems.forEach(function(item){var d=document.createElement("details");d.className="partner-faq";var q=el("summary",item[0]);d.append(q,el("p",item[1]));faq.appendChild(d)});more.appendChild(faq);
   var contact=makePanel("contacts","Контакты","Связь с командой Timecode");
   var contactBody=el("div","");contactBody.className="partner-contact-body";contactBody.textContent="Загружаем контактные данные…";contact.appendChild(contactBody);
-  function showContacts(s){contactBody.replaceChildren();var email=s.email||"dimasu2008@mail.ru";var label=el("span","Партнёрская программа и поддержка");var a=el("a",email);a.href="mailto:"+email;contactBody.append(label,a);if(s.telegram){var t=el("a",s.telegram);t.href=s.telegram.indexOf("http")===0?s.telegram:"https://t.me/"+s.telegram.replace(/^@/,"");t.target="_blank";t.rel="noopener";contactBody.appendChild(t)}var form=el("a","Оставить заявку на участие");form.href="/partners#partnerForm";contactBody.appendChild(form)}
+  function showContacts(s){contactBody.replaceChildren();var email=s.email||"dimasu2008@mail.ru";var label=el("span","Партнёрская программа и поддержка");var a=el("a",email);a.href="mailto:"+email;contactBody.append(label,a);if(s.telegram){var t=el("a",s.telegram);t.href=s.telegram.indexOf("http")===0?s.telegram:"https://t.me/"+s.telegram.replace(/^@/,"");t.target="_blank";t.rel="noopener";contactBody.appendChild(t)}}
   fetch("/api/public/support").then(function(r){return r.json()}).then(function(d){showContacts(d.support||{})}).catch(function(){showContacts({})});
   more.appendChild(contact);
   app.replaceChildren();
