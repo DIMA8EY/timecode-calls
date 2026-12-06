@@ -53,7 +53,7 @@
     "payout_working_days": 5,
     "payout_clock_start": "после одобрения заявки и получения необходимых документов",
     "tier_thresholds": {
-      "30_percent_after_rub": 60000,
+      "30_percent_after_rub": 59870,
       "25_percent_after_rub": 20000,
       "threshold_payment_uses_previous_rate": true
     },
