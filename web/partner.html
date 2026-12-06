@@ -488,10 +488,8 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
   activateRoute(routeFromHash(),false)
   var tourButton=document.getElementById("partner-tour");tourButton.hidden=false;
   if(window.TimecodeHello)window.TimecodeHello.play();
-  var npdReminderKey="timecode_partner_npd_reminder_dismissed_"+(partner.code||"account"),npdPromptSessionKey="timecode_partner_npd_prompt_shown_"+(partner.code||"account");
   function showNpdPrompt(){
-   if(npdIsVerified||localStorage.getItem(npdReminderKey)==="1"||sessionStorage.getItem(npdPromptSessionKey)==="1")return;
-   sessionStorage.setItem(npdPromptSessionKey,"1");
+   if(npdIsVerified)return;
    var dialog=document.createElement("dialog");dialog.className="partner-npd-dialog";dialog.setAttribute("aria-labelledby","partner-npd-dialog-title");
    var title=el("h2","Подтвердите ИНН для выплат");title.id="partner-npd-dialog-title";
    var copy=el("p","Укажите личный ИНН из 12 цифр. Мы проверим статус НПД в ФНС. Без подтверждения выплаты будут недоступны.");
@@ -500,7 +498,7 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
    var go=el("button","Перейти к подтверждению");go.type="button";go.className="btn sm";
    actions.append(later,go);dialog.append(title,copy,actions);document.body.appendChild(dialog);
    dialog.addEventListener("close",function(){dialog.remove()});
-   later.addEventListener("click",function(){localStorage.setItem(npdReminderKey,"1");dialog.close()});
+   later.addEventListener("click",function(){dialog.close()});
    go.addEventListener("click",function(){dialog.close();var overviewLink=document.querySelector('.partner-nav a[href="#overview"]');if(overviewLink)overviewLink.click();else activateRoute("overview",true);window.setTimeout(function(){npdNotice.scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"center"});if(npdInput){try{npdInput.focus({preventScroll:true})}catch(_){npdInput.focus()}}},140)});
    dialog.addEventListener("click",function(event){if(event.target===dialog)dialog.close()});
    dialog.showModal();
@@ -518,10 +516,10 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
    tourSteps.forEach(function(step){if(step.route)step.target=step.route==="academy"?'.partner-nav a[href="/partner/academy"]':'.partner-nav a[href="#'+step.route+'"]'});
    window.TimecodeTour.start({voiceGroup:"partner",steps:tourSteps,onStep:function(step){if(step.route)activateRoute(step.route,true)},onClose:showNpdPrompt});
   });
-  if(sessionStorage.getItem("timecode_partner_tour_seen")!=="1"){
-   sessionStorage.setItem("timecode_partner_tour_seen","1");
+  if(sessionStorage.getItem("timecode_partner_tour_seen_npd_prompt")!=="1"){
+   sessionStorage.setItem("timecode_partner_tour_seen_npd_prompt","1");
    setTimeout(function(){if(!window.TimecodeTour.active)tourButton.click()},350);
-  }else if(!npdIsVerified&&sessionStorage.getItem(npdPromptSessionKey)!=="1")setTimeout(showNpdPrompt,3150);
+  }
  })
  .catch(function(e){if(e.message==="Войдите по ссылке из письма")showLogin();else error("Не удалось открыть кабинет",e.message||"Попробуйте ещё раз.")});
 })();
