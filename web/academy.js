@@ -31,10 +31,13 @@
   function initTheme() {
     var theme = "dark"; try { theme = localStorage.getItem("moment-theme") || "dark"; } catch (_) {}
     document.documentElement.setAttribute("data-theme", theme === "light" ? "light" : "dark");
-    document.getElementById("theme-toggle").addEventListener("click", function () { var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light"; document.documentElement.setAttribute("data-theme", next); try { localStorage.setItem("moment-theme", next); } catch (_) {} });
+    var button = document.getElementById("theme-toggle"), label = document.getElementById("theme-label");
+    function syncThemeLabel() { var dark = document.documentElement.getAttribute("data-theme") === "dark", text = dark ? "Светлая тема" : "Тёмная тема", action = dark ? "Включить светлую тему" : "Включить тёмную тему"; label.textContent = text; button.setAttribute("aria-label", action); button.setAttribute("title", action); }
+    syncThemeLabel();
+    button.addEventListener("click", function () { var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light"; document.documentElement.setAttribute("data-theme", next); try { localStorage.setItem("moment-theme", next); } catch (_) {} syncThemeLabel(); });
   }
   function header(title, subtitle, kicker) { var h = node("header", null, "academy-heading"); if (kicker !== false) h.append(node("span", "АКАДЕМИЯ ПАРТНЁРОВ", "academy-kicker")); h.append(node("h2", title)); if (subtitle) h.append(node("p", subtitle)); return h; }
-  function footer(parent) { parent.append(node("p", "Обучение добровольное. Уроки, задания, экзамен и сертификат не ограничивают реферальные ссылки, лиды, субпартнёрство, начисления и выплаты по действующим условиям.", "academy-footer-note")); }
+  function footer() {}
   function setRoute(route, push) {
     state.route = route; state.lessonId = null; stopRecording(false);
     if (push && location.hash !== "#" + route) history.pushState({ academy: route }, "", "#" + route);
