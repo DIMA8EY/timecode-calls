@@ -263,11 +263,11 @@
       copyText = (item.turns || []).map(function (turn) { return turn.role + ": " + turn.text; }).join("\n");
     } else if (category === "commission_examples") {
       var total = (item.payments_rub || []).reduce(function (sum, n) { return sum + Number(n || 0); }, 0);
-      title("Пример при оплате " + money(total), "Расчёт");
+      title(item.label || "Оплата " + money(total), "Пример");
+      kbField(content, "Ваш уровень", item.tier);
       kbField(content, "Ваша ставка", Number(item.direct_rate) + "%");
       kbField(content, "Ваше вознаграждение", money(item.direct_rub), "academy-kb-highlight");
-      kbField(content, "Бонус пригласившему партнёру", money(item.inviter_rub));
-      copyText = "Оплата клиента: " + money(total) + "\nСтавка партнёра: " + item.direct_rate + "%\nВознаграждение: " + money(item.direct_rub) + "\nБонус пригласившему: " + money(item.inviter_rub);
+      copyText = (item.label || "Оплата: " + money(total)) + "\nУровень: " + item.tier + "\nСтавка: " + item.direct_rate + "%\nВаше вознаграждение: " + money(item.direct_rub);
     } else if (category === "week_plan") {
       if (item.day) {
         title("День " + item.day + " · " + (item.goal || "План работы"));
