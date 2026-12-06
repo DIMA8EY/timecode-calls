@@ -65,7 +65,7 @@
   function renderOverview() {
     var v = node("section", null, "academy-view");
     var hero = node("div", null, "academy-hero");
-    hero.append(node("span", "Timecode Academy", "academy-kicker"), node("h2", "Научись привлекать B2B-клиентов и развивай навыки переговоров"), node("p", "Семь коротких модулей: продукт, поиск компаний, деловое общение и передача лида. Иди в удобном порядке, возвращайся к урокам с любого устройства."));
+    hero.append(node("span", "Timecode Academy", "academy-kicker"), node("h2", "Влюбись в Таймкод"), node("p", "Семь коротких модулей помогут узнать продукт, находить компании и уверенно начинать деловые разговоры."));
     var actions = node("div", null, "academy-hero-actions");
     var next = allLessons().find(function (l) { return !state.overview.modules.some(function (m) { return m.id === l.id.slice(0, 3) && m.completed; }) && !isLessonDone(l.id); }) || allLessons()[0];
     actions.append(btn("Продолжить обучение", function () { openLesson(next.id); }), btn("Открыть программу", function () { setRoute("program", true); }, "secondary")); hero.append(actions); v.append(hero);
@@ -88,26 +88,32 @@
   }
   function earnedCount() { return state.overview.achievements.filter(function (a) { return a.earned; }).length; }
   function isLessonDone(id) { return Array.isArray(state.overview.completedLessonIds) && state.overview.completedLessonIds.indexOf(id) >= 0; }
+  function moduleDisplayTitle(m) { return m.id === "m01" ? "Знакомство с Таймкодом" : m.title; }
   function moduleCard(m) {
     var status = moduleStatus(m.id), c = node("article", null, "academy-module");
     var top = node("div", null, "academy-module-top"); top.append(node("span", m.id.toUpperCase(), "academy-module-id"), node("span", (status && status.completed ? "Завершён" : status && status.lessonsCompleted ? "В процессе" : "Не начат"), "academy-pill" + (status && status.completed ? " done" : ""))); c.append(top);
-    c.append(node("h3", m.title), node("p", (status ? status.lessonsCompleted : 0) + " из " + m.lessons.length + " уроков · " + m.target_minutes + " минут")); c.append(btn("Открыть модуль", function () { state.moduleId = m.id; state.lessonId = null; setRoute("program", true); renderProgram(); }, "secondary small")); return c;
+    c.append(node("h3", moduleDisplayTitle(m)), node("p", (status ? status.lessonsCompleted : 0) + " из " + m.lessons.length + " уроков · " + m.target_minutes + " минут")); c.append(btn("Открыть модуль", function () { state.moduleId = m.id; state.lessonId = null; setRoute("program", true); renderProgram(); }, "secondary small")); return c;
   }
   function sectionHead(title, text) { var x = node("div", null, "academy-section-head"); x.append(node("h3", title), node("span", text)); return x; }
 
   function renderProgram() {
     var v = node("section", null, "academy-view"); v.append(header("Программа обучения", "Все семь модулей открыты сразу. Выбирай тему и переходи между уроками в любом порядке."));
-    var notice = node("div", null, "academy-notice"); notice.textContent = "Сертификационные требования относятся только к добровольному сертификату. Они не влияют на коммерческий статус партнёра."; v.append(notice);
+    var certNoticeDismissed = false; try { certNoticeDismissed = localStorage.getItem("timecode-academy-cert-notice-dismissed-v1") === "1"; } catch (_) {}
+    if (!certNoticeDismissed) {
+      var notice = node("div", null, "academy-notice academy-notice-dismissible"), noticeCopy = node("div", "Сертификационные требования относятся только к добровольному сертификату. Они не влияют на коммерческий статус партнёра.", "academy-notice-copy");
+      var closeNotice = btn("×", function () { notice.remove(); try { localStorage.setItem("timecode-academy-cert-notice-dismissed-v1", "1"); } catch (_) {} }, "academy-notice-close"); closeNotice.setAttribute("aria-label", "Закрыть уведомление"); closeNotice.title = "Закрыть уведомление";
+      notice.setAttribute("role", "note"); notice.append(noticeCopy, closeNotice); v.append(notice);
+    }
     if (state.lessonId) { v.append(renderLesson(state.lessonId)); footer(v); setView(v); return; }
     state.course.modules.forEach(function (m) {
       var status = moduleStatus(m.id), panel = node("section", null, "academy-panel");
-      panel.append(sectionHead(m.title, (status ? status.lessonsCompleted : 0) + " / " + m.lessons.length + " уроков"));
+      panel.append(sectionHead(moduleDisplayTitle(m), (status ? status.lessonsCompleted : 0) + " / " + m.lessons.length + " уроков"));
       var list = node("div", null, "academy-list"); m.lessons.forEach(function (l, i) {
         var row = node("div", null, "academy-lesson-row"); row.append(node("span", String(i + 1).padStart(2, "0"), "academy-lesson-number"));
         var info = node("div"); info.append(node("strong", l.title), node("small", l.target_minutes + " мин.")); row.append(info);
         var action = btn(isLessonDone(l.id) ? "Открыть" : "Начать", function () { openLesson(l.id); }, "secondary small"); row.append(action); list.append(row);
       }); panel.append(list);
-      if (m.id !== "m07") panel.append(btn(status && status.quizPassed ? "Повторить учебный тест" : "Пройти учебный тест · 10 вопросов", function () { startStudyQuiz(m.id); }, "small"));
+      if (m.id !== "m07") panel.append(btn(status && status.quizPassed ? "Повторить учебный тест" : "Пройти учебный тест · 10 вопросов", function () { startStudyQuiz(m.id); }, "small academy-quiz-launch"));
       v.append(panel);
     }); footer(v); setView(v);
   }
