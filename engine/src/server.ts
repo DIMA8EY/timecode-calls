@@ -1019,7 +1019,7 @@ const server = http.createServer(async (req, res) => {
       const partnerUrl = application?.code ? `${siteUrl(req)}/partner` : null;
       const referralUrl = application?.code ? `${siteUrl(req)}/?ref=${encodeURIComponent(application.code)}` : null;
       let mailed = false;
-      if (status === "approved" && application?.code) {
+      if (status === "approved" && application?.code && referralUrl) {
         mailed = await sendPartnerWelcomeEmail(req, application.email, partnerType || "Самозанятый (НПД)", referralUrl, true);
       }
       return send(res, 200, { ok: true, mailed, partnerUrl, referralUrl });

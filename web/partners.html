@@ -32,14 +32,15 @@ html{scroll-behavior:smooth;scroll-padding-top:88px}body{background:var(--p-bg);
 @media(max-width:460px){.partner-header{grid-template-columns:auto 1fr auto;padding-inline:14px}.partner-brand{font-size:16px}.partner-header-actions{gap:10px}.partner-header-actions .partner-login{display:none}.partner-nav .partner-mobile-login{display:block}.partner-header .partner-nav-cta{padding:10px 13px;font-size:12px}.partner-menu-toggle{width:38px;height:38px}.partner-main{width:min(100% - 28px,1280px)}.partner-hero{padding-top:46px;padding-bottom:38px}.partner-hero h1{font-size:clamp(43px,12vw,58px)}.partner-hero-copy{font-size:16px}.partner-hero-actions .partner-btn{width:100%;min-height:56px}.hero-visual{min-height:305px}.visual-panel{padding:15px;border-radius:18px}.visual-steps{gap:5px}.visual-step{padding:9px;min-height:76px}.visual-step b{font-size:10px}.visual-step span{font-size:9px}.visual-top{font-size:10px}.visual-title{font-size:17px}.visual-spark{right:-6px;width:44px;height:44px}.partner-marquee{font-size:9px}}
 @media(prefers-reduced-motion:reduce){.hero-visual{animation:none}.visual-panel,.visual-step{transition:none}.waveform.is-replaying i{animation:none}}
 .subcommission-rates span{display:grid;min-width:76px;gap:3px;padding:9px 10px;text-align:center}.subcommission-rates small{color:#c3b4a7;font:10px 'Golos Text',sans-serif}.subcommission-rates b{font:600 15px 'JetBrains Mono',monospace}
+.partner-hero-login{display:inline-flex;align-items:center;min-height:48px;color:var(--p-text);font-weight:650;text-underline-offset:4px}.partner-hero-login:hover{color:var(--p-orange)}.partner-hero-login:focus-visible{outline:2px solid var(--p-orange);outline-offset:4px;border-radius:4px}.academy-action{display:grid;justify-items:end;gap:8px}.academy-login-note{color:var(--p-muted);font-size:12px;text-align:right}@media(max-width:460px){.partner-hero-login{justify-content:center;width:100%;min-height:44px}.academy-action{justify-items:start}.academy-login-note{text-align:left}}
 </style>
 </head>
 <body>
 <div class="partner-shell">
 <header class="partner-header">
   <a class="partner-brand" href="/" aria-label="Таймкод — главная"><span class="partner-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg></span>Таймкод</a>
-  <nav class="partner-nav" id="partnerNavigation" aria-label="Навигация по странице"><a href="#benefits">Преимущества</a><a href="#facts">Факты</a><a href="#product">Демо продукта</a><a href="#commission">Комиссия</a><a href="#apply">Контакты</a><a href="/blog/">Блог</a><a class="partner-mobile-login" href="/app/">Войти в кабинет</a></nav>
-  <div class="partner-header-actions"><a class="partner-login" href="/app/">Войти в кабинет</a><a class="partner-nav-cta" href="#apply">Стать партнёром</a></div>
+  <nav class="partner-nav" id="partnerNavigation" aria-label="Навигация по странице"><a href="#benefits">Преимущества</a><a href="#facts">Факты</a><a href="#product">Демо продукта</a><a href="#commission">Комиссия</a><a href="#apply">Контакты</a><a href="/blog/">Блог</a><a class="partner-mobile-login" href="/partner">Войти в кабинет</a></nav>
+  <div class="partner-header-actions"><a class="partner-login" href="/partner">Войти в кабинет</a><a class="partner-nav-cta" href="#apply">Стать партнёром</a></div>
   <button class="partner-menu-toggle" type="button" aria-label="Открыть меню" aria-controls="partnerNavigation" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 </header>
 <main class="partner-main">
@@ -48,7 +49,7 @@ html{scroll-behavior:smooth;scroll-padding-top:88px}body{background:var(--p-bg);
       <div class="partner-kicker">Партнёрская программа Timecode Calls</div>
       <h1>Зарабатывайте вместе с <em>Timecode Calls.</em></h1>
       <p class="partner-hero-copy">Рекомендуйте компаниям сервис для разбора звонков и получайте комиссию за подтверждённые оплаты.</p>
-      <div class="partner-hero-actions"><a class="partner-btn" href="#apply">Стать партнёром <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7"/></svg></a></div>
+      <div class="partner-hero-actions"><a class="partner-btn" href="#apply">Стать партнёром <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7"/></svg></a><a class="partner-hero-login" href="/partner">Уже партнёр? Войти в кабинет</a></div>
       <div class="partner-proofline"><span><i></i>Прозрачные уровни комиссии</span><span><i></i>Команда помогает с демо и подключением</span></div>
     </div>
     <div class="hero-visual" id="product" role="group" aria-label="Интерактивная иллюстрация продукта"><div class="visual-orbit" aria-hidden="true"></div><div class="visual-panel">
@@ -98,7 +99,7 @@ html{scroll-behavior:smooth;scroll-padding-top:88px}body{background:var(--p-bg);
   </section>
 
   <section class="partner-section" id="academy">
-    <div class="partner-academy reveal"><div><div class="section-kicker">Дополнительно</div><h2>Разберитесь в продукте и подходе к продажам.</h2><p>В Timecode Academy есть уроки, задания и тренажёр по привлечению B2B-клиентов. Обучение добровольное и не ограничивает коммерческие инструменты партнёра.</p><span class="academy-label"><i></i>Проходите в своём темпе</span></div><a class="partner-btn" href="/partner/academy">Посмотреть Академию <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7"/></svg></a></div>
+    <div class="partner-academy reveal"><div><div class="section-kicker">Дополнительно</div><h2>Разберитесь в продукте и подходе к продажам.</h2><p>В Timecode Academy есть уроки, задания и тренажёр по привлечению B2B-клиентов. Обучение добровольное и не ограничивает коммерческие инструменты партнёра.</p><span class="academy-label"><i></i>Проходите в своём темпе</span></div><div class="academy-action"><a class="partner-btn" href="/partner/academy">Открыть Академию в кабинете <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7"/></svg></a><span class="academy-login-note">Для входа понадобится ссылка из письма</span></div></div>
   </section>
 
   <section class="partner-section" id="faq">

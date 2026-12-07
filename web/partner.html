@@ -334,7 +334,7 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
  function statusClass(s){return s==="available"||s==="paid"?"available":s==="requested"||s==="pending"?"requested":""}
  function error(title,desc){app.replaceChildren();var box=el("div","");box.className="partner-error";box.append(el("b",title),el("span",desc));app.appendChild(box)}
  function showLogin(){
-  app.replaceChildren(el("h2","Войти в кабинет"),el("p","Это постоянный адрес партнёрского кабинета. После регистрации ссылка для первого входа приходит на почту. Если вход на устройстве закончился через 30 дней, укажите здесь email из заявки — мы пришлём новую одноразовую ссылку."));
+  app.replaceChildren(el("h2","Войти в кабинет"),el("p","Это постоянный адрес кабинета. Введите email, указанный при регистрации, — мы пришлём одноразовую ссылку для входа. Она действует 15 минут. После входа кабинет останется открытым на этом устройстве 30 дней; сам аккаунт не истекает."));
   var form=document.createElement("form"),input=document.createElement("input"),button=el("button","Получить ссылку для входа"),message=el("p","");
   input.type="email";input.name="email";input.required=true;input.autocomplete="email";input.placeholder="Электронная почта";input.className="input";input.style.cssText="display:block;width:100%;max-width:420px;margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit";
   button.type="submit";button.className="btn";message.className="partner-empty";
