@@ -482,8 +482,9 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, root: 
 }
 
 /** Страницы, которые поисковик должен знать. Кабинет, демо и API закрыты от индексации. */
-const PUBLIC_PAGES = [
+const PUBLIC_PAGES: Array<{ loc: string; priority: string; changefreq: string; source?: string }> = [
   { loc: "/", priority: "1.0", changefreq: "weekly" },
+  { loc: "/kontrol-zvonkov", priority: "0.8", changefreq: "monthly", source: "kontrol-zvonkov/index.html" },
   { loc: "/privacy", priority: "0.3", changefreq: "yearly" },
   { loc: "/consent", priority: "0.3", changefreq: "yearly" },
   { loc: "/partners", priority: "0.4", changefreq: "monthly" },
@@ -500,8 +501,12 @@ function robotsTxt(req: http.IncomingMessage): string {
 }
 function sitemapXml(req: http.IncomingMessage): string {
   const base = siteUrl(req);
-  const lastmod = new Date(fs.statSync(path.join(WEB, "index.html")).mtimeMs).toISOString().slice(0, 10);
-  const rows = PUBLIC_PAGES.map((p) => `  <url><loc>${esc(base + p.loc)}</loc><lastmod>${lastmod}</lastmod><changefreq>${p.changefreq}</changefreq><priority>${p.priority}</priority></url>`)
+  const defaultLastmod = new Date(fs.statSync(path.join(WEB, "index.html")).mtimeMs).toISOString().slice(0, 10);
+  const rows = PUBLIC_PAGES.map((p) => {
+    const source = p.source ? path.join(WEB, p.source) : path.join(WEB, "index.html");
+    const lastmod = fs.existsSync(source) ? new Date(fs.statSync(source).mtimeMs).toISOString().slice(0, 10) : defaultLastmod;
+    return `  <url><loc>${esc(base + p.loc)}</loc><lastmod>${lastmod}</lastmod><changefreq>${p.changefreq}</changefreq><priority>${p.priority}</priority></url>`;
+  })
     .concat(blog.sitemapEntries().map((e) => `  <url><loc>${esc(base + e.loc)}</loc><lastmod>${e.lastmod}</lastmod><changefreq>monthly</changefreq><priority>${e.loc === "/blog" ? "0.7" : "0.8"}</priority></url>`));
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` + rows.join("\n") + `\n</urlset>\n`;
 }
@@ -538,6 +543,8 @@ const server = http.createServer(async (req, res) => {
     if ((req.method === "GET" || req.method === "HEAD") && !url.startsWith("/api/")) {
       if (url === "/robots.txt") return sendText(req, res, 200, TYPES[".txt"]!, robotsTxt(req), "public, max-age=3600");
       if (url === "/sitemap.xml") return sendText(req, res, 200, TYPES[".xml"]!, sitemapXml(req), "public, max-age=3600");
+      if (url === "/kontrol-zvonkov/" || url === "/kontrol-zvonkov/index.html") { res.writeHead(301, { Location: "/kontrol-zvonkov" }); res.end(); return; }
+      if (url === "/kontrol-zvonkov") { if (serveStatic(req, res, WEB, "/kontrol-zvonkov/index.html")) return; }
       if (url === "/blog/") { res.writeHead(301, { Location: "/blog" }); res.end(); return; }
       if (url === "/blog") return sendText(req, res, 200, TYPES[".html"]!, fillTemplate(blog.renderIndex(), req), "no-cache");
       const post = url.match(/^\/blog\/([a-z0-9-]+)\/?$/);
