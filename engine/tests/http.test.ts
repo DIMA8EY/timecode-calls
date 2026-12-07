@@ -331,6 +331,8 @@ describe("статика", () => {
     const partners = await call("GET", "/partners");
     expect(partners.status).toBe(200);
     expect(partners.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+    expect(partners.text).toContain("timecode_analytics_consent_v1");
+    expect(partners.text).toContain("partner_application");
     expect((await call("GET", "/", {headers:{referer:"https://metrika.yandex.ru/"}})).headers.get("x-frame-options")).toBeNull();
     const terms = await call("GET", "/partner-terms");
     expect(terms.status).toBe(200);
