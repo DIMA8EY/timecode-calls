@@ -355,6 +355,22 @@ async function notifyOwner(subject: string, body: string) {
   try { return await sendMail(to, subject, body); }
   catch (e) { console.error("owner notification mail error:", e instanceof Error ? e.message : e); return false; }
 }
+function partnerPayoutSetup(partnerType: string) {
+  if (store.partnerRequiresNpd(partnerType)) return `Чтобы получать выплаты, подтвердите статус НПД:\n1. Откройте приложение «Мой налог» или его веб-версию.\n2. Выберите регистрацию через подтверждённую учётную запись Госуслуг (или другой доступный способ) и завершите постановку на учёт. Это обычно занимает несколько минут.\n3. Вернитесь в кабинет Timecode Calls → «Обзор», введите ИНН из 12 цифр и подтвердите статус.\nИнструкция ФНС: https://npd.nalog.ru/app/`;
+  const innLength = partnerType === "ООО" ? "10" : "12";
+  return `Чтобы получать выплаты, откройте кабинет Timecode Calls → «Обзор» и укажите ИНН ${partnerType === "ООО" ? "ООО" : "ИП"} из ${innLength} цифр. Реквизиты проверит команда.`;
+}
+async function sendPartnerWelcomeEmail(req: http.IncomingMessage, email: string, partnerType: string, referralUrl: string, approved = false) {
+  if (!smtpConfigured()) return false;
+  const login = store.createPartnerLoginToken(email);
+  if (!login) return false;
+  const cabinetUrl = `${siteUrl(req)}/partner`;
+  const loginUrl = `${siteUrl(req)}/api/partner/verify?token=${encodeURIComponent(login.token)}`;
+  const intro = approved ? "Ваша заявка в партнёрскую программу Timecode Calls одобрена." : "Вы зарегистрированы в партнёрской программе Timecode Calls.";
+  const body = `Здравствуйте, ${login.partner.name}!\n\n${intro}\n\nПостоянный адрес кабинета:\n${cabinetUrl}\n\nДля первого входа откройте одноразовую ссылку (действует 15 минут):\n${loginUrl}\nПосле входа браузер сохранит авторизацию на 30 дней. Это срок входа на устройстве, аккаунт не истекает. Если вход закончится, откройте постоянный адрес кабинета и запросите новую ссылку на эту почту. Не пересылайте одноразовую ссылку: тот, кто получит её, сможет войти в кабинет.\n\nВаша персональная ссылка для клиентов:\n${referralUrl}\n\n${partnerPayoutSetup(partnerType)}\n\nУсловия программы: ${siteUrl(req)}/partner-terms\n\nЕсли вы не регистрировались, просто проигнорируйте это письмо.`;
+  try { return await sendMail(login.partner.email, approved ? "Заявка Timecode Calls одобрена — вход в кабинет" : "Ваш кабинет партнёра Timecode Calls", body); }
+  catch (e) { console.error("partner welcome mail error:", e instanceof Error ? e.message : "mail error"); return false; }
+}
 const noticeCopy = (kind: "7d"|"24h"|"export_started", until: number, exportUntil: number) => {
   const date = (n:number) => new Date(n).toLocaleString("ru-RU",{timeZone:"Europe/Moscow",day:"numeric",month:"long",year:"numeric",hour:"2-digit",minute:"2-digit"});
   if (kind === "7d") return { subject:"Тариф Таймкода закончится через 7 дней", body:`Оплаченный период закончится ${date(until)}. После его окончания начнётся 72-часовой период для экспорта данных. Чтобы сохранить доступ ко всем функциям и не прерывать работу, продлите тариф в кабинете.` };
@@ -642,7 +658,8 @@ const server = http.createServer(async (req, res) => {
       const partnerUrl=`${siteUrl(req)}/partner`;
       const referralUrl=`${siteUrl(req)}/?ref=${encodeURIComponent(registration.code)}`;
       void notifyOwner("Новый партнёр зарегистрирован", `Имя: ${d.name}\nEmail: ${d.email}\nTelegram: ${d.telegram}\nФорма участия: ${d.partnerType}\nКомпания: ${d.company || "—"}\nРедакция условий: ${d.agreementVersion}\nВремя: ${time}`);
-      return send(res, 200, { ok: true, partnerUrl, referralUrl, partnerType:registration.partnerType });
+      const loginEmailSent = await sendPartnerWelcomeEmail(req, d.email, registration.partnerType, referralUrl);
+      return send(res, 200, { ok: true, partnerUrl, referralUrl, partnerType:registration.partnerType, loginEmailSent });
     }
     if (req.method === "POST" && url === "/api/partner/login") {
       throttle("partner-login:" + ip, 5);
@@ -650,7 +667,7 @@ const server = http.createServer(async (req, res) => {
       const login = store.createPartnerLoginToken(String(b.email || ""));
       if (login && smtpConfigured()) {
         const link = `${siteUrl(req)}/api/partner/verify?token=${encodeURIComponent(login.token)}`;
-        try { await sendMail(login.partner.email, "Ссылка для входа в кабинет партнёра Таймкода", `Здравствуйте, ${login.partner.name}!\n\nЧтобы открыть кабинет партнёра, перейдите по одноразовой ссылке (действует 15 минут):\n${link}\n\nЕсли вы не запрашивали вход, проигнорируйте это письмо.`); }
+        try { await sendMail(login.partner.email, "Ссылка для входа в кабинет партнёра Таймкода", `Здравствуйте, ${login.partner.name}!\n\nПостоянный адрес кабинета: ${siteUrl(req)}/partner\n\nЧтобы войти, откройте одноразовую ссылку (действует 15 минут):\n${link}\nПосле входа браузер сохранит авторизацию на 30 дней. Это срок входа на устройстве, аккаунт не истекает. Если вход закончится, откройте постоянный адрес кабинета и запросите новую ссылку.\n\nЕсли вы не запрашивали вход, проигнорируйте это письмо.`); }
         catch (e) { console.error("partner login mail error:", e instanceof Error ? e.message : "mail error"); }
       }
       return send(res, 200, { ok: true, message: "Если активная заявка с таким адресом есть, мы отправили на него ссылку для входа." });
@@ -1003,10 +1020,7 @@ const server = http.createServer(async (req, res) => {
       const referralUrl = application?.code ? `${siteUrl(req)}/?ref=${encodeURIComponent(application.code)}` : null;
       let mailed = false;
       if (status === "approved" && application?.code) {
-        try {
-          mailed = await sendMail(application.email, "Партнёрская заявка Timecode Calls одобрена",
-            `Здравствуйте, ${application.name}!\n\nВаша партнёрская заявка одобрена.\n\nКабинет партнёра:\n${partnerUrl}\nОткройте его и запросите одноразовую ссылку для входа на ваш подтверждённый адрес электронной почты.\n\nРеферальная ссылка для клиентов:\n${referralUrl}\n\nУсловия программы:\n${siteUrl(req)}/partner-terms`);
-        } catch (e) { console.error("partner approval mail error:", e instanceof Error ? e.message : e); }
+        mailed = await sendPartnerWelcomeEmail(req, application.email, partnerType || "Самозанятый (НПД)", referralUrl, true);
       }
       return send(res, 200, { ok: true, mailed, partnerUrl, referralUrl });
     }
