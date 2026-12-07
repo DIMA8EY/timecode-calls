@@ -323,9 +323,38 @@ function fillTemplate(html: string, req: http.IncomingMessage): string {
     .replace("{{BLOG_LATEST}}", () => blog.latestCards(3));
 }
 
-const METRIKA = `<!-- Yandex.Metrika -->
-<script>(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r){return;}}k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})(window,document,'script','https://mc.yandex.ru/metrika/tag.js?id=113725045','ym');ym(113725045,'init',{ssr:true,webvisor:true,clickmap:true,ecommerce:"dataLayer",referrer:document.referrer,url:location.href,accurateTrackBounce:true,trackLinks:true});</script>
-<noscript><div><img src="https://mc.yandex.ru/watch/113725045" style="position:absolute;left:-9999px;" alt=""/></div></noscript>`;
+const METRIKA = `<!-- Yandex.Metrika, starts only after analytics consent -->
+<script>(function(){
+  var ID=113725045,KEY="timecode_analytics_consent_v1",TAG="https://mc.yandex.ru/metrika/tag.js?id="+ID;
+  function maskFields(root){
+    if(!root)return;
+    if(root.matches&&root.matches("input,textarea"))root.classList.add("ym-disable-keys");
+    if(root.querySelectorAll)root.querySelectorAll("input,textarea").forEach(function(el){el.classList.add("ym-disable-keys");});
+  }
+  function start(){
+    if(window.__timecodeMetrikaStarted)return;
+    window.__timecodeMetrikaStarted=true;
+    maskFields(document.documentElement);
+    if(window.MutationObserver&&document.documentElement)new MutationObserver(function(records){records.forEach(function(record){record.addedNodes.forEach(maskFields);});}).observe(document.documentElement,{childList:true,subtree:true});
+    (function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r)return;}k=e.createElement(t);a=e.getElementsByTagName(t)[0];k.async=1;k.src=r;a.parentNode.insertBefore(k,a);})(window,document,"script",TAG,"ym");
+    var privateArea=/^\\/(?:app(?:\\/|$)|partner(?:$|\\/|s(?:\\/|$)))/.test(location.pathname);
+    ym(ID,"init",{ssr:true,webvisor:!privateArea,clickmap:!privateArea,ecommerce:"dataLayer",referrer:document.referrer,url:location.href,accurateTrackBounce:true,trackLinks:true});
+  }
+  function save(value){try{localStorage.setItem(KEY,value);}catch(e){}}
+  function forgetCookies(){document.cookie.split(";").forEach(function(item){var name=item.split("=")[0].trim();if(name.indexOf("_ym")===0){document.cookie=name+"=; Max-Age=0; path=/; SameSite=Lax";document.cookie=name+"=; Max-Age=0; path=/; domain=.timecode-calls.ru; SameSite=Lax";}});}
+  function show(){
+    if(!document.body||document.getElementById("timecodeAnalyticsConsent"))return;
+    var style=document.createElement("style");style.textContent="#timecodeAnalyticsConsent{position:fixed;z-index:2147483000;left:20px;right:20px;bottom:20px;max-width:980px;margin:auto;padding:16px 18px;display:flex;align-items:center;justify-content:space-between;gap:18px;background:#fffdfa;color:#201b18;border:1px solid #e4d9ce;border-radius:16px;box-shadow:0 12px 40px rgba(32,27,24,.18);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}#timecodeAnalyticsConsent .tc-consent-copy{display:grid;gap:4px}#timecodeAnalyticsConsent .tc-consent-copy strong{font-size:15px}#timecodeAnalyticsConsent .tc-consent-copy a{color:#bd3b0d}#timecodeAnalyticsConsent .tc-consent-actions{display:flex;flex-wrap:wrap;gap:8px;flex-shrink:0}#timecodeAnalyticsConsent button{min-height:40px;padding:8px 13px;border:1px solid #ded2c6;border-radius:10px;background:#f7f2ec;color:#201b18;font:600 13px system-ui,-apple-system,Segoe UI,sans-serif;cursor:pointer}#timecodeAnalyticsConsent button[data-allow]{border-color:#c63d0a;background:#c63d0a;color:#fff}@media(max-width:640px){#timecodeAnalyticsConsent{left:10px;right:10px;bottom:10px;padding:14px;display:grid;gap:12px}#timecodeAnalyticsConsent .tc-consent-actions{display:grid;grid-template-columns:1fr 1fr}#timecodeAnalyticsConsent button{padding:8px 9px}}";document.head.appendChild(style);
+    var bar=document.createElement("aside");bar.id="timecodeAnalyticsConsent";bar.setAttribute("role","region");bar.setAttribute("aria-label","Настройки аналитики сайта");
+    bar.innerHTML='<div class="tc-consent-copy"><strong>Аналитика сайта</strong><span>Яндекс.Метрика поможет понять, откуда приходят посетители и как улучшить сайт.</span><a href="/privacy#analytics">Подробнее в политике</a></div><div class="tc-consent-actions"><button type="button" data-reject>Только необходимые</button><button type="button" data-allow>Разрешить аналитику</button></div>';
+    bar.querySelector("[data-allow]").addEventListener("click",function(){save("accepted");bar.remove();start();});
+    bar.querySelector("[data-reject]").addEventListener("click",function(){save("rejected");bar.remove();if(window.ym){try{window.ym(ID,"destruct");}catch(e){}}forgetCookies();});
+    document.body.appendChild(bar);
+  }
+  window.timecodeAnalyticsSettings=function(){try{localStorage.removeItem(KEY);}catch(e){}location.reload();};
+  var choice=null;try{choice=localStorage.getItem(KEY);}catch(e){}
+  if(choice==="accepted")start();else if(choice!=="rejected"){if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show();}
+})();</script>`;
 
 const TG_TOKEN = process.env.TG_TOKEN || "";
 const TG_CHAT = process.env.TG_CHAT || "";
@@ -388,9 +417,12 @@ async function dispatchSubscriptionNotices() {
 const subscriptionNoticeTimer = setInterval(() => { void dispatchSubscriptionNotices(); }, 60 * 60 * 1000);
 subscriptionNoticeTimer.unref();
 setTimeout(() => { void dispatchSubscriptionNotices(); }, 5000).unref();
-function notifyLead(lead: { name: string; contact: string; company: string; teamSize: string; note: string; referralCode?: string }) {
+function notifyLead(lead: { name: string; contact: string; company: string; teamSize: string; note: string; referralCode?: string; utm?: Record<string, string | null> }) {
   const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
-  void notifyOwner("Новая заявка на Таймкод", `Имя: ${lead.name}\nКонтакт: ${lead.contact}\nКомпания: ${lead.company || "—"}\nМенеджеров: ${lead.teamSize || "—"}\nПартнёрский код: ${lead.referralCode || "—"}\nКомментарий: ${lead.note || "—"}\nВремя: ${time}`);
+  const u = lead.utm || {};
+  const source = [u.utm_source, u.utm_medium].filter(Boolean).join(" / ") || "Прямой переход / неизвестно";
+  const campaign = [u.utm_campaign, u.utm_content, u.utm_term, u.utm_region].filter(Boolean).join(" · ") || "—";
+  void notifyOwner("Новая заявка на Таймкод", `Имя: ${lead.name}\nКонтакт: ${lead.contact}\nКомпания: ${lead.company || "—"}\nМенеджеров: ${lead.teamSize || "—"}\nИсточник: ${source}\nКампания · объявление · запрос · регион: ${campaign}\nПартнёрский код: ${lead.referralCode || "—"}\nКомментарий: ${lead.note || "—"}\nВремя: ${time}`);
 }
 
 let fontCss = "";
@@ -475,15 +507,24 @@ function sitemapXml(req: http.IncomingMessage): string {
 }
 
 /** Заголовки безопасности для всех ответов. Микрофон разрешён только своему сайту (голосовой тренажёр). */
-function securityHeaders(res: http.ServerResponse) {
+function securityHeaders(req: http.IncomingMessage, res: http.ServerResponse, url: string) {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  const privateArea = /^\/(?:app(?:\/|$)|partner(?:$|\/|s(?:\/|$)))/.test(url);
+  let referrerHost = "";
+  try { referrerHost = new URL(String(req.headers.referer || "")).hostname.toLowerCase(); } catch {}
+  const metrikaFrame = /^(?:metrika|metrica|metr|analytics)\.yandex\.(?:ru|by|com|com\.tr|kz|uz)$/.test(referrerHost)
+    || /^(?:metrika|metrica)\.ya\.ru$/.test(referrerHost) || referrerHost === "webvisor.com" || referrerHost.endsWith(".webvisor.com");
+  if (!privateArea && metrikaFrame) res.removeHeader("X-Frame-Options");
+  else res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("Permissions-Policy", "microphone=(self), camera=(), geolocation=(), payment=()");
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Content-Security-Policy",
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-    "media-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'");
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://mc.yandex.ru https://yastatic.net; style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data: https://mc.yandex.ru; media-src 'self' blob:; font-src 'self'; " +
+    "connect-src 'self' https://mc.yandex.ru wss://mc.yandex.ru; child-src 'self' blob: https://mc.yandex.ru; " +
+    "frame-src 'self' blob: https://mc.yandex.ru; frame-ancestors 'self' https://metrika.yandex.ru https://metrica.yandex.ru https://metr.yandex.ru https://analytics.yandex.ru https://webvisor.com https://*.webvisor.com; " +
+    "base-uri 'self'; form-action 'self'; object-src 'none'");
   if (process.env.COOKIE_SECURE === "1") res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
 }
 
@@ -492,7 +533,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = (req.url || "/").split("?")[0] ?? "/";
     const ip = clientIp(req);
-    securityHeaders(res);
+    securityHeaders(req, res, url);
 
     if ((req.method === "GET" || req.method === "HEAD") && !url.startsWith("/api/")) {
       if (url === "/robots.txt") return sendText(req, res, 200, TYPES[".txt"]!, robotsTxt(req), "public, max-age=3600");
@@ -636,10 +677,16 @@ const server = http.createServer(async (req, res) => {
     // Заявка на демо с главной страницы: без входа, с ограничением частоты.
     if (req.method === "POST" && url === "/api/leads") {
       throttle("lead:" + ip);
-      const b = await json<{ name: string; contact: string; company: string; teamSize: string; note: string; consent: boolean; consentVersion?: string; referralCode?: string; website?: string }>(req);
+      const b = await json<{ name: string; contact: string; company: string; teamSize: string; note: string; consent: boolean; consentVersion?: string; referralCode?: string; utm?: unknown; website?: string }>(req);
       if (b.website) return send(res, 200, { ok: true }); // скрытое поле для ботов: люди его не видят
       if (!b.consent || b.consentVersion !== "3.0") throw new HttpError(400, "Нужно принять актуальное согласие на обработку персональных данных");
-      const lead = { name: String(b.name || ""), contact: String(b.contact || ""), company: String(b.company || ""), teamSize: String(b.teamSize || ""), note: String(b.note || ""), consentVersion: b.consentVersion, referralCode: String(b.referralCode || "").slice(0,40) };
+      const rawUtm = b.utm && typeof b.utm === "object" && !Array.isArray(b.utm) ? b.utm as Record<string, unknown> : {};
+      const cleanUtm: Record<string, string | null> = {};
+      for (const key of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "utm_region"]) {
+        const value = rawUtm[key];
+        cleanUtm[key] = typeof value === "string" ? value.replace(/[^\p{L}\p{N}_ .:/-]/gu, "").slice(0, 160) || null : null;
+      }
+      const lead = { name: String(b.name || ""), contact: String(b.contact || ""), company: String(b.company || ""), teamSize: String(b.teamSize || ""), note: String(b.note || ""), consentVersion: b.consentVersion, referralCode: String(b.referralCode || "").slice(0,40), utm: cleanUtm };
       try { lead.referralCode = store.addLead(lead) || ""; }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось отправить")); }
       notifyLead(lead);

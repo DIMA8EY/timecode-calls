@@ -321,16 +321,32 @@ describe("статика", () => {
     expect(r.status).toBe(200);
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(r.headers.get("content-security-policy")).toContain("default-src 'self'");
+    expect(r.headers.get("content-security-policy")).toContain("https://mc.yandex.ru");
     expect(r.text).not.toContain("{{");
+    expect(r.text).toContain("timecode_analytics_consent_v1");
+    expect(r.text).toContain("Разрешить аналитику");
     const privacy=await call("GET", "/privacy");
     expect(privacy.status).toBe(200);
     expect(privacy.text).toContain("107392, г. Москва, ул. Знаменская, д. 8");
-    expect((await call("GET", "/partners")).status).toBe(200);
+    const partners = await call("GET", "/partners");
+    expect(partners.status).toBe(200);
+    expect(partners.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+    expect((await call("GET", "/", {headers:{referer:"https://metrika.yandex.ru/"}})).headers.get("x-frame-options")).toBeNull();
     const terms = await call("GET", "/partner-terms");
     expect(terms.status).toBe(200);
     expect(terms.text).toContain("Платёж, которым достигнут порог, начисляется по прежней ставке");
     expect(terms.text).toContain("Редакция 6.4");
     expect((await call("GET", "/net-takoy-stranicy")).status).toBe(404);
+  });
+  it("сохраняет рекламные метки заявки, включая русские ключевые запросы", async () => {
+    const response = await call("POST", "/api/leads", { body: {
+      name: "Маркетинговый лид", contact: "lead-utm@example.ru", company: "Тест", teamSize: "5", note: "",
+      consent: true, consentVersion: "3.0",
+      utm: {utm_source:"яндекс",utm_medium:"cpc",utm_campaign:"металлопрокат",utm_content:"объявление-1",utm_term:"анализ звонков",utm_region:"москва"}
+    }});
+    expect(response.status).toBe(200);
+    expect(store.db.prepare("SELECT utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_region FROM leads WHERE contact=?").get("lead-utm@example.ru"))
+      .toEqual({utm_source:"яндекс",utm_medium:"cpc",utm_campaign:"металлопрокат",utm_content:"объявление-1",utm_term:"анализ звонков",utm_region:"москва"});
   });
   it("публикует три клиентских документа с общей датированной версией", async () => {
     const docs: Array<[string,string]> = [["/service-agreement","Публичная оферта Timecode Calls"],["/tariff-specification","Спецификация тарифов Timecode Calls"],["/data-processing-agreement","поручение на обработку персональных данных"]];

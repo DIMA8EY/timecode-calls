@@ -784,6 +784,14 @@ export const MIGRATIONS: string[][] = [
     )`,
     `CREATE INDEX IF NOT EXISTS academy_events_created ON academy_events(created,event)`,
   ],
+  [ // 25: атрибуция заявок с лендинга для оценки рекламных источников
+    "ALTER TABLE leads ADD COLUMN utm_source TEXT",
+    "ALTER TABLE leads ADD COLUMN utm_medium TEXT",
+    "ALTER TABLE leads ADD COLUMN utm_campaign TEXT",
+    "ALTER TABLE leads ADD COLUMN utm_content TEXT",
+    "ALTER TABLE leads ADD COLUMN utm_term TEXT",
+    "ALTER TABLE leads ADD COLUMN utm_region TEXT",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -1600,19 +1608,20 @@ export function analytics(user: User, days: number, managerId: number | null) {
 }
 
 /* ---------- заявки с сайта ---------- */
-export function addLead(d: { name: string; contact: string; company: string; teamSize: string; note: string; consentVersion: string; referralCode?: string }): string | null {
+export function addLead(d: { name: string; contact: string; company: string; teamSize: string; note: string; consentVersion: string; referralCode?: string; utm?: Record<string, unknown> }): string | null {
   const name = d.name.trim().slice(0, 120), contact = d.contact.trim().slice(0, 160);
   if (!name) throw new UserError("Укажите, как к вам обращаться");
   if (!/[@\d]/.test(contact) || contact.length < 5) throw new UserError("Укажите телефон или почту, чтобы мы могли связаться");
   const rawCode=String(d.referralCode||"").trim().slice(0,40);
   const code=rawCode && db.prepare("SELECT 1 FROM partners WHERE code=? AND status='active'").get(rawCode) ? rawCode : null;
+  const cleanUtm = (key: string) => typeof d.utm?.[key] === "string" ? String(d.utm[key]).replace(/[^\p{L}\p{N}_ .:/-]/gu, "").slice(0, 160) || null : null;
   const acceptedAt = now();
-  db.prepare("INSERT INTO leads (created, name, contact, company, team_size, note, consent_at, consent_version, referral_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(acceptedAt, name, contact, d.company.trim().slice(0, 160), d.teamSize.slice(0, 40), d.note.trim().slice(0, 1000), acceptedAt, d.consentVersion, code);
+  db.prepare("INSERT INTO leads (created, name, contact, company, team_size, note, consent_at, consent_version, referral_code, utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_region) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(acceptedAt, name, contact, d.company.trim().slice(0, 160), d.teamSize.slice(0, 40), d.note.trim().slice(0, 1000), acceptedAt, d.consentVersion, code, cleanUtm("utm_source"), cleanUtm("utm_medium"), cleanUtm("utm_campaign"), cleanUtm("utm_content"), cleanUtm("utm_term"), cleanUtm("utm_region"));
   return code;
 }
 export function listLeads() {
-  return db.prepare("SELECT l.id, l.created, l.name, l.contact, l.company, l.team_size, l.note, a.name AS partner_name FROM leads l LEFT JOIN partners p ON p.code=l.referral_code LEFT JOIN partner_applications a ON a.id=p.application_id ORDER BY l.created DESC LIMIT 500").all();
+  return db.prepare("SELECT l.id, l.created, l.name, l.contact, l.company, l.team_size, l.note, l.utm_source, l.utm_medium, l.utm_campaign, l.utm_content, l.utm_term, l.utm_region, a.name AS partner_name FROM leads l LEFT JOIN partners p ON p.code=l.referral_code LEFT JOIN partner_applications a ON a.id=p.application_id ORDER BY l.created DESC LIMIT 500").all();
 }
 export function addPartnerApplication(d: { name: string; email: string; telegram: string; company: string; partnerType: string; note: string; agreementVersion: string; consentVersion: string; inn: string; invitedByCode?: string }) {
   const name = d.name.trim().slice(0, 160), email = d.email.trim().toLowerCase().slice(0, 240), telegram = d.telegram.trim().slice(0, 120);

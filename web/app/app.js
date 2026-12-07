@@ -53,7 +53,7 @@
       var saved = JSON.parse(localStorage.getItem("timecode_utm") || "null");
       if (saved && typeof saved === "object") out = saved;
       var q = new URLSearchParams(location.search);
-      ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"].forEach(function (k) { if (q.get(k)) out[k] = q.get(k); });
+      ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "utm_region"].forEach(function (k) { if (q.get(k)) out[k] = q.get(k); });
       localStorage.setItem("timecode_utm", JSON.stringify(out));
     } catch (e) {}
     return out;
@@ -2250,7 +2250,7 @@
       if (d.leads.length) {
         box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Заявки"]));
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
-          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Контакт", "Компания", "Размер", "Партнёр", "Примечание"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Контакт", "Компания", "Размер", "Источник", "Партнёр", "Примечание"].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, d.leads.map(function (l) {
             return h("tr", {}, [
               h("td", { class: "mono" }, [String(l.id)]),
@@ -2259,6 +2259,10 @@
               h("td", {}, [l.contact || "—"]),
               h("td", {}, [l.company || "—"]),
               h("td", { class: "mono" }, [l.team_size ? String(l.team_size) : "—"]),
+              h("td", {}, [
+                h("div", {}, [[l.utm_source, l.utm_medium].filter(Boolean).join(" / ") || "Прямой переход"]),
+                h("small", { class: "sub2" }, [[l.utm_campaign, l.utm_content, l.utm_term, l.utm_region].filter(Boolean).join(" · ") || "—"])
+              ]),
               h("td", {}, [l.partner_name || "—"]),
               h("td", {}, [l.note || "—"])
             ]);
