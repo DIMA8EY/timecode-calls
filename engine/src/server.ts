@@ -655,6 +655,20 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(302, { Location: "/app/?ownership=" + (ok ? "1" : "0") });
       return void res.end();
     }
+    if (req.method === "GET" && url === "/api/staff/verify") {
+      const token = new URL(req.url || "", "http://x").searchParams.get("token") || "";
+      if (!/^[a-f0-9]{64}$/.test(token)) throw new HttpError(400, "Ссылка недействительна или устарела");
+      const page = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Вход в Таймкод</title><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#201b18;background:#f6f2ed"><h1>Войти в кабинет Таймкода?</h1><p>Ссылка действует 30 минут и используется один раз.</p><button id="open" style="font:inherit;padding:12px 18px;border:0;border-radius:10px;background:#ff6a2b;color:#201b18;cursor:pointer">Открыть кабинет</button><p id="status" role="status"></p><script>document.getElementById('open').onclick=async function(){this.disabled=true;const s=document.getElementById('status');try{const r=await fetch('/api/staff/verify',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'moment'},body:JSON.stringify({token:'${token}'})});if(!r.ok)throw Error();location.replace('/app/')}catch(e){s.textContent='Ссылка истекла или уже использована. Попросите владельца отправить новую.';this.disabled=false}}</script></body></html>`;
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+      return void res.end(page);
+    }
+    if (req.method === "POST" && url === "/api/staff/verify") {
+      throttle("staff-verify:" + ip, 20);
+      const b = await json<{token?:unknown}>(req);
+      const result = store.consumeStaffLoginToken(String(b.token || ""));
+      if (!result) throw new HttpError(400, "Ссылка истекла или уже использована. Попросите владельца отправить новую.");
+      return send(res, 200, {ok:true}, {"Set-Cookie":sessionCookie(result.session)});
+    }
     if (req.method === "POST" && url === "/api/auth/login") {
       throttle(ip);
       const b = await json<{ email: string; password: string }>(req);
@@ -1329,8 +1343,33 @@ const server = http.createServer(async (req, res) => {
       const b = await json<{ name: string; email: string; role: store.Role; password: string }>(req);
       if (b.role !== "mgr" && b.role !== "rop") throw new HttpError(400, "Неверная роль");
       if (b.role === "rop" && user.role !== "owner") throw new HttpError(403, "Руководителя может добавить только владелец");
-      try { return send(res, 200, { user: await store.addUser(user.company_id, String(b.name || ""), String(b.email || ""), b.role, String(b.password || "")) }); }
+      try {
+        const staff = await store.addUser(user.company_id, String(b.name || ""), String(b.email || ""), b.role, String(b.password || ""));
+        let mailed = false;
+        if (smtpConfigured()) {
+          const token = store.createStaffLoginToken(staff.id);
+          try {
+            mailed = await sendMail(staff.email, "Для вас создан аккаунт в Таймкоде", `Здравствуйте, ${staff.name}!\n\nДля вас создан аккаунт в Таймкоде${store.companyName(user.company_id) ? ` для компании «${store.companyName(user.company_id)}»` : ""}.\n\nПочта для входа: ${staff.email}\nКабинет: ${siteUrl(req)}/app/\n\nЧтобы войти, откройте одноразовую ссылку (действует 30 минут):\n${siteUrl(req)}/api/staff/verify?token=${encodeURIComponent(token)}\n\nСсылка используется один раз. Пароль для обычного входа вам сообщит создавший аккаунт сотрудник. Не пересылайте ссылку: получивший её сможет войти в кабинет.`);
+            if (!mailed) store.cancelStaffLoginToken(token);
+          } catch (e) { store.cancelStaffLoginToken(token); console.error("staff login email failed", e instanceof Error ? e.message : "mail error"); }
+        }
+        return send(res, 200, { user: staff, mailed });
+      }
       catch (e) { throw new HttpError(400, userMsg(e, "Ошибка")); }
+    }
+    const staffLoginLink = url.match(/^\/api\/users\/(\d+)\/login-link$/);
+    if (staffLoginLink && req.method === "POST") {
+      if (!canManage) throw new HttpError(403, "Недостаточно прав");
+      if (!smtpConfigured()) throw new HttpError(503, "Отправка писем временно недоступна");
+      const targetId = Number(staffLoginLink[1]);
+      const target = store.listUsers(user.company_id).find((u) => u.id === targetId && u.role !== "owner" && u.active);
+      if (!target) throw new HttpError(404, "Активный сотрудник не найден");
+      const token = store.createStaffLoginToken(targetId);
+      try {
+        const mailed = await sendMail(String(target.email), "Ссылка для входа в Таймкод", `Здравствуйте, ${target.name}!\n\nОдноразовая ссылка для входа в ваш кабинет (действует 30 минут):\n${siteUrl(req)}/api/staff/verify?token=${encodeURIComponent(token)}\n\nСсылка используется один раз. Пароль для обычного входа вам сообщит владелец или руководитель компании. Не пересылайте ссылку.`);
+        if (!mailed) { store.cancelStaffLoginToken(token); throw new HttpError(503, "Не удалось отправить письмо"); }
+        return send(res, 200, {ok:true});
+      } catch (e) { store.cancelStaffLoginToken(token); if (e instanceof HttpError) throw e; throw new HttpError(503, "Не удалось отправить письмо. Попробуйте позже."); }
     }
     if (req.method === "POST" && url === "/api/ownership/transfer") {
       const b = await json<{ email?: unknown }>(req);
