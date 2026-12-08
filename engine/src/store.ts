@@ -438,6 +438,8 @@ export async function changePassword(userId: number, current: string, next: stri
   if (next.length < 8) throw new UserError("Новый пароль короче 8 символов");
   if (next === current) throw new UserError("Новый пароль совпадает со старым");
   db.prepare("UPDATE users SET pass_hash = ? WHERE id = ?").run(await hashPassword(next), userId);
+  // Пароль сменён — все ранее отправленные одноразовые ссылки на вход тоже отзываются.
+  db.prepare("DELETE FROM staff_login_tokens WHERE user_id = ?").run(userId);
   // Выходим со всех остальных устройств: если пароль утёк, старые сессии не должны жить.
   db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ?").run(userId, keepToken ?? "");
 }
@@ -1645,7 +1647,10 @@ export function analytics(user: User, days: number, managerId: number | null) {
 export function addLead(d: { name: string; contact: string; company: string; teamSize: string; note: string; consentVersion: string; referralCode?: string; utm?: Record<string, unknown> }): string | null {
   const name = d.name.trim().slice(0, 120), contact = d.contact.trim().slice(0, 160);
   if (!name) throw new UserError("Укажите, как к вам обращаться");
-  if (!/[@\d]/.test(contact) || contact.length < 5) throw new UserError("Укажите телефон или почту, чтобы мы могли связаться");
+  const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contact);
+  const phoneDigits = (contact.match(/\d/g) || []).length;
+  const validPhone = /^\+?[\d().\-\s]+$/.test(contact) && phoneDigits >= 7 && phoneDigits <= 15;
+  if (!validEmail && !validPhone) throw new UserError("Укажите корректный телефон или адрес почты, чтобы мы могли связаться");
   const rawCode=String(d.referralCode||"").trim().slice(0,40);
   const code=rawCode && db.prepare("SELECT 1 FROM partners WHERE code=? AND status='active'").get(rawCode) ? rawCode : null;
   const cleanUtm = (key: string) => typeof d.utm?.[key] === "string" ? String(d.utm[key]).replace(/[^\p{L}\p{N}_ .:/-]/gu, "").slice(0, 160) || null : null;

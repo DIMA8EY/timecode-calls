@@ -1362,7 +1362,7 @@ const server = http.createServer(async (req, res) => {
       if (!canManage) throw new HttpError(403, "Недостаточно прав");
       if (!smtpConfigured()) throw new HttpError(503, "Отправка писем временно недоступна");
       const targetId = Number(staffLoginLink[1]);
-      const target = store.listUsers(user.company_id).find((u) => u.id === targetId && u.role !== "owner" && u.active);
+      const target = store.listUsers(user.company_id).find((u) => u.id === targetId && u.role !== "owner" && u.active && (user.role === "owner" || u.role === "mgr"));
       if (!target) throw new HttpError(404, "Активный сотрудник не найден");
       const token = store.createStaffLoginToken(targetId);
       try {

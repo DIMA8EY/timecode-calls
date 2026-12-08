@@ -203,7 +203,9 @@
     event.preventDefault();message.hidden=true;
     if(!form.reportValidity())return;
     var fields=form.elements,contact=fields.contact.value.trim();
-    if(contact.length<5||!/[\d@]/.test(contact)){fields.contact.focus();say("err","Укажите телефон или адрес почты, по которому с вами связаться.");return;}
+    var emailOk=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contact),phoneDigits=(contact.match(/\d/g)||[]).length;
+    var phoneOk=/^\+?[\d().\-\s]+$/.test(contact)&&phoneDigits>=7&&phoneDigits<=15;
+    if(!emailOk&&!phoneOk){fields.contact.focus();say("err","Укажите корректный телефон или адрес почты, по которому с вами связаться.");return;}
     var button=form.querySelector("button[type=submit]");button.disabled=true;
     fetch("/api/leads",{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"moment"},body:JSON.stringify({name:fields.name.value.trim(),contact:contact,company:fields.company.value.trim(),teamSize:"",note:"Заявка с посадочной страницы «Контроль звонков».",consent:fields.consent.checked,consentVersion:"3.0",referralCode:getReferral(),utm:getUtm(),website:fields.website.value})})
       .then(function(response){return response.json().then(function(data){if(!response.ok)throw new Error(data.error||"Не удалось отправить заявку");return data;});})
