@@ -49,6 +49,9 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS staff_login_tokens (
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS calls (
   id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id),
   manager_id INTEGER REFERENCES users(id), uploaded_by INTEGER REFERENCES users(id),
@@ -118,7 +121,7 @@ CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users(lower(email));
 `);
 // Просроченные сессии никто не удаляет сам: чистим при старте и раз в час.
-const purgeSessions = () => { db.prepare("DELETE FROM sessions WHERE expires < ?").run(Date.now()); };
+const purgeSessions = () => { db.prepare("DELETE FROM sessions WHERE expires < ?").run(Date.now()); db.prepare("DELETE FROM staff_login_tokens WHERE expires < ?").run(Date.now()); };
 purgeSessions();
 setInterval(purgeSessions, 3600 * 1000).unref();
 
@@ -214,6 +217,7 @@ CREATE INDEX IF NOT EXISTS problems_company ON problems(company_id,status,update
 `);
 const sha = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 export const VERIFY_TTL_MS = 48 * 3600 * 1000;
+export const STAFF_LOGIN_TTL_MS = 30 * 60 * 1000;
 export function isEmailVerified(userId: number): boolean {
   return Number((db.prepare('SELECT email_verified AS v FROM users WHERE id = ?').get(userId) as { v: number } | undefined)?.v ?? 0) === 1;
 }
@@ -229,6 +233,33 @@ export function confirmEmail(token: string): boolean {
   db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(row.user_id);
   db.prepare('DELETE FROM email_tokens WHERE user_id = ?').run(row.user_id);
   return true;
+}
+
+/** Одноразовая ссылка для первого входа созданного сотрудника. */
+export function createStaffLoginToken(userId: number): string {
+  const token = crypto.randomBytes(32).toString('hex');
+  db.prepare('DELETE FROM staff_login_tokens WHERE user_id = ?').run(userId);
+  db.prepare('INSERT INTO staff_login_tokens (token_hash,user_id,expires) VALUES (?,?,?)').run(sha(token), userId, now() + STAFF_LOGIN_TTL_MS);
+  return token;
+}
+export function cancelStaffLoginToken(token: string) {
+  db.prepare('DELETE FROM staff_login_tokens WHERE token_hash=?').run(sha(token));
+}
+export function consumeStaffLoginToken(token: string): { user: User; session: string } | null {
+  const hash = sha(String(token));
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const row = db.prepare(`SELECT u.id,u.company_id,u.email,u.name,u.role,t.expires,u.active
+      FROM staff_login_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=?`).get(hash) as
+      (User & {expires:number;active:number}) | undefined;
+    db.prepare('DELETE FROM staff_login_tokens WHERE token_hash=?').run(hash);
+    if (!row || row.expires < now() || row.active === 0) { db.exec('COMMIT'); return null; }
+    const session = crypto.randomBytes(32).toString('hex');
+    db.prepare('INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)').run(session,row.id,now()+SESSION_TTL_MS);
+    db.exec('COMMIT');
+    const {expires:_expires,active:_active,...user}=row;
+    return {user,session};
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
 export async function addUser(companyId: number, name: string, email: string, role: Role, password: string): Promise<User> {
@@ -396,6 +427,9 @@ export function renameUser(userId: number, name: string) {
 export function renameCompany(companyId: number, name: string) {
   if (!name.trim()) throw new UserError("Название компании не может быть пустым");
   db.prepare("UPDATE companies SET name = ? WHERE id = ?").run(name.trim().slice(0, 120), companyId);
+}
+export function companyName(companyId: number): string {
+  return String((db.prepare("SELECT name FROM companies WHERE id=?").get(companyId) as {name:string}|undefined)?.name || "");
 }
 
 export async function changePassword(userId: number, current: string, next: string, keepToken: string | undefined): Promise<void> {

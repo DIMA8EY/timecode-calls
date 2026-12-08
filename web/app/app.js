@@ -1705,6 +1705,11 @@
             } }, ["Сделать руководителем"]));
           }
           if (canManage) {
+            if (u.active) acts.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () {
+              askModal("Отправить ссылку для входа?", "На " + u.email + " придёт одноразовая ссылка. Она действует 30 минут и сразу откроет кабинет сотрудника.", "Отправить ссылку", function () {
+                jpost("/api/users/" + u.id + "/login-link", {}).then(function () { note(true, "Одноразовая ссылка отправлена на " + u.email); }).catch(function (e) { note(false, e.message); });
+              });
+            } }, ["Отправить вход"]));
             acts.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () {
               var input = h("input", { class: "inp", value: u.name, "aria-label": "Имя сотрудника" });
               var error = h("div", { class: "err", hidden: true });
@@ -1737,15 +1742,21 @@
     var f = {
       name: h("input", { class: "inp", placeholder: "Имя сотрудника" }),
       email: h("input", { class: "inp", type: "email", placeholder: "Почта для входа" }),
-      pass: h("input", { class: "inp", type: "text", placeholder: "Временный пароль, не короче 8 символов", autocomplete: "off" }),
+      pass: h("input", { class: "inp", type: "password", placeholder: "Пароль для входа, не короче 8 символов", autocomplete: "new-password" }),
       role: h("select", { class: "inp" }, [h("option", { value: "mgr" }, ["Менеджер"])].concat(me.role === "owner" ? [h("option", { value: "rop" }, ["Руководитель"])] : []))
     };
     var add = h("button", { class: "btn", type: "button" }, ["Добавить"]);
     add.addEventListener("click", function () {
-      jpost("/api/users", { name: f.name.value, email: f.email.value, role: f.role.value, password: f.pass.value }).then(function () {
-        note(true, "Добавлено. Передайте сотруднику почту и временный пароль: он сменит его в «Настройках».");
-        f.name.value = f.email.value = f.pass.value = ""; load();
-      }).catch(function (e) { note(false, e.message); });
+      var staffName = f.name.value.trim(), staffEmail = f.email.value.trim(), staffRole = f.role.value;
+      if (!staffName || !staffEmail || !f.pass.value) return note(false, "Заполните имя, почту и пароль сотрудника");
+      askModal("Создать аккаунт и отправить вход?", "Сотруднику " + staffName + " («" + staffEmail + "») придёт одноразовая ссылка на вход, действующая 30 минут. Пароль останется тем, который вы задали, и в письме отправлен не будет.", "Создать и отправить", function () {
+        add.disabled = true;
+        jpost("/api/users", { name: staffName, email: staffEmail, role: staffRole, password: f.pass.value }).then(function (data) {
+          if (data.mailed) note(true, "Аккаунт создан. Ссылка для входа отправлена на " + staffEmail + ". Пароль сообщите сотруднику отдельно.");
+          else note(false, "Аккаунт создан, но письмо не отправлено. Проверьте почтовую настройку и нажмите «Отправить вход» в строке сотрудника.");
+          f.name.value = f.email.value = f.pass.value = ""; load();
+        }).catch(function (e) { note(false, e.message); }).finally(function () { add.disabled = false; });
+      });
     });
     r.appendChild(msg);
     r.appendChild(box);
