@@ -65,13 +65,13 @@
     $("#app").classList.remove("on");
     var box = $("#auth"); box.hidden = false; box.innerHTML = "";
     var reg = mode === "register";
-    var err = h("div", { class: "err", hidden: true });
-    var company = h("input", { class: "inp", placeholder: "Название компании", autocomplete: "organization" });
-    var name = h("input", { class: "inp", placeholder: "Ваше имя", autocomplete: "name" });
-    var email = h("input", { class: "inp", type: "email", placeholder: "Рабочая почта", autocomplete: "username" });
-    var pass = h("input", { class: "inp", type: "password", placeholder: reg ? "Пароль, не короче 8 символов" : "Пароль", autocomplete: reg ? "new-password" : "current-password" });
-    var consent = h("input", { type: "checkbox", id: "consent" });
-    var dataBasis = h("input", { type: "checkbox", id: "data-basis-confirmation" });
+    var err = h("div", { class: "err", role: "alert", hidden: true });
+    var company = h("input", { class: "inp", name: "organization", "aria-label": "Название компании", placeholder: "Название компании", autocomplete: "organization" });
+    var name = h("input", { class: "inp", name: "name", "aria-label": "Ваше имя", placeholder: "Ваше имя", autocomplete: "name" });
+    var email = h("input", { class: "inp", name: "email", "aria-label": "Рабочая почта", type: "email", placeholder: "Рабочая почта", autocomplete: "username" });
+    var pass = h("input", { class: "inp", name: "password", "aria-label": "Пароль", type: "password", placeholder: reg ? "Пароль, не короче 8 символов" : "Пароль", autocomplete: reg ? "new-password" : "current-password" });
+      var consent = h("input", { type: "checkbox", id: "consent", "aria-label": "Согласие на обработку персональных данных" });
+      var dataBasis = h("input", { type: "checkbox", id: "data-basis-confirmation", "aria-label": "Подтверждение правового основания обработки записей" });
     var go = h("button", { class: "btn", type: "button" }, [reg ? "Создать компанию" : "Войти"]);
     function fail(m) { err.hidden = false; err.textContent = m; }
     function submit() {
@@ -431,6 +431,18 @@
     }
     return parts[0] || "";
   }
+  function genitiveFirstName(name) {
+    var first = firstName(name), lower = first.toLocaleLowerCase("ru-RU");
+    var irregular = { "лев": "Льва", "павел": "Павла", "пётр": "Петра", "петр": "Петра", "любовь": "Любови" };
+    if (irregular[lower]) return irregular[lower];
+    if (!/^[А-ЯЁа-яё-]+$/.test(first)) return first;
+    if (/[я]$/i.test(first)) return first.slice(0, -1) + "и";
+    if (/а$/i.test(first)) return first.slice(0, -1) + (/[гкхжчшщц]а$/i.test(first) ? "и" : "ы");
+    if (/й$/i.test(first)) return first.slice(0, -1) + "я";
+    if (/ь$/i.test(first)) return first.slice(0, -1) + "я";
+    if (/[еёиоуыэю]$/i.test(first)) return first;
+    return first + "а";
+  }
   function greeting(name) {
     var hr = new Date().getHours();
     var part = hr < 5 ? "Доброй ночи" : hr < 12 ? "Доброе утро" : hr < 18 ? "Добрый день" : "Добрый вечер";
@@ -461,14 +473,23 @@
   }
   /* ---- «главное сейчас» и прогноз: только у владельца и руководителя, и только если на это есть данные ---- */
   function nowBanner(s) {
+    var dismissKey = "timecode_now_banner_dismissed_" + me.id;
+    try { if (sessionStorage.getItem(dismissKey) === "1") return null; } catch (e) {}
     var mgrs = s.managers.filter(function (m) { return m.calls >= 2; }).sort(function (a, b) { return a.score - b.score; });
     var worstMgr = mgrs[0], worstCode = s.weakest[0];
     if (!worstMgr || !worstCode) return null;
-    return h("p", { class: "fcast" }, [
-      h("b", {}, ["Главное сейчас: "]),
-      "В отделе чаще всего не выполняют пункт «" + ruTitle(worstCode.code) + "»" + (worstCode.share ? " — так в " + worstCode.share + "% звонков" : "") + ". ",
-      h("span", {}, ["Самая низкая средняя оценка у " + worstMgr.name + " — " + worstMgr.score + " из 100 по " + worstMgr.calls + " звонкам."])
+    var banner = h("div", { class: "fcast now-banner" }, [
+      h("div", { class: "now-banner-copy" }, [
+        h("b", {}, ["Главное сейчас: "]),
+        "В отделе чаще всего не выполняют пункт «" + ruTitle(worstCode.code) + "»" + (worstCode.share ? " — так в " + worstCode.share + "% звонков" : "") + ". ",
+        h("span", {}, ["Самая низкая средняя оценка у " + genitiveFirstName(worstMgr.name) + " — " + worstMgr.score + " из 100 по " + worstMgr.calls + " звонкам."])
+      ]),
+      h("button", { class: "now-banner-close", type: "button", "aria-label": "Закрыть сообщение «Главное сейчас»", title: "Закрыть", onclick: function () {
+        try { sessionStorage.setItem(dismissKey, "1"); } catch (e) {}
+        banner.remove();
+      } }, ["×"])
     ]);
+    return banner;
   }
   function forecastLine(weeks) {
     var pts = []; weeks.forEach(function (w, i) { if (w.score != null) pts.push([i, w.score]); });
@@ -1851,9 +1872,9 @@
   function showRecover() {
     var box = $("#auth"); box.hidden = false; box.innerHTML = "";
     var err = h("div", { class: "err", hidden: true });
-    var email = h("input", { class: "inp", type: "email", placeholder: "Почта", autocomplete: "username" });
-    var code = h("input", { class: "inp", placeholder: "Код восстановления", autocomplete: "off" });
-    var pass = h("input", { class: "inp", type: "password", placeholder: "Новый пароль, не короче 8 символов", autocomplete: "new-password" });
+    var email = h("input", { class: "inp", name: "email", "aria-label": "Почта", type: "email", placeholder: "Почта", autocomplete: "username" });
+    var code = h("input", { class: "inp", name: "recovery-code", "aria-label": "Код восстановления", placeholder: "Код восстановления", autocomplete: "off" });
+    var pass = h("input", { class: "inp", name: "new-password", "aria-label": "Новый пароль", type: "password", placeholder: "Новый пароль, не короче 8 символов", autocomplete: "new-password" });
     var go2 = h("button", { class: "btn", type: "button" }, ["Сменить пароль"]);
     go2.addEventListener("click", function () {
       err.hidden = true; go2.disabled = true;

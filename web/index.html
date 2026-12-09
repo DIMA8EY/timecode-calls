@@ -152,7 +152,7 @@ header.nav { position: sticky; top: 0; z-index: 40; background: rgba(11, 10, 9, 
 
 /* первый экран */
 .hero { position: relative; padding: 96px 0 0; text-align: center; overflow: hidden; }
-.hero h1 { margin: 0 auto; max-width: 960px; font-weight: 500; }
+.hero h1 { margin: 0 auto; max-width: 960px; font-weight: 500; line-height: 1.08; letter-spacing: -.02em; }
 .eyebrow { display: block; font-family: var(--m); font-size: 12.5px; letter-spacing: .22em; text-transform: uppercase; color: var(--smoke); }
 .h1t { display: block; margin-top: 26px; font-family: var(--serif); font-size: clamp(46px, 8vw, 104px); line-height: .98; letter-spacing: -.025em; text-wrap: balance; }
 .h1t em { font-style: italic; color: var(--flash); }
@@ -371,10 +371,12 @@ details a, .cons a, .demo .alt a { color: var(--flash); text-decoration: underli
 .next li::before { content: counter(n); font-family: var(--m); font-size: 12px; color: var(--ember); border: 1px solid rgba(255, 106, 43, .45); border-radius: 50%; width: 24px; height: 24px; display: grid; place-items: center; }
 form.lead { border: 1px solid var(--line2); border-radius: 26px; padding: 30px; display: grid; gap: 16px; background: var(--panel); }
 @media (max-width: 520px) { form.lead { padding: 22px; } }
+@media (max-width: 700px) { form.lead input[type=text], form.lead select, form.lead textarea { font-size: 16px; } }
 form.lead label.f { display: grid; gap: 7px; font-size: 13.5px; color: var(--smoke); }
 form.lead input[type=text], form.lead select, form.lead textarea { width: 100%; border: 1px solid var(--line2); border-radius: 12px; padding: 13px 15px; background: rgba(0, 0, 0, .3); color: var(--ash); }
 form.lead select option { background: var(--panel); }
-form.lead input:focus, form.lead select:focus, form.lead textarea:focus { outline: none; border-color: var(--ember); box-shadow: 0 0 0 3px rgba(255, 106, 43, .2); }
+form.lead input:focus-visible, form.lead select:focus-visible, form.lead textarea:focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; border-color: var(--ember); box-shadow: 0 0 0 3px rgba(255, 106, 43, .2); }
+form.lead input[aria-invalid="true"] { border-color: #ff9a76; box-shadow: 0 0 0 1px #ff9a76; }
 form.lead textarea { min-height: 76px; resize: vertical; }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
 @media (max-width: 520px) { .two { grid-template-columns: minmax(0, 1fr); } }
@@ -401,7 +403,7 @@ form.lead textarea { min-height: 76px; resize: vertical; }
 .price-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:28px; }
 .price-card { border:1px solid var(--line2); border-radius:18px; padding:24px; background:var(--panel); }
 .price-card h3 { margin:0 0 12px; font-family:var(--serif); font-size:32px; font-weight:500; }
-.price-card .price { font-family:var(--mono); font-size:28px; margin-bottom:14px; }
+.price-card .price { font-family:var(--mono); font-size:28px; font-variant-numeric:tabular-nums; margin-bottom:14px; }
 .price-card ul { margin:0; padding-left:20px; color:var(--smoke); line-height:1.7; }
 @media(max-width:760px){.price-grid{grid-template-columns:1fr}.price-card{padding:20px}}
 
@@ -501,7 +503,7 @@ footer a:hover { color: var(--ash); }
             </div>
             <div class="scrub">
               <div class="flag" id="plFlag" aria-hidden="true">—</div>
-              <div class="wave" id="plWave" role="slider" tabindex="0" aria-label="Позиция в записи" aria-valuemin="0" aria-valuemax="28" aria-valuenow="0" aria-valuetext="0:00"></div>
+              <div class="wave" id="plWave" role="slider" tabindex="0" aria-label="Позиция в записи" aria-valuemin="0" aria-valuemax="28" aria-valuenow="0" aria-valuetext="0:00" aria-describedby="plTot"></div>
             </div>
             <div class="pl-lines" id="plLines" role="group" aria-label="Расшифровка, нажмите на реплику, чтобы перемотать"></div>
           </div>
@@ -720,15 +722,15 @@ footer a:hover { color: var(--ash); }
     <form class="lead rv" id="leadForm" novalidate aria-label="Заявка на демо-звонок">
       <div class="two">
         <label class="f">Как к вам обращаться<input type="text" name="name" autocomplete="name" required></label>
-        <label class="f">Телефон или почта<input type="text" name="contact" autocomplete="tel" required></label>
+        <label class="f">Телефон или почта<input type="text" name="contact" autocomplete="off" required aria-describedby="contactHelp"><span class="vh" id="contactHelp">Введите действующий номер телефона или адрес электронной почты.</span></label>
       </div>
       <div class="two">
         <label class="f">Компания<input type="text" name="company" autocomplete="organization"></label>
         <label class="f">Менеджеров в отделе<select name="teamSize"><option value="">Выберите</option><option>до 5</option><option>6–15</option><option>16–50</option><option>больше 50</option></select></label>
       </div>
       <label class="f">Что хотите проверить <span style="color:var(--smoke2)">(необязательно)</span><textarea name="note" maxlength="1000"></textarea></label>
-      <input class="hp" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
-      <label class="cons"><input type="checkbox" name="consent"><span>Даю отдельное <a href="/consent" target="_blank" rel="noopener">согласие на обработку персональных данных</a>. С <a href="/privacy" target="_blank" rel="noopener">политикой обработки</a> ознакомлен.</span></label>
+      <div class="hp" hidden inert><label for="leadWebsite">Оставьте это поле пустым</label><input id="leadWebsite" type="text" name="website" tabindex="-1" autocomplete="off"></div>
+      <label class="cons"><input type="checkbox" name="consent" required><span>Даю отдельное <a href="/consent" target="_blank" rel="noopener">согласие на обработку персональных данных</a>. С <a href="/privacy" target="_blank" rel="noopener">политикой обработки</a> ознакомлен.</span></label>
       <div class="fmsg" id="leadMsg" role="status" hidden></div>
       <button class="btn main" type="submit">Записаться на демо-звонок</button>
     </form>
@@ -918,11 +920,12 @@ footer a:hover { color: var(--ash); }
     e.preventDefault();
     var f = form.elements, btn = form.querySelector("button");
     msg.hidden = true;
-    if (!f.name.value.trim()) { f.name.focus(); return say("err", "Напишите, как к вам обращаться."); }
+    if (!f.name.value.trim()) { f.name.setAttribute("aria-invalid", "true"); f.name.focus(); return say("err", "Напишите, как к вам обращаться."); }
     var contact = f.contact.value.trim(), emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contact), phoneDigits = (contact.match(/\d/g) || []).length;
     var phoneOk = /^\+?[\d().\-\s]+$/.test(contact) && phoneDigits >= 7 && phoneDigits <= 15;
-    if (!emailOk && !phoneOk) { f.contact.focus(); return say("err", "Укажите корректный телефон или адрес почты, чтобы мы могли связаться."); }
+    if (!emailOk && !phoneOk) { f.contact.setAttribute("aria-invalid", "true"); f.contact.focus(); return say("err", "Укажите корректный телефон или адрес почты, чтобы мы могли связаться."); }
     if (!f.consent.checked) { f.consent.focus(); return say("err", "Нужно согласие на обработку персональных данных."); }
+    f.name.removeAttribute("aria-invalid"); f.contact.removeAttribute("aria-invalid");
     btn.disabled = true;
     fetch("/api/leads", {
       method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "moment" },
@@ -942,13 +945,15 @@ footer a:hover { color: var(--ash); }
   var exitDialog = $("exitOffer"), exitClose = $("exitOfferClose"), leadFormSubmitted = false;
   var exitIntentDesktop = window.matchMedia && matchMedia("(hover: hover) and (pointer: fine)").matches;
   var exitOfferSeen = false;
+  var exitDialogTrigger = null;
   try { exitOfferSeen = sessionStorage.getItem("timecode_exit_offer_seen_v3") === "1"; } catch (e) {}
   if (exitIntentDesktop && !exitOfferSeen && exitDialog && typeof exitDialog.showModal === "function") {
     function showExitOffer(e) {
       if (exitOfferSeen || leadFormSubmitted || document.visibilityState === "hidden") return;
-      if (e.relatedTarget || e.clientY > 24) return;
+      if (e.relatedTarget || e.clientY > 24 || document.activeElement !== document.body) return;
       if (document.activeElement && form.contains(document.activeElement)) return;
       exitOfferSeen = true;
+      exitDialogTrigger = document.activeElement;
       try { sessionStorage.setItem("timecode_exit_offer_seen_v3", "1"); } catch (err) {}
       exitDialog.showModal();
     }
@@ -956,6 +961,7 @@ footer a:hover { color: var(--ash); }
     document.documentElement.addEventListener("mouseleave", showExitOffer);
     exitClose.addEventListener("click", function () { exitDialog.close(); });
     exitDialog.addEventListener("click", function (e) { if (e.target === exitDialog) exitDialog.close(); });
+    exitDialog.addEventListener("close", function () { if (exitDialogTrigger && exitDialogTrigger.isConnected) exitDialogTrigger.focus(); });
   }
 })();
 </script>
