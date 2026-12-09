@@ -34,7 +34,7 @@ db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_tim
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS companies (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL, blocked INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS company_data_basis_acknowledgements (
   id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id),
@@ -80,12 +80,12 @@ CREATE TABLE IF NOT EXISTS leads (
 CREATE TABLE IF NOT EXISTS partner_applications (
   id INTEGER PRIMARY KEY, created INTEGER NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL,
   telegram TEXT NOT NULL, company TEXT, partner_type TEXT NOT NULL, note TEXT,
-  agreement_version TEXT NOT NULL, agreement_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
+  agreement_version TEXT NOT NULL, agreement_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', blocked_from_status TEXT, blocked_partner_status TEXT
 );
 CREATE INDEX IF NOT EXISTS partner_applications_status ON partner_applications(status, created);
 CREATE TABLE IF NOT EXISTS partners (
   id INTEGER PRIMARY KEY, application_id INTEGER NOT NULL UNIQUE REFERENCES partner_applications(id),
-  created INTEGER NOT NULL, code TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'active'
+  created INTEGER NOT NULL, code TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'active', blocked_from_status TEXT
 );
 CREATE TABLE IF NOT EXISTS company_referrals (
   company_id INTEGER PRIMARY KEY REFERENCES companies(id), partner_id INTEGER NOT NULL REFERENCES partners(id), code TEXT NOT NULL, created INTEGER NOT NULL
@@ -120,6 +120,12 @@ CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users(lower(email));
 `);
+for (const migration of [
+  "ALTER TABLE companies ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE partner_applications ADD COLUMN blocked_from_status TEXT",
+  "ALTER TABLE partner_applications ADD COLUMN blocked_partner_status TEXT",
+  "ALTER TABLE partners ADD COLUMN blocked_from_status TEXT",
+]) { try { db.exec(migration); } catch { /* колонка уже есть */ } }
 // Просроченные сессии никто не удаляет сам: чистим при старте и раз в час.
 const purgeSessions = () => { db.prepare("DELETE FROM sessions WHERE expires < ?").run(Date.now()); db.prepare("DELETE FROM staff_login_tokens WHERE expires < ?").run(Date.now()); };
 purgeSessions();
@@ -250,7 +256,7 @@ export function consumeStaffLoginToken(token: string): { user: User; session: st
   db.exec('BEGIN IMMEDIATE');
   try {
     const row = db.prepare(`SELECT u.id,u.company_id,u.email,u.name,u.role,t.expires,u.active
-      FROM staff_login_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=?`).get(hash) as
+      FROM staff_login_tokens t JOIN users u ON u.id=t.user_id JOIN companies c ON c.id=u.company_id AND c.blocked=0 WHERE t.token_hash=?`).get(hash) as
       (User & {expires:number;active:number}) | undefined;
     db.prepare('DELETE FROM staff_login_tokens WHERE token_hash=?').run(hash);
     if (!row || row.expires < now() || row.active === 0) { db.exec('COMMIT'); return null; }
@@ -292,6 +298,7 @@ export async function login(email: string, password: string): Promise<User | nul
   // Считаем хеш и для несуществующей почты, чтобы по времени ответа нельзя было угадать, что почта есть.
   const ok = await checkPassword(password.slice(0, 200), row?.pass_hash ?? DUMMY_HASH);
   if (!row || !ok) return null;
+  if (companyIsBlocked(row.company_id)) throw new UserError("COMPANY_BLOCKED");
   if ((row as { active?: number }).active === 0) throw new UserError("DISABLED");
   return { id: row.id, company_id: row.company_id, email: row.email, name: row.name, role: row.role };
 }
@@ -305,10 +312,17 @@ export function startSession(userId: number): string {
 export function userBySession(token: string | undefined): User | null {
   if (!token) return null;
   const row = db.prepare(
-    `SELECT u.id, u.company_id, u.email, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT u.id, u.company_id, u.email, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id JOIN companies c ON c.id=u.company_id AND c.blocked=0
      WHERE s.token = ? AND s.expires > ? AND u.active = 1`
   ).get(token, now()) as User | undefined;
   return row ?? null;
+}
+export function companyIsBlocked(companyId: number): boolean {
+  return Number((db.prepare("SELECT blocked FROM companies WHERE id=?").get(companyId) as {blocked:number}|undefined)?.blocked ?? 0) === 1;
+}
+export function blockedCompanySession(token: string | undefined): boolean {
+  if (!token) return false;
+  return !!db.prepare("SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id JOIN companies c ON c.id=u.company_id WHERE s.token=? AND s.expires>? AND c.blocked=1").get(token,now());
 }
 export function endSession(token: string) { db.prepare("DELETE FROM sessions WHERE token = ?").run(token); }
 
@@ -1200,8 +1214,9 @@ export async function acceptFounderInvite(token: string, name: string, password:
   const hash = await hashPassword(password);
   db.exec("BEGIN IMMEDIATE");
   try {
-    const invite = db.prepare("SELECT company_id,actor_id,email,expires FROM founder_invites WHERE token_hash=?").get(sha(rawToken)) as {company_id:number;actor_id:number;email:string;expires:number}|undefined;
+    const invite = db.prepare("SELECT i.company_id,i.actor_id,i.email,i.expires,c.blocked FROM founder_invites i JOIN companies c ON c.id=i.company_id WHERE i.token_hash=?").get(sha(rawToken)) as {company_id:number;actor_id:number;email:string;expires:number;blocked:number}|undefined;
     if (!invite || invite.expires < now()) { db.exec("ROLLBACK"); return null; }
+    if (invite.blocked) { db.exec("ROLLBACK"); return null; }
     const inviter = db.prepare("SELECT role,active FROM users WHERE id=? AND company_id=?").get(invite.actor_id, invite.company_id) as {role:Role;active:number}|undefined;
     if (!inviter || inviter.active === 0 || inviter.role !== "rop") { db.prepare("DELETE FROM founder_invites WHERE token_hash=?").run(sha(rawToken)); db.exec("COMMIT"); return null; }
     if (db.prepare("SELECT 1 FROM users WHERE lower(email)=?").get(invite.email)) { db.prepare("DELETE FROM founder_invites WHERE token_hash=?").run(sha(rawToken)); db.exec("COMMIT"); return null; }
@@ -1716,6 +1731,9 @@ export function addLead(d: { name: string; contact: string; company: string; tea
 export function listLeads() {
   return db.prepare("SELECT l.id, l.created, l.name, l.contact, l.company, l.team_size, l.note, l.utm_source, l.utm_medium, l.utm_campaign, l.utm_content, l.utm_term, l.utm_region, a.name AS partner_name FROM leads l LEFT JOIN partners p ON p.code=l.referral_code LEFT JOIN partner_applications a ON a.id=p.application_id ORDER BY l.created DESC LIMIT 500").all();
 }
+export function deleteLead(id: number): boolean {
+  return Number(db.prepare("DELETE FROM leads WHERE id=?").run(id).changes) > 0;
+}
 export function addPartnerApplication(d: { name: string; email: string; telegram: string; company: string; partnerType: string; note: string; agreementVersion: string; consentVersion: string; inn: string; invitedByCode?: string }) {
   const name = d.name.trim().slice(0, 160), email = d.email.trim().toLowerCase().slice(0, 240), telegram = d.telegram.trim().slice(0, 120);
   if (name.length < 2) throw new UserError("Укажите имя");
@@ -1725,6 +1743,7 @@ export function addPartnerApplication(d: { name: string; email: string; telegram
   const partnerType = d.partnerType.trim();
   const company = d.company.trim().slice(0, 240);
   const inn = d.inn.trim();
+  if (db.prepare("SELECT 1 FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id WHERE lower(a.email)=? AND (a.status='blocked' OR p.status='blocked') LIMIT 1").get(email)) throw new UserError("Регистрация этой почты приостановлена. Обратитесь в поддержку.");
   if (!allowedTypes.includes(partnerType)) throw new UserError("Выберите форму участия");
   if (partnerType === "ООО" && !company) throw new UserError("Укажите название ООО");
   if (inn && !new RegExp(`^\\d{${partnerType === "ООО" ? 10 : 12}}$`).test(inn)) throw new UserError("Проверьте длину ИНН для выбранной формы участия");
@@ -1747,7 +1766,7 @@ export function addPartnerApplication(d: { name: string; email: string; telegram
   } catch(e) { db.exec("ROLLBACK"); throw e; }
 }
 export function listPartnerApplications() {
-  return db.prepare("SELECT a.id,a.created,a.name,a.email,a.telegram,a.company,a.partner_type,a.note,a.agreement_version,a.agreement_at,a.consent_version,a.consent_at,a.status,a.inn,a.invited_by_code,p.code,p.created AS activated_at FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id ORDER BY a.created DESC LIMIT 500").all();
+  return db.prepare("SELECT a.id,a.created,a.name,a.email,a.telegram,a.company,a.partner_type,a.note,a.agreement_version,a.agreement_at,a.consent_version,a.consent_at,a.status,a.blocked_from_status,a.inn,a.invited_by_code,p.id AS partner_id,p.code,p.status AS partner_status,p.blocked_from_status AS partner_blocked_from_status,p.created AS activated_at FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id ORDER BY a.created DESC LIMIT 500").all();
 }
 export function partnerApplication(id: number) {
   return db.prepare("SELECT a.id,a.name,a.email,a.status,a.agreement_version,a.consent_version,p.code FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id WHERE a.id=?").get(id) as {id:number;name:string;email:string;status:string;agreement_version:string;consent_version:string|null;code:string|null}|undefined;
@@ -1814,8 +1833,8 @@ export function recordPartnerReceipt(partnerId:number,requestId:number,receiptRe
   return Number(db.prepare("INSERT OR IGNORE INTO partner_receipts(partner_id,payout_request_id,receipt_ref,received_at) VALUES(?,?,?,?)").run(partnerId,requestId,receiptRef.trim().slice(0,200),now()).changes)>0;
 }
 export function setPartnerApplicationStatus(id: number, status: "approved" | "rejected") {
-  const existing = db.prepare("SELECT id,partner_type,inn,company,invited_by_code,agreement_version,agreement_at FROM partner_applications WHERE id = ?").get(id) as { id: number;partner_type:string;inn:string|null;company:string|null;invited_by_code:string|null;agreement_version:string;agreement_at:number } | undefined;
-  if (!existing) return false;
+  const existing = db.prepare("SELECT id,status,partner_type,inn,company,invited_by_code,agreement_version,agreement_at FROM partner_applications WHERE id = ?").get(id) as { id: number;status:string;partner_type:string;inn:string|null;company:string|null;invited_by_code:string|null;agreement_version:string;agreement_at:number } | undefined;
+  if (!existing || existing.status === "blocked") return false;
   if (status === "approved") {
     const innLength=existing.partner_type === "ООО" ? 10 : 12;
     if(!["Самозанятый","Самозанятый (НПД)","ИП (НПД)","ИП","ООО"].includes(existing.partner_type) || (existing.inn && !new RegExp(`^\\d{${innLength}}$`).test(existing.inn))) throw new UserError("Некорректный статус или ИНН партнёра");
@@ -1840,6 +1859,123 @@ export function setPartnerApplicationStatus(id: number, status: "approved" | "re
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
+  }
+  return true;
+}
+
+export function setPartnerApplicationBlocked(id: number, blocked: boolean): boolean {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const app = db.prepare("SELECT status,blocked_from_status,blocked_partner_status FROM partner_applications WHERE id=?").get(id) as {status:string;blocked_from_status:string|null;blocked_partner_status:string|null}|undefined;
+    if (!app) { db.exec("ROLLBACK"); return false; }
+    if (blocked) {
+      if (app.status === "blocked") { db.exec("ROLLBACK"); return false; }
+      db.prepare("UPDATE partner_applications SET status='blocked',blocked_from_status=?,blocked_partner_status=NULL WHERE id=?").run(app.status,id);
+      const partner = db.prepare("SELECT id,status FROM partners WHERE application_id=?").get(id) as {id:number;status:string}|undefined;
+      if (partner && partner.status !== "blocked") {
+        db.prepare("UPDATE partner_applications SET blocked_partner_status=? WHERE id=?").run(partner.status,id);
+        db.prepare("UPDATE partners SET status='blocked',blocked_from_status=NULL WHERE id=?").run(partner.id);
+      }
+    } else {
+      if (app.status !== "blocked") { db.exec("ROLLBACK"); return false; }
+      const restored = app.blocked_from_status || (db.prepare("SELECT 1 FROM partners WHERE application_id=?").get(id) ? "approved" : "pending");
+      db.prepare("UPDATE partner_applications SET status=?,blocked_from_status=NULL WHERE id=?").run(restored,id);
+      if (app.blocked_partner_status) db.prepare("UPDATE partners SET status=?,blocked_from_status=NULL WHERE application_id=? AND status='blocked'").run(app.blocked_partner_status,id);
+    }
+    db.exec("COMMIT");
+    return true;
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+}
+
+export function setPartnerBlocked(id: number, blocked: boolean): boolean {
+  const partner = db.prepare("SELECT p.status,a.status AS application_status FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=?").get(id) as {status:string;application_status:string}|undefined;
+  if (!partner || partner.application_status === "blocked") return false;
+  if (blocked) {
+    if (partner.status !== "active") return false;
+    return Number(db.prepare("UPDATE partners SET status='blocked',blocked_from_status=? WHERE id=? AND status='active'").run(partner.status,id).changes) > 0;
+  }
+  if (partner.status !== "blocked") return false;
+  return Number(db.prepare("UPDATE partners SET status=COALESCE(blocked_from_status,'active'),blocked_from_status=NULL WHERE id=? AND status='blocked'").run(id).changes) > 0;
+}
+
+type AdminForeignKey = { table: string; from: string; to: string };
+const quoteSqlName = (name: string) => `"${name.replace(/"/g, '""')}"`;
+function adminForeignKeyGraph(): Map<string, AdminForeignKey[]> {
+  const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as {name:string}[];
+  const graph = new Map<string, AdminForeignKey[]>();
+  for (const {name} of names) {
+    const refs = db.prepare(`PRAGMA foreign_key_list(${quoteSqlName(name)})`).all() as {table:string;from:string;to:string}[];
+    for (const ref of refs) {
+      const children = graph.get(ref.table) || [];
+      children.push({table:name,from:ref.from,to:ref.to || "id"});
+      graph.set(ref.table,children);
+    }
+  }
+  return graph;
+}
+function deleteAdminTreeRow(table: string, rowid: number, graph: Map<string,AdminForeignKey[]>, visited: Set<string>): void {
+  const visitKey = `${table}:${rowid}`;
+  if (visited.has(visitKey)) return;
+  visited.add(visitKey);
+  const row = db.prepare(`SELECT * FROM ${quoteSqlName(table)} WHERE rowid=?`).get(rowid) as Record<string,unknown>|undefined;
+  if (!row) return;
+  for (const child of graph.get(table) || []) {
+    const parentValue = row[child.to];
+    if (parentValue === undefined || parentValue === null) continue;
+    const childRows = db.prepare(`SELECT rowid FROM ${quoteSqlName(child.table)} WHERE ${quoteSqlName(child.from)}=?`).all(parentValue as any) as {rowid:number}[];
+    for (const item of childRows) deleteAdminTreeRow(child.table,item.rowid,graph,visited);
+  }
+  db.prepare(`DELETE FROM ${quoteSqlName(table)} WHERE rowid=?`).run(rowid);
+}
+function deleteAdminTree(table: string, where: string, value: number): number {
+  const rows = db.prepare(`SELECT rowid FROM ${quoteSqlName(table)} WHERE ${where}`).all(value) as {rowid:number}[];
+  const graph = adminForeignKeyGraph(), visited = new Set<string>();
+  for (const row of rows) deleteAdminTreeRow(table,row.rowid,graph,visited);
+  return rows.length;
+}
+
+export function deletePartnerApplication(id: number): boolean {
+  const partner = db.prepare("SELECT id FROM partners WHERE application_id=?").get(id) as {id:number}|undefined;
+  if (!db.prepare("SELECT 1 FROM partner_applications WHERE id=?").get(id)) return false;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (partner) db.prepare("UPDATE partners SET invited_by_partner_id=NULL WHERE invited_by_partner_id=? AND id<>?").run(partner.id,partner.id);
+    deleteAdminTree("partner_applications","id=?",id);
+    db.exec("COMMIT");
+    return true;
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+}
+
+export function deletePartner(id: number): boolean {
+  const partner = db.prepare("SELECT id,application_id FROM partners WHERE id=?").get(id) as {id:number;application_id:number}|undefined;
+  if (!partner) return false;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("UPDATE partners SET invited_by_partner_id=NULL WHERE invited_by_partner_id=? AND id<>?").run(id,id);
+    deleteAdminTree("partners","id=?",id);
+    db.prepare("UPDATE partner_applications SET status='pending',blocked_from_status=NULL,blocked_partner_status=NULL WHERE id=?").run(partner.application_id);
+    db.exec("COMMIT");
+    return true;
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+}
+
+export function setCompanyBlocked(id: number, blocked: boolean): boolean {
+  if (blocked && db.prepare("SELECT 1 FROM users WHERE company_id=? AND lower(email)=lower(?)").get(id,ADMIN_EMAIL)) throw new UserError("Нельзя заблокировать компанию с административной учётной записью");
+  return Number(db.prepare("UPDATE companies SET blocked=? WHERE id=? AND blocked<>?").run(blocked?1:0,id,blocked?1:0).changes) > 0;
+}
+
+export function deleteCompany(id: number): boolean {
+  if (!db.prepare("SELECT 1 FROM companies WHERE id=?").get(id)) return false;
+  if (db.prepare("SELECT 1 FROM users WHERE company_id=? AND lower(email)=lower(?)").get(id,ADMIN_EMAIL)) throw new UserError("Нельзя удалить компанию с административной учётной записью");
+  const audio = db.prepare("SELECT filename FROM calls WHERE company_id=?").all(id) as {filename:string}[];
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    deleteAdminTree("companies","id=?",id);
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  for (const item of audio) {
+    const stillReferenced = db.prepare("SELECT 1 FROM calls WHERE filename=? LIMIT 1").get(item.filename);
+    if (!stillReferenced) { try { fs.rmSync(audioFile(item.filename),{force:true}); } catch { /* следующий проход инвентаризации покажет остаток */ } }
   }
   return true;
 }
@@ -2027,7 +2163,7 @@ export function consumePartnerLoginToken(token:string) {
   const hash=tokenHash(token), stamp=now();
   db.exec("BEGIN IMMEDIATE");
   try {
-    const row=db.prepare("SELECT partner_id FROM partner_login_tokens WHERE token_hash=? AND expires>? ").get(hash,stamp) as {partner_id:number}|undefined;
+    const row=db.prepare("SELECT t.partner_id FROM partner_login_tokens t JOIN partners p ON p.id=t.partner_id AND p.status='active' WHERE t.token_hash=? AND t.expires>? ").get(hash,stamp) as {partner_id:number}|undefined;
     db.prepare("DELETE FROM partner_login_tokens WHERE token_hash=?").run(hash);
     if(!row){db.exec("COMMIT");return null;}
     const session=crypto.randomBytes(32).toString("base64url");
@@ -2099,18 +2235,18 @@ export function recordAnalyticsEvent(user: User | null, event: string, utm?: Rec
 
 export function adminData() {
   const companies = db.prepare(`
-    SELECT c.id, c.name, c.created,
+    SELECT c.id, c.name, c.created, c.blocked,
       c.plan, c.plan_until,
       (SELECT email FROM users WHERE company_id = c.id AND role = 'owner' ORDER BY id LIMIT 1) as owner_email,
       (SELECT COUNT(*) FROM users WHERE company_id = c.id) as users,
       (SELECT COUNT(*) FROM calls WHERE company_id = c.id) as calls,
       (SELECT COUNT(*) FROM calls WHERE company_id = c.id AND status='done') as done
     FROM companies c ORDER BY c.created DESC
-  `).all() as { id:number; name:string; created:number; plan:string|null; plan_until:number|null; owner_email:string|null; users:number; calls:number; done:number }[];
+  `).all() as { id:number; name:string; created:number; blocked:number; plan:string|null; plan_until:number|null; owner_email:string|null; users:number; calls:number; done:number }[];
   const companiesWithUsage = companies.map((c) => {
     const current = companyPlan(c.id), q = quota(c.id);
     return {
-      id: c.id, name: c.name, created: c.created, owner_email: c.owner_email,
+      id: c.id, name: c.name, created: c.created, blocked: c.blocked === 1, owner_email: c.owner_email,
       users: Number(c.users), calls: Number(c.calls), done: Number(c.done),
       plan: current.plan?.name ?? "Пробный",
       amount: current.plan?.price ?? 0,

@@ -579,6 +579,7 @@ const server = http.createServer(async (req, res) => {
       throttle("apikey:" + ip, 600);
       const ku = integ.userByKey(req.headers.authorization);
       if (!ku) { throttle("badkey:" + ip, 20); throw new HttpError(401, "Неверный или отозванный API-ключ"); }
+      if (store.companyIsBlocked(ku.company_id)) throw new HttpError(403,"Доступ компании приостановлен администратором. Обратитесь в поддержку.");
       if (["export","expired"].includes(store.companyAccess(ku.company_id).state)) throw new HttpError(403,"Оплаченный период закончился. Продлите тариф в кабинете.");
       if (req.method === "GET" && url === "/api/v1/ping") return send(res, 200, { ok: true, company_id: ku.company_id });
       if (req.method === "POST" && url === "/api/v1/calls") {
@@ -693,7 +694,11 @@ const server = http.createServer(async (req, res) => {
       const b = await json<{ email: string; password: string }>(req);
       let u;
       try { u = await store.login(String(b.email || ""), String(b.password || "")); }
-      catch (e) { if (e instanceof Error && e.message === "DISABLED") throw new HttpError(403, "Доступ отключён владельцем компании. Обратитесь к нему."); throw e; }
+      catch (e) {
+        if (e instanceof Error && e.message === "DISABLED") throw new HttpError(403, "Доступ отключён владельцем компании. Обратитесь к нему.");
+        if (e instanceof Error && e.message === "COMPANY_BLOCKED") throw new HttpError(403,"Доступ компании приостановлен администратором. Обратитесь в поддержку.");
+        throw e;
+      }
       if (!u) throw new HttpError(401, "Неверная почта или пароль");
       return send(res, 200, { user: u }, { "Set-Cookie": sessionCookie(store.startSession(u.id)) });
     }
@@ -946,11 +951,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     /* --- дальше только после входа --- */
-    const user = store.userBySession(cookie(req, "sid"));
+    const sessionToken = cookie(req, "sid");
+    const user = store.userBySession(sessionToken);
     if (req.method === "GET" && url === "/api/public/support") {
       const op = operator();
       return send(res, 200, { support: { email: op.email || null, telegram: op.telegram || null } });
     }
+    if (!user && store.blockedCompanySession(sessionToken)) throw new HttpError(403,"Доступ компании приостановлен администратором. Обратитесь в поддержку.");
     if (!user) throw new HttpError(401, "Нужно войти");
     const canManage = user.role !== "mgr";
 
@@ -1067,6 +1074,31 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/admin") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
       return send(res, 200, { ...store.adminData(), partnerApplications: store.listPartnerApplications(), partnerCommissions: store.listPartnerCommissions(), partnerPayoutRequests: store.listPartnerPayoutRequests(), refunds:listRefunds() });
+    }
+    if (req.method === "POST" && url === "/api/admin/manage") {
+      if (!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");
+      const b = await json<{entity?:unknown;id?:unknown;action?:unknown}>(req);
+      const entity = String(b.entity || ""), action = String(b.action || ""), id = Number(b.id);
+      if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(400,"Некорректный ID записи");
+      try {
+        let changed = false;
+        if (entity === "lead" && action === "delete") changed = store.deleteLead(id);
+        else if (entity === "partnerApplication" && action === "block") changed = store.setPartnerApplicationBlocked(id,true);
+        else if (entity === "partnerApplication" && action === "unblock") changed = store.setPartnerApplicationBlocked(id,false);
+        else if (entity === "partnerApplication" && action === "delete") changed = store.deletePartnerApplication(id);
+        else if (entity === "partner" && action === "block") changed = store.setPartnerBlocked(id,true);
+        else if (entity === "partner" && action === "unblock") changed = store.setPartnerBlocked(id,false);
+        else if (entity === "partner" && action === "delete") changed = store.deletePartner(id);
+        else if (entity === "company" && action === "block") changed = store.setCompanyBlocked(id,true);
+        else if (entity === "company" && action === "unblock") changed = store.setCompanyBlocked(id,false);
+        else if (entity === "company" && action === "delete") changed = store.deleteCompany(id);
+        else throw new HttpError(400,"Такое действие недоступно");
+        if (!changed) throw new HttpError(404,"Запись не найдена или уже изменилась");
+        return send(res,200,{ok:true});
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
+        throw new HttpError(400,userMsg(e,"Не удалось выполнить действие"));
+      }
     }
     if(req.method==="POST" && url==="/api/admin/refunds/prepare") {
       if(!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");

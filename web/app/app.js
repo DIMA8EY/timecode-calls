@@ -2260,6 +2260,10 @@
     r.appendChild(box);
     api("/api/admin").then(function (d) {
       box.innerHTML = "";
+      function manageRecord(entity, id, action, confirmText) {
+        if (!confirm(confirmText)) return;
+        jpost("/api/admin/manage", { entity: entity, id: Number(id), action: action }).then(function () { go("admin"); }).catch(function (e) { alert(e.message); });
+      }
       box.appendChild(h("div", { style: "display:flex;gap:12px;flex-wrap:wrap" }, [
         kpi("Компании", String(d.companies.length), ""),
         kpi("Пользователи", String(d.totalUsers), ""),
@@ -2297,7 +2301,7 @@
       }).catch(function () {});
       box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Компании"]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
-        h("thead", {}, [h("tr", {}, ["ID", "Название", "Почта владельца", "Тариф", "Сумма", "Лимит минут", "Потрачено минут", "Осталось минут", "Дата", "Польз.", "Звонки", "Готовых"].map(function (t) { return h("th", {}, [t]); }))]),
+        h("thead", {}, [h("tr", {}, ["ID", "Название", "Почта владельца", "Тариф", "Сумма", "Лимит минут", "Потрачено минут", "Осталось минут", "Дата", "Польз.", "Звонки", "Готовых", "Статус", "Действия"].map(function (t) { return h("th", {}, [t]); }))]),
         h("tbody", {}, d.companies.map(function (c) {
           return h("tr", {}, [
             h("td", { class: "mono" }, [String(c.id)]),
@@ -2311,14 +2315,19 @@
             h("td", {}, [c.created ? new Date(c.created).toLocaleDateString("ru") : "—"]),
             h("td", { class: "mono" }, [String(c.users)]),
             h("td", { class: "mono" }, [String(c.calls)]),
-            h("td", { class: "mono" }, [String(c.done)])
+            h("td", { class: "mono" }, [String(c.done)]),
+            h("td", {}, [c.blocked ? h("span", { class: "tag bad" }, ["заблокирована"]) : h("span", { class: "tag good" }, ["активна"])]),
+            h("td", {}, [h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, [
+              h("button", { class: "btn ghost sm", type: "button", onclick: function () { manageRecord("company",c.id,c.blocked?"unblock":"block",c.blocked?"Разблокировать компанию «"+c.name+"»? Доступ всем её сотрудникам и API снова откроется.":"Заблокировать компанию «"+c.name+"»? Все сотрудники и API сразу потеряют доступ. Данные останутся в системе."); } }, [c.blocked ? "Разблокировать" : "Заблокировать"]),
+              h("button", { class: "btn sm", type: "button", onclick: function () { manageRecord("company",c.id,"delete","Удалить компанию «"+c.name+"» навсегда? Будут удалены учётные записи, звонки, данные компании и связанные аудиофайлы. Восстановить это действие нельзя."); } }, ["Удалить"])
+            ])])
           ]);
         }))
       ])])]));
       if (d.leads.length) {
         box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Заявки"]));
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
-          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Контакт", "Компания", "Размер", "Источник", "Партнёр", "Примечание"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Контакт", "Компания", "Размер", "Источник", "Партнёр", "Примечание", "Действие"].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, d.leads.map(function (l) {
             return h("tr", {}, [
               h("td", { class: "mono" }, [String(l.id)]),
@@ -2332,24 +2341,34 @@
                 h("small", { class: "sub2" }, [[l.utm_campaign, l.utm_content, l.utm_term, l.utm_region].filter(Boolean).join(" · ") || "—"])
               ]),
               h("td", {}, [l.partner_name || "—"]),
-              h("td", {}, [l.note || "—"])
+              h("td", {}, [l.note || "—"]),
+              h("td", {}, [h("button", { class: "btn sm", type: "button", onclick: function () { manageRecord("lead",l.id,"delete","Удалить заявку от «"+(l.name||"без имени")+"» навсегда?"); } }, ["Удалить"] )])
             ]);
           }))
         ])])]));
       }
       if (d.partnerApplications && d.partnerApplications.length) {
-        box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Партнёры"]));
+        box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Заявки и партнёры"]));
         var pRows = d.partnerApplications.map(function (p) {
-            var action = p.status === "pending" ? h("div", { style: "display:flex;gap:6px" }, [
+            var actions = [];
+            if (p.status === "pending") actions.push(
               h("button", { class: "btn sm", type: "button", onclick: function () { partnerStatus(p.id, "approved"); } }, ["Одобрить"]),
               h("button", { class: "btn ghost sm", type: "button", onclick: function () { partnerStatus(p.id, "rejected"); } }, ["Отклонить"])
-            ]) : h("span", { class: "tag " + (p.status === "approved" ? "good" : "bad") }, [p.status === "approved" ? "одобрена" : "отклонена"]);
+            );
+            actions.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () { manageRecord("partnerApplication",p.id,p.status === "blocked" ? "unblock" : "block",p.status === "blocked" ? "Разблокировать заявку «"+p.name+"»?" : "Заблокировать заявку «"+p.name+"»? Если партнёр уже активирован, его доступ тоже будет приостановлен."); } }, [p.status === "blocked" ? "Разблокировать заявку" : "Заблокировать заявку"]));
+            if (p.partner_id && p.status !== "blocked") {
+              if (p.partner_status === "active" || p.partner_status === "blocked") actions.push(h("button", { class: "btn ghost sm", type: "button", onclick: function () { manageRecord("partner",p.partner_id,p.partner_status === "blocked" ? "unblock" : "block",p.partner_status === "blocked" ? "Разблокировать кабинет партнёра «"+p.name+"»?" : "Заблокировать кабинет партнёра «"+p.name+"»? Вход и реферальный код перестанут работать."); } }, [p.partner_status === "blocked" ? "Разблокировать партнёра" : "Заблокировать партнёра"]));
+              actions.push(h("button", { class: "btn sm", type: "button", onclick: function () { manageRecord("partner",p.partner_id,"delete","Удалить кабинет партнёра «"+p.name+"» навсегда? Удалятся его начисления, запросы выплат, чеки и данные обучения. Заявка останется в списке со статусом «ожидает» и сможет быть одобрена заново."); } }, ["Удалить партнёра"]));
+            }
+            actions.push(h("button", { class: "btn sm", type: "button", onclick: function () { manageRecord("partnerApplication",p.id,"delete","Удалить заявку «"+p.name+"» навсегда? Если партнёр активирован, вместе с заявкой удалятся его кабинет и связанная история выплат."); } }, ["Удалить заявку"]));
             var refLink = p.code ? location.origin + "/?ref=" + encodeURIComponent(p.code) : "";
             var refCell = p.code ? h("div", { style: "display:flex;align-items:center;gap:6px" }, [
               h("a", { href: refLink, target: "_blank", rel: "noopener" }, ["?ref=" + p.code]),
               h("button", { class: "btn ghost sm", type: "button", onclick: function () { copyPartnerLink(refLink); } }, ["Копировать"])
             ]) : "—";
-            return h("tr", {}, [h("td", { class: "mono" }, [String(p.id)]), h("td", {}, [new Date(p.created).toLocaleDateString("ru")]), h("td", {}, [p.name]), h("td", {}, [p.email]), h("td", {}, [p.telegram]), h("td", {}, [p.partner_type]), h("td", {}, [p.inn || "—"]), h("td", {}, [p.company || "—"]), h("td", {}, [p.agreement_version + " / согласие " + (p.consent_version || "—")]), h("td", {}, [refCell]), h("td", {}, [p.status]), h("td", {}, [action])]);
+            var statusText = p.status === "approved" ? "одобрена" : p.status === "pending" ? "ожидает" : p.status === "blocked" ? "заблокирована" : "отклонена";
+            if (p.partner_id) statusText += " · кабинет " + (p.partner_status === "active" ? "активен" : p.partner_status === "blocked" ? "заблокирован" : "отключён");
+            return h("tr", {}, [h("td", { class: "mono" }, [String(p.id)]), h("td", {}, [new Date(p.created).toLocaleDateString("ru")]), h("td", {}, [p.name]), h("td", {}, [p.email]), h("td", {}, [p.telegram]), h("td", {}, [p.partner_type]), h("td", {}, [p.inn || "—"]), h("td", {}, [p.company || "—"]), h("td", {}, [p.agreement_version + " / согласие " + (p.consent_version || "—")]), h("td", {}, [refCell]), h("td", {}, [statusText]), h("td", {}, [h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, actions)])]);
         });
         var pTable = h("table", { style: "min-width:980px" }, [
           h("thead", {}, [h("tr", {}, ["ID", "Дата", "Контактное лицо", "Email", "Telegram", "Тип", "ИНН", "Организация", "Договор", "Реферальный код", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]),
