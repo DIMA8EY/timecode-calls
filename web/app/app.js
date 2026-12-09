@@ -68,6 +68,13 @@
     var err = h("div", { class: "err", role: "alert", hidden: true });
     var company = h("input", { class: "inp", name: "organization", "aria-label": "Название компании", placeholder: "Название компании", autocomplete: "organization" });
     var name = h("input", { class: "inp", name: "name", "aria-label": "Ваше имя", placeholder: "Ваше имя", autocomplete: "name" });
+    var regRole = h("select", { class: "inp", name: "role", "aria-label": "Ваша роль", required: true }, [h("option", { value: "", disabled: true, selected: true }, ["Выберите роль"]), h("option", { value: "rop" }, ["Руководитель отдела продаж (РОП)"]), h("option", { value: "owner" }, ["Основатель"])]);
+    var regHint = h("p", { class: "sub2", style: "margin:-8px 0 4px" }, ["После регистрации вы попадёте в кабинет выбранной роли."]);
+    regRole.addEventListener("change", function () {
+      regHint.textContent = regRole.value === "rop"
+        ? "Вы попадёте в кабинет РОПа. В разделе «Команда» сможете добавить основателя, других руководителей и менеджеров."
+        : "Вы попадёте в кабинет основателя компании. При необходимости добавьте РОПа и менеджеров в разделе «Команда».";
+    });
     var email = h("input", { class: "inp", name: "email", "aria-label": "Рабочая почта", type: "email", placeholder: "Рабочая почта", autocomplete: "username" });
     var pass = h("input", { class: "inp", name: "password", "aria-label": "Пароль", type: "password", placeholder: reg ? "Пароль, не короче 8 символов" : "Пароль", autocomplete: reg ? "new-password" : "current-password" });
       var consent = h("input", { type: "checkbox", id: "consent", "aria-label": "Согласие на обработку персональных данных" });
@@ -77,10 +84,11 @@
     function submit() {
       if (go.disabled) return;
       if (!email.value.trim() || !pass.value) { fail("Введите почту и пароль"); return; }
+      if (reg && regRole.value !== "rop" && regRole.value !== "owner") { fail("Выберите роль: руководитель или основатель"); return; }
       if (reg && !dataBasis.checked) { fail("Подтвердите, что компания определила правовые основания записи и передачи разговоров"); return; }
       err.hidden = true; go.disabled = true;
       var p = reg
-        ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, consent: consent.checked, consentVersion: "3.0", dataBasisConfirmed: dataBasis.checked, dataBasisVersion: "1.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
+        ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, role: regRole.value, consent: consent.checked, consentVersion: "3.0", dataBasisConfirmed: dataBasis.checked, dataBasisVersion: "1.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
         : jpost("/api/auth/login", { email: email.value, password: pass.value });
       p.then(function () { if (reg) track("registration"); sessionStorage.setItem("timecode_start_tour", "1"); box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
     }
@@ -96,11 +104,11 @@
       ]),
       h("h1", {}, [reg ? "Зарегистрируйте компанию" : "Вход в кабинет"]),
       h("p", { class: "sub" }, [reg
-        ? "Вы станете владельцем. Менеджеров и руководителей добавите потом на экране «Команда»."
+        ? "Выберите свою роль в компании. Сотрудников можно будет добавить в разделе «Команда»."
         : "Контроль качества звонков: расшифровка, проверка по оценочной карте, тренажёр."]),
       notice ? h("div", { class: "ok-msg" }, [notice]) : null,
       err,
-      h("div", { class: "fields" }, reg ? [company, name, email, pass] : [email, pass]),
+      h("div", { class: "fields" }, reg ? [company, regRole, regHint, name, email, pass] : [email, pass]),
       reg ? h("label", { class: "chk", for: "consent" }, [consent, h("span", {}, [
         "Даю отдельное ", h("a", { href: "/consent", target: "_blank", rel: "noopener" }, ["согласие на обработку персональных данных"]), " и ознакомлен с ", h("a", { href: "/privacy", target: "_blank", rel: "noopener" }, ["политикой обработки данных"]), ". Обработка загруженных компанией записей регулируется договором и поручением."
       ])]) : null,
@@ -1758,17 +1766,44 @@
           h("thead", {}, [h("tr", {}, ["Имя", "Почта", "Роль", "Доступ", ""].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, rows)
         ])])]));
+        if (me.role === "rop" && d.founderInvites && d.founderInvites.length) {
+          box.appendChild(h("div", { class: "card p" }, [
+            h("b", { style: "font-size:15px" }, ["Ожидает подтверждения основателя"]),
+            h("p", { class: "sub2", style: "margin:6px 0 0" }, [d.founderInvites.map(function (invite) { return invite.email + " · ссылка действует до " + new Date(invite.expires).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }); }).join("; ")])
+          ]));
+        }
       }).catch(function (e) { fail(box, e); });
     }
     var f = {
       name: h("input", { class: "inp", placeholder: "Имя сотрудника" }),
       email: h("input", { class: "inp", type: "email", placeholder: "Почта для входа" }),
       pass: h("input", { class: "inp", type: "password", placeholder: "Пароль для входа, не короче 8 символов", autocomplete: "new-password" }),
-      role: h("select", { class: "inp" }, [h("option", { value: "mgr" }, ["Менеджер"])].concat(me.role === "owner" ? [h("option", { value: "rop" }, ["Руководитель"])] : []))
+      role: h("select", { class: "inp", "aria-label": "Роль сотрудника" }, [h("option", { value: "mgr" }, ["Менеджер"]), h("option", { value: "rop" }, ["Руководитель"])] .concat(me.role === "rop" ? [h("option", { value: "owner" }, ["Основатель"])] : []))
     };
+    var nameWrap = h("div", {}, [f.name]);
+    var passWrap = h("div", {}, [f.pass]);
     var add = h("button", { class: "btn", type: "button" }, ["Добавить"]);
+    function updateAddForm() {
+      var founder = me.role === "rop" && f.role.value === "owner";
+      nameWrap.hidden = founder;
+      passWrap.hidden = founder;
+      f.name.placeholder = founder ? "Основатель задаст имя сам по ссылке" : "Имя сотрудника";
+      add.textContent = founder ? "Пригласить основателя" : "Добавить сотрудника";
+    }
+    f.role.addEventListener("change", updateAddForm);
     add.addEventListener("click", function () {
       var staffName = f.name.value.trim(), staffEmail = f.email.value.trim(), staffRole = f.role.value;
+      if (staffRole === "owner" && me.role === "rop") {
+        if (!staffEmail) return note(false, "Укажите почту основателя");
+        askModal("Пригласить основателя?", "На " + staffEmail + " придёт одноразовая ссылка на 48 часов. Основатель сам укажет имя, задаст пароль и получит права владельца компании.", "Отправить приглашение", function () {
+          add.disabled = true;
+          jpost("/api/founder/invite", { email: staffEmail }).then(function () {
+            note(true, "Приглашение основателя отправлено на " + staffEmail + ". После создания кабинета он появится в команде.");
+            f.email.value = "";
+          }).catch(function (e) { note(false, e.message); }).finally(function () { add.disabled = false; });
+        });
+        return;
+      }
       if (!staffName || !staffEmail || !f.pass.value) return note(false, "Заполните имя, почту и пароль сотрудника");
       askModal("Создать аккаунт и отправить вход?", "Сотруднику " + staffName + " («" + staffEmail + "») придёт одноразовая ссылка на вход, действующая 30 минут. Пароль останется тем, который вы задали, и в письме отправлен не будет.", "Создать и отправить", function () {
         add.disabled = true;
@@ -1781,15 +1816,15 @@
     });
     r.appendChild(msg);
     r.appendChild(box);
-    r.appendChild(h("div", { class: "card p" }, [
-      h("b", { style: "font-size:15px" }, ["Как добавить совладельца"]),
-      h("ol", { class: "sub2", style: "margin:8px 0 0 18px;line-height:1.7" }, [
-        h("li", {}, ["Добавьте будущего владельца в команду или убедитесь, что он уже добавлен."]),
-        h("li", {}, ["Действующий владелец вводит почту получателя и отправляет приглашение."]),
-        h("li", {}, ["Получатель подтверждает приглашение по ссылке из письма. Оба сохраняют доступ владельца."])
-      ])
-    ]));
     if (me.role === "owner") {
+      r.appendChild(h("div", { class: "card p" }, [
+        h("b", { style: "font-size:15px" }, ["Как добавить совладельца"]),
+        h("ol", { class: "sub2", style: "margin:8px 0 0 18px;line-height:1.7" }, [
+          h("li", {}, ["Добавьте будущего совладельца в команду как руководителя или менеджера."]),
+          h("li", {}, ["Укажите его почту и отправьте приглашение из этого раздела."]),
+          h("li", {}, ["После подтверждения у вас обоих останется доступ владельца."])
+        ])
+      ]));
       var ownerEmail = h("input", { class: "inp", type: "email", placeholder: "Почта будущего совладельца" });
       var transfer = h("button", { class: "btn", type: "button" }, ["Пригласить совладельца"]);
       transfer.addEventListener("click", function () {
@@ -1803,8 +1838,9 @@
     }
     r.appendChild(h("div", { class: "card p" }, [
       h("b", { style: "font-size:15px" }, ["Добавить сотрудника"]), h("div", { style: "height:10px" }),
-      h("div", { class: "fields" }, [f.name, f.email, f.pass, f.role]), add
+      h("div", { class: "fields" }, [f.role, nameWrap, f.email, passWrap]), add
     ]));
+    updateAddForm();
     load();
   }
 

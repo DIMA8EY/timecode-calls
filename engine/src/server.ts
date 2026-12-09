@@ -371,11 +371,12 @@ async function sendVerification(req: http.IncomingMessage, user: { id: number; e
       `Здравствуйте, ${user.name}!\n\nЧтобы подтвердить почту, откройте ссылку (действует 48 часов):\n${link}\n\nЕсли вы не регистрировались в Таймкоде, просто проигнорируйте письмо.`);
   } catch (e) { console.error('mail error:', e instanceof Error ? e.message : e); }
 }
-function notifyRegistration(company: string, name: string, email: string) {
+function notifyRegistration(company: string, name: string, email: string, role: string) {
   const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
   const f = (v: string) => esc(String(v).slice(0, 120));
-  notifyTelegram(`<b>Новая регистрация</b>\nКомпания: ${f(company)}\nИмя: ${f(name)}\nEmail: ${f(email)}\nВремя: ${time}`);
-  void notifyOwner("Новая регистрация в Таймкоде", `Компания: ${company}\nОснователь: ${name}\nEmail: ${email}\nВремя: ${time}`);
+  const roleName = role === "rop" ? "Руководитель отдела продаж" : "Основатель";
+  notifyTelegram(`<b>Новая регистрация</b>\nКомпания: ${f(company)}\nИмя: ${f(name)}\nРоль: ${roleName}\nEmail: ${f(email)}\nВремя: ${time}`);
+  void notifyOwner("Новая регистрация в Таймкоде", `Компания: ${company}\nРоль: ${roleName}\nИмя: ${name}\nEmail: ${email}\nВремя: ${time}`);
 }
 async function notifyOwner(subject: string, body: string) {
   const to = operator().email || "dimasu2008@mail.ru";
@@ -633,15 +634,33 @@ const server = http.createServer(async (req, res) => {
     /* --- без входа --- */
     if (req.method === "POST" && url === "/api/auth/register") {
       throttle(ip);
-      const b = await json<{ company: string; name: string; email: string; password: string; consent: boolean; consentVersion?: string; dataBasisConfirmed?: boolean; dataBasisVersion?: string; referralCode?: string }>(req);
+      const b = await json<{ company: string; name: string; email: string; password: string; role?: string; consent: boolean; consentVersion?: string; dataBasisConfirmed?: boolean; dataBasisVersion?: string; referralCode?: string }>(req);
       if (!b.consent || b.consentVersion !== "3.0") throw new HttpError(400, "Нужно принять актуальное согласие на обработку персональных данных");
       if (b.dataBasisConfirmed !== true || b.dataBasisVersion !== store.DATA_BASIS_ACK_VERSION) throw new HttpError(400, "Подтвердите правовые основания записи и передачи разговоров на обработку");
+      if (b.role !== "rop" && b.role !== "owner") throw new HttpError(400, "Выберите роль: руководитель или основатель");
       let u;
-      try { u = await store.registerCompany(String(b.company || ""), String(b.name || ""), String(b.email || ""), String(b.password || ""), String(b.referralCode || ""), b.consentVersion, b.dataBasisVersion); }
+      try { u = await store.registerCompany(String(b.company || ""), String(b.name || ""), String(b.email || ""), String(b.password || ""), String(b.referralCode || ""), b.consentVersion, b.dataBasisVersion, b.role); }
       catch (e) { throw new HttpError(400, userMsg(e, "Ошибка регистрации")); }
-      notifyRegistration(String(b.company || ""), String(b.name || ""), String(b.email || ""));
+      notifyRegistration(String(b.company || ""), String(b.name || ""), String(b.email || ""), b.role);
       void sendVerification(req, u);
       return send(res, 200, { user: u }, { "Set-Cookie": sessionCookie(store.startSession(u.id)) });
+    }
+    if (req.method === "GET" && url === "/api/founder/setup") {
+      const token = new URL(req.url || "", "http://x").searchParams.get("token") || "";
+      if (!/^[a-f0-9]{64}$/.test(token)) throw new HttpError(400, "Ссылка недействительна или устарела");
+      const page = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Создать кабинет основателя — Таймкод</title><body style="font:16px system-ui;max-width:560px;margin:8vh auto;padding:24px;color:#201b18;background:#f6f2ed"><main style="background:#fffdfa;border:1px solid #e6ddd2;border-radius:20px;padding:28px"><p style="color:#c83c0b;font-size:12px;font-weight:700;letter-spacing:.14em">ТАЙМКОД · ПРИГЛАШЕНИЕ</p><h1>Создайте кабинет основателя</h1><p>Укажите своё имя и придумайте пароль. После создания вы войдёте в кабинет компании.</p><form id="form"><label style="display:block;margin:16px 0 6px" for="name">Ваше имя</label><input id="name" autocomplete="name" required maxlength="80" style="box-sizing:border-box;width:100%;padding:13px;border:1px solid #ded5cb;border-radius:10px;font:inherit"><label style="display:block;margin:16px 0 6px" for="password">Пароль</label><input id="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required style="box-sizing:border-box;width:100%;padding:13px;border:1px solid #ded5cb;border-radius:10px;font:inherit"><label style="display:flex;gap:10px;align-items:flex-start;margin:18px 0"><input id="consent" type="checkbox" required style="margin-top:5px"><span>Принимаю <a href="/consent" target="_blank" rel="noopener">согласие на обработку персональных данных</a> и ознакомлен с <a href="/privacy" target="_blank" rel="noopener">политикой обработки данных</a>.</span></label><button id="submit" style="width:100%;padding:14px;border:0;border-radius:11px;background:#c83c0b;color:white;font:inherit;font-weight:700;cursor:pointer">Создать кабинет</button></form><p id="status" role="alert" style="color:#b42318"></p><p style="color:#766d64;font-size:14px">Ссылка действует 48 часов и используется один раз.</p></main><script>document.getElementById('form').onsubmit=async function(e){e.preventDefault();const button=document.getElementById('submit'),status=document.getElementById('status');button.disabled=true;status.textContent='';try{const r=await fetch('/api/founder/accept',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'moment'},body:JSON.stringify({token:'${token}',name:document.getElementById('name').value,password:document.getElementById('password').value,consent:document.getElementById('consent').checked,consentVersion:'3.0'})});const data=await r.json();if(!r.ok)throw Error(data.error||'Не удалось создать кабинет. Попросите руководителя отправить новое приглашение.');location.replace('/app/')}catch(error){status.textContent=error.message;button.disabled=false}}</script></body></html>`;
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" });
+      return void res.end(page);
+    }
+    if (req.method === "POST" && url === "/api/founder/accept") {
+      throttle("founder-accept:" + ip, 10);
+      const b = await json<{ token?: unknown; name?: unknown; password?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
+      if (b.consent !== true || b.consentVersion !== "3.0") throw new HttpError(400, "Примите согласие на обработку персональных данных");
+      try {
+        const u = await store.acceptFounderInvite(String(b.token || ""), String(b.name || ""), String(b.password || ""), String(b.consentVersion || ""));
+        if (!u) throw new HttpError(400, "Ссылка истекла, уже использована или приглашение отменено. Попросите руководителя отправить новое.");
+        return send(res, 200, { user: u }, { "Set-Cookie": sessionCookie(store.startSession(u.id)) });
+      } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, userMsg(e, "Не удалось создать кабинет")); }
     }
     if (req.method === "GET" && url === "/api/auth/verify") {
       throttle("verify:" + ip, 20);
@@ -1329,7 +1348,7 @@ const server = http.createServer(async (req, res) => {
     /* Команда */
     if (req.method === "GET" && url === "/api/users") {
       if (!canManage) throw new HttpError(403, "Недостаточно прав");
-      return send(res, 200, { users: store.listUsers(user.company_id) });
+      return send(res, 200, { users: store.listUsers(user.company_id), founderInvites: user.role === "rop" ? store.listFounderInvites(user.company_id) : [] });
     }
     const renameMember = url.match(/^\/api\/users\/(\d+)\/name$/);
     if (renameMember && req.method === "POST") {
@@ -1342,7 +1361,6 @@ const server = http.createServer(async (req, res) => {
       if (!canManage) throw new HttpError(403, "Недостаточно прав");
       const b = await json<{ name: string; email: string; role: store.Role; password: string }>(req);
       if (b.role !== "mgr" && b.role !== "rop") throw new HttpError(400, "Неверная роль");
-      if (b.role === "rop" && user.role !== "owner") throw new HttpError(403, "Руководителя может добавить только владелец");
       try {
         const staff = await store.addUser(user.company_id, String(b.name || ""), String(b.email || ""), b.role, String(b.password || ""));
         let mailed = false;
@@ -1356,6 +1374,24 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { user: staff, mailed });
       }
       catch (e) { throw new HttpError(400, userMsg(e, "Ошибка")); }
+    }
+    if (req.method === "POST" && url === "/api/founder/invite") {
+      if (user.role !== "rop") throw new HttpError(403, "Пригласить основателя может руководитель компании");
+      if (!smtpConfigured()) throw new HttpError(503, "Отправка писем временно недоступна. Обратитесь в поддержку.");
+      const b = await json<{ email?: unknown }>(req);
+      let invite: ReturnType<typeof store.createFounderInvite>;
+      try { invite = store.createFounderInvite(user, String(b.email || "")); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось пригласить основателя")); }
+      try {
+        const sent = await sendMail(invite.email, `Приглашение в компанию «${invite.company}» в Таймкоде`,
+          `Здравствуйте!\n\n${invite.inviter} приглашает вас подключиться к компании «${invite.company}» в Таймкоде как основателя.\n\nЧтобы создать свой кабинет, придумать пароль и получить права владельца, откройте ссылку в течение 48 часов:\n${siteUrl(req)}/api/founder/setup?token=${encodeURIComponent(invite.token)}\n\nСсылка одноразовая. Если вы не ожидали приглашение, просто проигнорируйте это письмо.`);
+        if (!sent) throw new Error("mail send failed");
+        return send(res, 200, { pending: true, email: invite.email });
+      } catch (e) {
+        store.cancelFounderInvite(invite.token);
+        console.error("founder invitation email failed", e instanceof Error ? e.message : "mail error");
+        throw new HttpError(503, "Не удалось отправить письмо. Приглашение отменено, попробуйте ещё раз позже.");
+      }
     }
     const staffLoginLink = url.match(/^\/api\/users\/(\d+)\/login-link$/);
     if (staffLoginLink && req.method === "POST") {

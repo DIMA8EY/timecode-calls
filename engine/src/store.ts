@@ -151,7 +151,7 @@ export async function checkPassword(pw: string, stored: string): Promise<boolean
 const DUMMY_HASH = (() => { const salt = crypto.randomBytes(16); return `${salt.toString("hex")}:${crypto.scryptSync("x", salt, 64).toString("hex")}`; })();
 
 /* ---------- регистрация и вход ---------- */
-export async function registerCompany(company: string, name: string, email: string, password: string, referralCode = "", consentVersion = "3.0", dataBasisVersion = DATA_BASIS_ACK_VERSION): Promise<User> {
+export async function registerCompany(company: string, name: string, email: string, password: string, referralCode = "", consentVersion = "3.0", dataBasisVersion = DATA_BASIS_ACK_VERSION, role: "owner" | "rop" = "owner"): Promise<User> {
   const em = email.trim().toLowerCase();
   if (!company.trim() || !name.trim()) throw new UserError("Укажите название компании и своё имя");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) throw new UserError("Некорректная почта");
@@ -164,8 +164,8 @@ export async function registerCompany(company: string, name: string, email: stri
     if (db.prepare("SELECT 1 FROM users WHERE lower(email) = ?").get(em)) throw new UserError("Эта почта уже зарегистрирована");
     const c = db.prepare("INSERT INTO companies (name, created) VALUES (?, ?)").run(company.trim(), now());
     const u = db.prepare(
-      "INSERT INTO users (company_id, email, name, role, pass_hash, consent_at, consent_version, created, email_verified) VALUES (?, ?, ?, 'owner', ?, ?, ?, ?, 0)"
-    ).run(Number(c.lastInsertRowid), em, name.trim(), hash, now(), consentVersion, now());
+      "INSERT INTO users (company_id, email, name, role, pass_hash, consent_at, consent_version, created, email_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)"
+    ).run(Number(c.lastInsertRowid), em, name.trim(), role, hash, now(), consentVersion, now());
     db.prepare("INSERT INTO company_data_basis_acknowledgements(company_id,version,accepted_by,accepted_at) VALUES(?,?,?,?)")
       .run(Number(c.lastInsertRowid), dataBasisVersion, Number(u.lastInsertRowid), now());
     const referredLead = db.prepare("SELECT referral_code FROM leads WHERE lower(trim(contact))=? AND referral_code IS NOT NULL AND referral_code<>'' ORDER BY created ASC,id ASC LIMIT 1").get(em) as {referral_code:string}|undefined;
@@ -175,7 +175,7 @@ export async function registerCompany(company: string, name: string, email: stri
       if (partner) db.prepare("INSERT OR IGNORE INTO company_referrals (company_id,partner_id,code,created) VALUES (?,?,?,?)").run(Number(c.lastInsertRowid), partner.id, code, now());
     }
     db.exec("COMMIT");
-    return { id: Number(u.lastInsertRowid), company_id: Number(c.lastInsertRowid), email: em, name: name.trim(), role: "owner" };
+    return { id: Number(u.lastInsertRowid), company_id: Number(c.lastInsertRowid), email: em, name: name.trim(), role };
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
@@ -1160,6 +1160,60 @@ db.exec(`CREATE TABLE IF NOT EXISTS ownership_invites (
  token_hash TEXT PRIMARY KEY, company_id INTEGER NOT NULL, actor_id INTEGER NOT NULL,
  target_id INTEGER NOT NULL, expires INTEGER NOT NULL
 );`);
+
+db.exec(`CREATE TABLE IF NOT EXISTS founder_invites (
+ token_hash TEXT PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+ actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL,
+ expires INTEGER NOT NULL, created INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS founder_invites_email ON founder_invites(company_id,email);
+`);
+
+/** РОП приглашает основателя в новую компанию; тот сам создаёт владельческую учётку. */
+export function createFounderInvite(actor: User, email: string): { token: string; email: string; company: string; inviter: string } {
+  if (actor.role !== "rop") throw new UserError("Пригласить основателя может руководитель компании");
+  const em = email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) throw new UserError("Укажите корректную почту основателя");
+  if (db.prepare("SELECT 1 FROM users WHERE company_id=? AND role='owner' AND active=1").get(actor.company_id)) throw new UserError("В этой компании уже есть владелец. Передайте доступ через раздел «Команда».");
+  if (db.prepare("SELECT 1 FROM users WHERE lower(email)=?").get(em)) throw new UserError("Эта почта уже зарегистрирована. Основателю нужно войти в существующий аккаунт или обратиться к владельцу.");
+  const token = crypto.randomBytes(32).toString("hex");
+  db.prepare("DELETE FROM founder_invites WHERE company_id=? AND email=?").run(actor.company_id, em);
+  db.prepare("INSERT INTO founder_invites(token_hash,company_id,actor_id,email,expires,created) VALUES(?,?,?,?,?,?)")
+    .run(sha(token), actor.company_id, actor.id, em, now() + VERIFY_TTL_MS, now());
+  return { token, email: em, company: companyName(actor.company_id), inviter: actor.name };
+}
+export function cancelFounderInvite(token: string) {
+  db.prepare("DELETE FROM founder_invites WHERE token_hash=?").run(sha(token));
+}
+export function listFounderInvites(companyId: number) {
+  return db.prepare("SELECT email,expires,created FROM founder_invites WHERE company_id=? AND expires>? ORDER BY created DESC")
+    .all(companyId, now()) as {email:string;expires:number;created:number}[];
+}
+export async function acceptFounderInvite(token: string, name: string, password: string, consentVersion: string): Promise<User | null> {
+  const rawToken = String(token);
+  if (!/^[a-f0-9]{64}$/.test(rawToken)) return null;
+  const cleanName = name.trim().slice(0, 80);
+  if (!cleanName) throw new UserError("Укажите ваше имя");
+  if (password.length < 8) throw new UserError("Пароль должен содержать не менее 8 символов");
+  if (password.length > 200) throw new UserError("Пароль слишком длинный");
+  if (consentVersion !== "3.0") throw new UserError("Примите согласие на обработку персональных данных");
+  const hash = await hashPassword(password);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const invite = db.prepare("SELECT company_id,actor_id,email,expires FROM founder_invites WHERE token_hash=?").get(sha(rawToken)) as {company_id:number;actor_id:number;email:string;expires:number}|undefined;
+    if (!invite || invite.expires < now()) { db.exec("ROLLBACK"); return null; }
+    const inviter = db.prepare("SELECT role,active FROM users WHERE id=? AND company_id=?").get(invite.actor_id, invite.company_id) as {role:Role;active:number}|undefined;
+    if (!inviter || inviter.active === 0 || inviter.role !== "rop") { db.prepare("DELETE FROM founder_invites WHERE token_hash=?").run(sha(rawToken)); db.exec("COMMIT"); return null; }
+    if (db.prepare("SELECT 1 FROM users WHERE lower(email)=?").get(invite.email)) { db.prepare("DELETE FROM founder_invites WHERE token_hash=?").run(sha(rawToken)); db.exec("COMMIT"); return null; }
+    if (db.prepare("SELECT 1 FROM users WHERE company_id=? AND role='owner' AND active=1").get(invite.company_id)) { db.prepare("DELETE FROM founder_invites WHERE token_hash=?").run(sha(rawToken)); db.exec("COMMIT"); return null; }
+    const created = now();
+    const row = db.prepare("INSERT INTO users(company_id,email,name,role,pass_hash,consent_at,consent_version,created,email_verified) VALUES(?,?,?,'owner',?,?,?, ?,1)")
+      .run(invite.company_id, invite.email, cleanName, hash, created, consentVersion, created);
+    db.prepare("DELETE FROM founder_invites WHERE token_hash=?").run(sha(rawToken));
+    db.exec("COMMIT");
+    return { id:Number(row.lastInsertRowid), company_id:invite.company_id, email:invite.email, name:cleanName, role:"owner" };
+  } catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
+}
 
 /** Приглашение совладельца: существующие владельцы сохраняют доступ. */
 export function requestOwnership(actor: User, email: string): { token: string; email: string; name: string } {
