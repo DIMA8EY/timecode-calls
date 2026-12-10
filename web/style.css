@@ -58,17 +58,20 @@ button { cursor: pointer; }
 .auth-box { width: 100%; max-width: 560px; }
 .brand { display: flex; align-items: center; gap: 11px; }
 .logo { width: 34px; height: 34px; border-radius: 9px; background: var(--acc); display: grid; place-items: center; flex: none; }
-.logo { color: var(--logo-line); transition: box-shadow .3s ease, transform .3s ease; }
+.logo { color: var(--logo-line); transition: box-shadow .3s ease, transform .3s ease; transform-origin: center; }
 .logo svg { width: 19px; height: 19px; }
 .logo svg path { stroke-dasharray: 1; stroke-dashoffset: 0; }
-.brand:hover .logo { transform: translateY(-1px); box-shadow: 0 0 0 4px color-mix(in srgb,var(--acc) 18%,transparent),0 0 22px color-mix(in srgb,var(--acc) 58%,transparent); }
-.brand:hover .logo svg path { animation: timecode-mark-draw .8s cubic-bezier(.2,.8,.2,1) both; }
-@keyframes timecode-mark-draw {
-  0% { stroke-dashoffset: 1; opacity: .5; }
-  58% { stroke-dashoffset: 0; opacity: 1; }
-  72% { stroke-dashoffset: .12; }
-  88%,100% { stroke-dashoffset: 0; opacity: 1; }
-}
+.logo svg path { stroke-linecap: round; stroke-linejoin: round; }
+.brand:hover .logo,.brand:focus-visible .logo { animation: timecode-brand-beat .78s ease-out both; }
+.brand:hover .logo svg path,.brand:focus-visible .logo svg path { animation-name: timecode-mark-draw; animation-timing-function: linear; animation-fill-mode: both; }
+.brand:hover .logo svg path:nth-of-type(1),.brand:focus-visible .logo svg path:nth-of-type(1) { animation-duration:.07s; animation-delay:0s; }
+.brand:hover .logo svg path:nth-of-type(2),.brand:focus-visible .logo svg path:nth-of-type(2) { animation-duration:.12s; animation-delay:.07s; }
+.brand:hover .logo svg path:nth-of-type(3),.brand:focus-visible .logo svg path:nth-of-type(3) { animation-duration:.24s; animation-delay:.19s; }
+.brand:hover .logo svg path:nth-of-type(4),.brand:focus-visible .logo svg path:nth-of-type(4) { animation-duration:.15s; animation-delay:.43s; }
+.brand:hover .logo svg path:nth-of-type(5),.brand:focus-visible .logo svg path:nth-of-type(5) { animation-duration:.08s; animation-delay:.58s; }
+.brand:hover .logo svg path:nth-of-type(6),.brand:focus-visible .logo svg path:nth-of-type(6) { animation-duration:.11s; animation-delay:.66s; }
+@keyframes timecode-mark-draw { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
+@keyframes timecode-brand-beat { 0%,100% { transform:scale(1); box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 24%,transparent); } 14% { transform:scale(1.09); box-shadow:0 0 0 5px color-mix(in srgb,var(--acc) 16%,transparent),0 0 26px color-mix(in srgb,var(--acc) 72%,transparent); } 28% { transform:scale(1); box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 26%,transparent); } 43% { transform:scale(1.07); box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 12%,transparent),0 0 22px color-mix(in srgb,var(--acc) 62%,transparent); } 60% { transform:scale(1); box-shadow:0 6px 22px color-mix(in srgb,var(--acc) 24%,transparent); } }
 .brand b { font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
 .brand i { font-style: normal; font-family: var(--m); font-size: 10.5px; color: var(--ink3); letter-spacing: .08em; text-transform: uppercase; }
 #auth h1 { font-family: var(--serif); font-size: clamp(30px, 5vw, 44px); font-weight: 600; letter-spacing: -.02em; margin: 26px 0 8px; line-height: 1.1; }
@@ -126,7 +129,7 @@ nav { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .nv svg path { stroke-dasharray: 1; stroke-dashoffset: 0; }
 .nv:hover svg,.nv:focus-visible svg,.nv[aria-current="true"] svg { color: var(--acc); }
 .nv:hover svg { transform: scale(1.08); filter: drop-shadow(0 0 4px color-mix(in srgb,var(--acc) 55%,transparent)); }
-.nv:hover svg path,.nv:focus-visible svg path,.nv[aria-current="true"] svg path { animation: nav-icon-draw .8s cubic-bezier(.2,.8,.2,1) both; }
+.nv:hover svg path,.nv:focus-visible svg path,.nv[aria-current="true"] svg path { animation: nav-icon-draw .9s cubic-bezier(.2,.8,.2,1) both; }
 @keyframes nav-icon-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 .nv .cnt { margin-left: auto; font-family: var(--m); font-size: 11px; background: var(--nav-line); padding: 2px 6px; border-radius: 5px; }
 .acct { margin-top: auto; border-top: 1px solid var(--nav-line); padding-top: 12px; font-size: 12.5px; color: var(--nav-ink2); }

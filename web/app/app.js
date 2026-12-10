@@ -99,7 +99,7 @@
     authSupport.addEventListener("click", function () { showSupport(false); });
     box.appendChild(h("div", { class: "auth-box" }, [
       h("div", { class: "brand" }, [
-        h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path pathLength="1" d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg>' }),
+        h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M3 12h3"/><path pathLength="1" d="M6 12 8.5 5"/><path pathLength="1" d="M8.5 5 12.5 19"/><path pathLength="1" d="M12.5 19 15 10"/><path pathLength="1" d="M15 10l1.8 4"/><path pathLength="1" d="M16.8 14H21"/></svg>' }),
         h("span", {}, [h("b", {}, ["Таймкод"])])
       ]),
       h("h1", {}, [reg ? "Зарегистрируйте компанию" : "Вход в кабинет"]),
@@ -307,15 +307,23 @@
   var pollTimer = null;
   var leaveHook = null; // уход с экрана тренажёра: гасим микрофон, голос и запросы звонка
   function buildNav() {
-    var n = $("#nav"); n.innerHTML = "";
+    var n = $("#nav");
     var items = NAV.filter(function (x) { return x.r.indexOf(me.role) >= 0; });
     if (info && info.isAdmin) items.push({ k: "admin", t: "Админ", i: "admin", r: [] });
-    items.forEach(function (x) {
+    var signature = me.role + ":" + Boolean(info && info.isAdmin);
+    if (n.getAttribute("data-nav-signature") !== signature) {
+      n.innerHTML = "";
+      items.forEach(function (x) {
+        n.appendChild(h("button", { class: "nv", type: "button", "aria-current": "false", onclick: function () { go(x.k); } }, [
+          h("span", { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="' + ICONS[x.i] + '"/></svg>' }),
+          x.t
+        ]));
+      });
+      n.setAttribute("data-nav-signature", signature);
+    }
+    items.forEach(function (x, index) {
       var cur = state.screen === x.k || (state.screen === "call" && x.k === "calls");
-      n.appendChild(h("button", { class: "nv", type: "button", "aria-current": String(cur), onclick: function () { go(x.k); } }, [
-        h("span", { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="' + ICONS[x.i] + '"/></svg>' }),
-        x.t
-      ]));
+      n.children[index].setAttribute("aria-current", String(cur));
     });
   }
   function addQuota() {
@@ -1924,7 +1932,7 @@
         .catch(function (e) { err.hidden = false; err.textContent = e.message; go2.disabled = false; });
     });
     box.appendChild(h("div", { class: "auth-box" }, [
-      h("div", { class: "brand" }, [h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path pathLength="1" d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg>' }), h("span", {}, [h("b", {}, ["Таймкод"])])]),
+      h("div", { class: "brand" }, [h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M3 12h3"/><path pathLength="1" d="M6 12 8.5 5"/><path pathLength="1" d="M8.5 5 12.5 19"/><path pathLength="1" d="M12.5 19 15 10"/><path pathLength="1" d="M15 10l1.8 4"/><path pathLength="1" d="M16.8 14H21"/></svg>' }), h("span", {}, [h("b", {}, ["Таймкод"])])]),
       h("h1", {}, ["Восстановление доступа"]),
       h("p", { class: "sub" }, ["Введите почту, код восстановления из «Настроек» и новый пароль. Кода нет? Тогда вернуть доступ может только поддержка."]),
       err, h("div", { class: "fields" }, [email, code, pass]), go2,
