@@ -1635,7 +1635,7 @@ export function updateProblem(user: User, id: number, input: {status?:string;rop
   if(input.recheckDays&&!((input.managerIds?.length??0)>0||Number((db.prepare("SELECT COUNT(*) n FROM problem_managers WHERE problem_id=?").get(id) as {n:number}).n)>0)) throw new UserError("Сначала назначьте затронутых менеджеров для сравнимого перезамера");
   const stamp=now(); const next=input.status??(input.ropId!==undefined?"assigned":row.status);
   db.prepare("UPDATE problems SET status=?,assigned_rop_id=COALESCE(?,assigned_rop_id),due_at=COALESCE(?,due_at),comment=COALESCE(?,comment),updated=? WHERE id=? AND company_id=?")
-    .run(next,input.ropId??null,input.dueAt??null,input.comment?.slice(0,1000)??null,stamp,id,user.company_id);
+    .run(next,input.ropId??null,input.dueAt??null,input.comment?.trim()?input.comment.trim().slice(0,1000):null,stamp,id,user.company_id);
   if(input.managerIds){
     db.prepare("DELETE FROM problem_managers WHERE problem_id=?").run(id);
     const ins=db.prepare("INSERT INTO problem_managers(problem_id,manager_id,manager_name) SELECT ?,id,name FROM users WHERE id=? AND company_id=? AND role='mgr'");
