@@ -323,9 +323,9 @@ function fillTemplate(html: string, req: http.IncomingMessage): string {
     .replace("{{BLOG_LATEST}}", () => blog.latestCards(3));
 }
 
-const METRIKA = `<!-- Yandex.Metrika, starts only after analytics consent -->
+const METRIKA = `<!-- Yandex.Metrika, runs by default; visitor can opt out in privacy settings -->
 <script>(function(){
-  var ID=113725045,KEY="timecode_analytics_consent_v1",TAG="https://mc.yandex.ru/metrika/tag.js?id="+ID;
+  var ID=113725045,KEY="timecode_analytics_optout_v1",TAG="https://mc.yandex.ru/metrika/tag.js?id="+ID;
   function maskFields(root){
     if(!root)return;
     if(root.matches&&root.matches("input,textarea"))root.classList.add("ym-disable-keys");
@@ -340,19 +340,9 @@ const METRIKA = `<!-- Yandex.Metrika, starts only after analytics consent -->
     var privateArea=/^\\/(?:app(?:\\/|$)|partner(?:$|\\/|s(?:\\/|$)))/.test(location.pathname);
     ym(ID,"init",{ssr:true,webvisor:!privateArea,clickmap:!privateArea,ecommerce:"dataLayer",referrer:document.referrer,url:location.href,accurateTrackBounce:true,trackLinks:true});
   }
-  function save(value){try{localStorage.setItem(KEY,value);}catch(e){}}
-  function show(){
-    if(!document.body||document.getElementById("timecodeAnalyticsConsent"))return;
-    var style=document.createElement("style");style.textContent="#timecodeAnalyticsConsent{position:fixed;z-index:2147483000;left:20px;bottom:20px;width:min(340px,calc(100vw - 20px));box-sizing:border-box;padding:16px;background:#fffdfa;border:1px solid #e4d9ce;border-radius:16px;box-shadow:0 12px 40px rgba(32,27,24,.18);color:#201b18;font:14px/1.5 'Golos Text',system-ui,sans-serif}#timecodeAnalyticsConsent .tc-consent-title{display:flex;align-items:center;gap:10px;margin-bottom:12px;color:#ff6a2b;font-size:20px;font-weight:600}#timecodeAnalyticsConsent .tc-cookie-icon{width:24px;height:24px;flex:none}#timecodeAnalyticsConsent p{margin:0 0 2px}#timecodeAnalyticsConsent a{color:#ff6a2b;text-decoration:none;text-underline-offset:3px}#timecodeAnalyticsConsent a:hover{text-decoration:underline}#timecodeAnalyticsConsent button{display:block;width:100%;min-height:40px;margin-top:16px;padding:9px 16px;border:0;border-radius:999px;background:#ff6a2b;color:#1b100b;font:600 14px 'Golos Text',system-ui,sans-serif;cursor:pointer}#timecodeAnalyticsConsent button:focus-visible,#timecodeAnalyticsConsent a:focus-visible{outline:3px solid #201b18;outline-offset:3px}@media(max-width:640px){#timecodeAnalyticsConsent{left:10px;right:10px;bottom:max(10px,env(safe-area-inset-bottom));width:auto;padding:14px}}";document.head.appendChild(style);
-    var layout=document.createElement("style");layout.textContent="#timecodeAnalyticsConsent{display:block;height:auto;min-height:0;max-height:calc(100vh - 40px);max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain}@media(max-width:640px){#timecodeAnalyticsConsent{max-height:calc(100vh - 20px - env(safe-area-inset-bottom));max-height:calc(100dvh - 20px - env(safe-area-inset-bottom))}}";document.head.appendChild(layout);
-    var bar=document.createElement("div");bar.id="timecodeAnalyticsConsent";bar.setAttribute("role","region");bar.setAttribute("aria-label","Cookies");
-    bar.innerHTML='<div class="tc-consent-title"><svg class="tc-cookie-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5Z"/><circle cx="7.5" cy="10" r="1.15" fill="#fff"/><circle cx="11" cy="7" r="1" fill="#fff"/><circle cx="8.5" cy="15" r="1.1" fill="#fff"/><circle cx="14" cy="17" r="1.2" fill="#fff"/></svg><strong>Cookies</strong></div><p>Этот веб-сайт использует файлы cookie, чтобы помочь вам лучше и удобнее просматривать веб-сайт</p><a href="/privacy#analytics">Подробнее...</a><button type="button" data-accept>Хорошо</button>';
-    bar.querySelector("[data-accept]").addEventListener("click",function(){save("accepted");bar.remove();start();});
-    document.body.appendChild(bar);
-  }
-  window.timecodeAnalyticsSettings=function(){try{localStorage.removeItem(KEY);}catch(e){}location.reload();};
-  var choice=null;try{choice=localStorage.getItem(KEY);}catch(e){}
-  if(choice==="accepted")start();else if(choice!=="rejected"){if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show();}
+  window.timecodeAnalyticsSettings=function(){try{if(localStorage.getItem(KEY)==="1")localStorage.removeItem(KEY);else localStorage.setItem(KEY,"1");}catch(e){}location.reload();};
+  var optedOut=false;try{optedOut=localStorage.getItem(KEY)==="1";}catch(e){}
+  if(!optedOut)start();
 })();</script>`;
 
 const TG_TOKEN = process.env.TG_TOKEN || "";
