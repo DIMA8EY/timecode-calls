@@ -5,6 +5,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/timecode/engine
+EnvironmentFile=-/opt/timecode/engine/.env
 Environment=DATA_DIR=/var/lib/timecode
 Environment=DELETION_LEDGER_PATH=/var/lib/timecode-control/deletion-ledger.jsonl
 ExecStart=/usr/bin/npm run serve
