@@ -1575,7 +1575,7 @@ export function listProblems(user: User) {
   const live = problemCandidates(user);
   for (const p of live) db.prepare("INSERT OR IGNORE INTO problems(company_id,code,created,updated) VALUES(?,?,?,?)").run(user.company_id,p.code,now(),now());
   processDueProblemRechecks(user.company_id);
-  const records = db.prepare(`SELECT p.*,u.name assigned_rop_name FROM problems p LEFT JOIN users u ON u.id=p.assigned_rop_id WHERE p.company_id=? ORDER BY p.updated DESC`).all(user.company_id) as any[];
+  const records = db.prepare(`SELECT p.*,u.name assigned_rop_name FROM problems p LEFT JOIN users u ON u.id=p.assigned_rop_id WHERE p.company_id=? AND (?='owner' OR p.assigned_rop_id=?) ORDER BY p.updated DESC`).all(user.company_id,user.role,user.id) as any[];
   return records.map((p) => { const detected=live.find((x)=>x.code===p.code); return {...detected,...p,detectedManagers:detected?.managers??[],managers:db.prepare("SELECT manager_id id,manager_name name FROM problem_managers WHERE problem_id=? ORDER BY manager_name").all(p.id),history:db.prepare("SELECT actor_name,kind,status,note,created FROM problem_actions WHERE problem_id=? ORDER BY created DESC LIMIT 30").all(p.id),rechecks:db.prepare("SELECT * FROM problem_rechecks WHERE problem_id=? ORDER BY scheduled DESC LIMIT 10").all(p.id)}; });
 }
 function processDueProblemRechecks(companyId:number){

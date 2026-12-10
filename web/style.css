@@ -432,6 +432,17 @@ tbody tr:hover { background: var(--sunk); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .toolbar .inp { width: auto; min-width: 180px; flex: 1 1 200px; }
 .toolbar .chipbar { flex: none; }
+.problem-manager-picker { position: relative; flex: 0 1 220px; min-width: 160px; max-width: 280px; }
+.problem-manager-picker > summary { cursor: pointer; list-style: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: var(--card); border: 1.5px solid var(--line); border-radius: 9px; padding: 11px 13px; }
+.problem-manager-picker > summary::-webkit-details-marker { display: none; }
+.problem-manager-picker > summary::after { content: "⌄"; float: right; margin-left: 8px; }
+.problem-manager-options { position: absolute; z-index: 4; inset: calc(100% + 5px) 0 auto; max-height: 210px; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 7px; box-shadow: 0 8px 24px #0002; }
+.problem-manager-option { display: flex; align-items: center; gap: 8px; padding: 7px 5px; cursor: pointer; }
+.problem-manager-option input { width: 16px; height: 16px; accent-color: var(--acc); }
+.problem-assignee, .problem-owner-note, .problem-history { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: var(--acc-soft); }
+.problem-owner-note p, .problem-history p { margin: 6px 0 0; }
+.problem-history { background: var(--bg2, var(--card)); }
+@media (max-width: 600px) { .problem-manager-picker { flex: 1 1 100%; max-width: none; } }
 
 /* ---------- приветствие и быстрые действия (кабинет менеджера) ---------- */
 .qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 10px; }
