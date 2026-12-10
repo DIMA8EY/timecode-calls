@@ -58,7 +58,25 @@
     } catch (e) {}
     return out;
   }
-  function track(event) { api("/api/analytics/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: event, utm: utmData() }) }).then(function (result) { if (result && result.recorded && window.ym) window.ym(113725045, "reachGoal", event); }).catch(function () {}); }
+  function track(event, dedupeKey) {
+    var payload = JSON.stringify({ event: event, utm: utmData() });
+    // Успешная регистрация уже подтверждена /api/auth/register. Не ставим
+    // отправку рекламной цели в зависимость от ответа отдельного API-журнала.
+    if (event === "registration") {
+      var alreadySent = false;
+      var registrationKey = "timecode_metrika_registration_sent_v1:" + encodeURIComponent(String(dedupeKey || "unknown").trim().toLowerCase());
+      try { alreadySent = sessionStorage.getItem(registrationKey) === "1"; } catch (e) {}
+      if (!alreadySent && typeof window.ym === "function") {
+        window.ym(113725045, "reachGoal", event);
+        try { sessionStorage.setItem(registrationKey, "1"); } catch (e) {}
+      }
+      api("/api/analytics/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: payload }).catch(function () {});
+      return;
+    }
+    api("/api/analytics/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: payload }).then(function (result) {
+      if (result && result.recorded && typeof window.ym === "function") window.ym(113725045, "reachGoal", event);
+    }).catch(function () {});
+  }
 
   /* ===================== вход и регистрация ===================== */
   function showAuth(mode, notice) {
@@ -93,7 +111,7 @@
       var p = reg
         ? jpost("/api/auth/register", { company: company.value.trim(), name: name.value.trim(), email: email.value, password: pass.value, role: regRole.value, consent: consent.checked, consentVersion: "3.0", dataBasisConfirmed: dataBasis.checked, dataBasisVersion: "1.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
         : jpost("/api/auth/login", { email: email.value, password: pass.value });
-      p.then(function () { if (reg) track("registration"); sessionStorage.setItem("timecode_start_tour", "1"); box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
+      p.then(function () { if (reg) track("registration", email.value); sessionStorage.setItem("timecode_start_tour", "1"); box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
     }
     go.addEventListener("click", submit);
     [email, pass].forEach(function (i) { i.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); }); });
