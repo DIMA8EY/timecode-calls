@@ -842,6 +842,16 @@ export const MIGRATIONS: string[][] = [
     "ALTER TABLE leads ADD COLUMN utm_term TEXT",
     "ALTER TABLE leads ADD COLUMN utm_region TEXT",
   ],
+  [ // 26: запросы владельцев на проверку возврата платежа
+    `CREATE TABLE IF NOT EXISTS refund_requests (
+      id INTEGER PRIMARY KEY, payment_id TEXT NOT NULL REFERENCES payments(id),
+      company_id INTEGER NOT NULL REFERENCES companies(id), requested_by INTEGER NOT NULL REFERENCES users(id),
+      reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','handled')),
+      created INTEGER NOT NULL, handled_at INTEGER, handled_by INTEGER REFERENCES users(id), notified_at INTEGER
+    )`,
+    "CREATE UNIQUE INDEX IF NOT EXISTS refund_requests_one_open_payment ON refund_requests(payment_id) WHERE status='pending'",
+    "CREATE INDEX IF NOT EXISTS refund_requests_created ON refund_requests(status,created)",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -2075,6 +2085,39 @@ export function applyConfirmedRefund(refundId:number,providerId:string):boolean 
     }
     db.exec("COMMIT");return true;
   }catch(e){db.exec("ROLLBACK");throw e;}
+}
+export function createRefundRequest(actor:User,paymentId:string,reason:string) {
+  if(actor.role!=="owner") throw new UserError("Запросить возврат может только владелец компании");
+  const cleanReason=reason.trim().replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"").slice(0,1000);
+  if(cleanReason.length<5) throw new UserError("Опишите причину запроса (не менее 5 символов)");
+  const payment=db.prepare("SELECT id,plan,amount,status,paid_at FROM payments WHERE id=? AND company_id=?").get(paymentId,actor.company_id) as {id:string;plan:string;amount:number;status:string;paid_at:number|null}|undefined;
+  if(!payment||payment.status!=="paid") throw new UserError("Можно запросить проверку только по завершённому платежу своей компании");
+  if(db.prepare("SELECT 1 FROM refund_requests WHERE payment_id=? AND status='pending'").get(paymentId)) throw new UserError("По этому платежу уже есть открытый запрос");
+  const company=db.prepare("SELECT name FROM companies WHERE id=?").get(actor.company_id) as {name:string}|undefined;
+  const created=now();
+  try {
+    const result=db.prepare("INSERT INTO refund_requests(payment_id,company_id,requested_by,reason,created) VALUES(?,?,?,?,?)").run(paymentId,actor.company_id,actor.id,cleanReason,created);
+    return {id:Number(result.lastInsertRowid),paymentId:payment.id,plan:payment.plan,amount:payment.amount,paidAt:payment.paid_at,reason:cleanReason,created,company:company?.name??"",ownerName:actor.name,ownerEmail:actor.email};
+  } catch(e) {
+    if(String(e).toLowerCase().includes("unique")) throw new UserError("По этому платежу уже есть открытый запрос");
+    throw e;
+  }
+}
+export function listRefundRequests() {
+  return db.prepare(`SELECT r.id,r.payment_id,r.company_id,r.requested_by,r.reason,r.status,r.created,r.handled_at,r.notified_at,
+      c.name AS company,u.name AS owner_name,u.email AS owner_email,p.plan,p.amount,p.paid_at
+    FROM refund_requests r JOIN companies c ON c.id=r.company_id JOIN users u ON u.id=r.requested_by JOIN payments p ON p.id=r.payment_id
+    ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END,r.created DESC LIMIT 200`).all();
+}
+export function listOwnRefundRequests(companyId:number,userId:number) {
+  return db.prepare("SELECT id,payment_id,status,created,handled_at FROM refund_requests WHERE company_id=? AND requested_by=? ORDER BY created DESC LIMIT 20").all(companyId,userId);
+}
+export function markRefundRequestNotified(id:number) {
+  return db.prepare("UPDATE refund_requests SET notified_at=? WHERE id=? AND notified_at IS NULL").run(now(),id).changes>0;
+}
+export function handleRefundRequest(actor:User,id:number) {
+  if(!isAdmin(actor)) throw new UserError("Нет доступа");
+  return db.prepare("UPDATE refund_requests SET status='handled',handled_at=?,handled_by=? WHERE id=? AND status='pending'").run(now(),actor.id,id).changes>0;
 }
 export function listPartnerCommissions() {
   return db.prepare("SELECT c.*, p.code, a.name, a.email, a.telegram FROM partner_commissions c JOIN partners p ON p.id=c.partner_id JOIN partner_applications a ON a.id=p.application_id ORDER BY c.created DESC LIMIT 500").all();

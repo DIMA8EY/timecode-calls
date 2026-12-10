@@ -2217,6 +2217,62 @@
           ])
         ]));
       }
+      if (info.user && info.user.role === "owner") {
+        var allRefundable = d.refundablePayments || [];
+        var requests = d.refundRequests || [];
+        var openPaymentIds = {};
+        requests.forEach(function (item) { if (item.status === "pending") openPaymentIds[item.payment_id] = true; });
+        var refundable = allRefundable.filter(function (payment) { return !openPaymentIds[payment.id]; });
+        var requestStatus = h("div", { hidden: true, role: "status", "aria-live": "polite", style: "margin-top:10px" });
+        var paymentSelect = h("select", { class: "inp", "aria-label": "Оплаченный платёж" }, refundable.map(function (payment) {
+          var label = when(payment.paid_at || payment.created) + " · " + (payment.plan || "тариф") + " · " + money(payment.amount);
+          return h("option", { value: payment.id }, [label]);
+        }));
+        var reasonInput = h("textarea", { class: "inp", rows: "4", maxlength: "1000", placeholder: "Например: оплату списало дважды", "aria-label": "Причина запроса" });
+        var requestButton = h("button", { class: "btn", type: "button", disabled: !refundable.length }, ["Отправить запрос"]);
+        var requestChildren = [
+          h("b", { style: "font-size:15px" }, ["Запрос на проверку возврата"]),
+          h("p", { class: "sub2", style: "margin:8px 0 12px" }, ["Выберите завершённый платёж и кратко опишите ситуацию. Запрос придёт команде на проверку; эта форма сама деньги не возвращает."]),
+          refundable.length ? h("label", { class: "field" }, [h("span", {}, ["Оплаченный платёж"]), paymentSelect]) : h("p", { class: "sub2" }, [allRefundable.length ? "По всем завершённым платежам уже есть открытые запросы." : "Завершённых платежей для выбора пока нет."]),
+          refundable.length ? h("label", { class: "field", style: "display:block;margin-top:12px" }, [h("span", {}, ["Причина"]), reasonInput]) : null,
+          requestButton,
+          requestStatus
+        ];
+        if (requests.length) {
+          requestChildren.push(h("h4", { style: "margin:18px 0 6px" }, ["Мои запросы"]));
+          requestChildren.push(h("ul", { class: "sub2", style: "margin:0;padding-left:20px" }, requests.map(function (item) {
+            return h("li", {}, [when(item.created) + " · платёж " + item.payment_id + " · " + (item.status === "pending" ? "на рассмотрении" : "обработан")]);
+          })));
+        }
+        var requestCard = h("div", { class: "card p" }, requestChildren);
+        box.appendChild(requestCard);
+        requestButton.addEventListener("click", function () {
+          if (!refundable.length || !paymentSelect.value) return;
+          if (reasonInput.value.trim().length < 5) {
+            requestStatus.hidden = false; requestStatus.className = "err"; requestStatus.textContent = "Опишите причину запроса (не менее 5 символов)."; reasonInput.focus(); return;
+          }
+          requestButton.disabled = true;
+          jpost("/api/billing/refund-request", { paymentId: paymentSelect.value, reason: reasonInput.value.trim() }).then(function (result) {
+            requestStatus.hidden = false;
+            requestStatus.className = result.emailSent ? "ok-msg" : "err";
+            requestStatus.textContent = result.emailSent
+              ? "Запрос отправлен на рассмотрение. Возврат денег этой формой не выполняется."
+              : "Запрос сохранён, но уведомление команде по почте не отправилось. Напишите в поддержку" + (info.support && info.support.email ? ": " + info.support.email : ".");
+            var historyList = requestCard.querySelector("ul");
+            if (!historyList) {
+              requestCard.appendChild(h("h4", { style: "margin:18px 0 6px" }, ["Мои запросы"]));
+              historyList = h("ul", { class: "sub2", style: "margin:0;padding-left:20px" });
+              requestCard.appendChild(historyList);
+            }
+            if (historyList) historyList.prepend(h("li", {}, ["Только что · платёж " + paymentSelect.value + " · на рассмотрении"]));
+            paymentSelect.remove(paymentSelect.selectedIndex);
+            requestButton.disabled = !paymentSelect.options.length;
+            reasonInput.value = "";
+          }).catch(function (e) {
+            requestStatus.hidden = false; requestStatus.className = "err"; requestStatus.textContent = e.message; requestButton.disabled = false;
+          });
+        });
+      }
     }).catch(function (e) { box.innerHTML = ""; box.appendChild(h("p", { class: "err" }, [e.message])); });
   }
 
@@ -2390,6 +2446,34 @@
         });
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style:"min-width:800px" }, [h("thead", {}, [h("tr", {}, ["ID","Партнёр","Email","Сумма","Дата","Статус","Действие"].map(function(t){return h("th",{},[t]);}))]),h("tbody",{},payoutRows)])])]));
       }
+      box.appendChild(h("h3", { style:"margin:16px 0 4px" }, ["Запросы владельцев на возврат"]));
+      var ownerRefundRequests = d.refundRequests || [];
+      if (ownerRefundRequests.length) {
+        var ownerRefundRows = ownerRefundRequests.map(function (request) {
+          var action = request.status === "pending"
+            ? h("button", { class:"btn sm", type:"button", onclick:function(){
+                if (!confirm("Отметить запрос как обработанный? Сначала проверьте обращение и выполните необходимые действия в ЮKassa. Эта кнопка сама деньги не возвращает.")) return;
+                jpost("/api/admin/refund-requests/handle", { id:request.id }).then(function(){go("admin")}).catch(function(e){alert(e.message)});
+              } }, ["Закрыть запрос"])
+            : h("span", { class:"tag good" }, ["обработан"]);
+          return h("tr", {}, [
+            h("td", { class:"mono" }, [String(request.id)]),
+            h("td", {}, [request.company]),
+            h("td", {}, [request.owner_name + " · " + request.owner_email]),
+            h("td", {}, [request.payment_id]),
+            h("td", {}, [(request.plan || "") + " · " + money(request.amount)]),
+            h("td", {}, [when(request.created)]),
+            h("td", {}, [request.reason]),
+            h("td", {}, [request.notified_at ? "письмо отправлено" : "письмо не отправлено"]),
+            h("td", {}, [request.status === "pending" ? "на рассмотрении" : "обработан"]),
+            h("td", {}, [action])
+          ]);
+        });
+        box.appendChild(h("div", { class:"card tw" }, [h("table", { style:"min-width:1200px" }, [
+          h("thead", {}, [h("tr", {}, ["№","Компания","Владелец","Платёж","Тариф · сумма","Дата","Причина","Email","Статус","Действие"].map(function(t){return h("th",{},[t]);}))]),
+          h("tbody", {}, ownerRefundRows)
+        ])]));
+      } else box.appendChild(h("p", { class:"sub2" }, ["Запросов пока нет."]));
       box.appendChild(h("h3", { style:"margin:16px 0 4px" }, ["Возвраты ЮKassa"]));
       box.appendChild(h("p", {}, ["Укажите платёж, сумму и основание. Отправка возврата требует отдельного подтверждения; итог сверяется с ЮKassa."]));
       box.appendChild(h("button", { class:"btn sm", type:"button", onclick:function(){

@@ -22,7 +22,7 @@ import { classifyOutcome } from "./outcome.js";
 import * as blog from "./blog.js";
 import { buildCompanyExport, cleanupStaleExports } from "./data-export.js";
 import type { Transcript } from "./types.js";
-import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, checkoutEnabled, legalVersions, listPayments, pendingPayment, prepareRefund, executeRefund, syncRefund, listRefunds } from "./billing.js";
+import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, checkoutEnabled, legalVersions, listPayments, listRefundablePayments, pendingPayment, prepareRefund, executeRefund, syncRefund, listRefunds } from "./billing.js";
 import * as integ from "./integrations.js";
 import * as crmConnectors from "./crm-connectors.js";
 import { PLANS } from "./plans.js";
@@ -986,7 +986,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, version: store.DATA_BASIS_ACK_VERSION, accepted: true });
     }
     const access = store.companyAccess(user.company_id);
-    const renewalRoute = url === "/api/billing/status" || url === "/api/billing/checkout";
+    const renewalRoute = url === "/api/billing/status" || url === "/api/billing/checkout" || url === "/api/billing/refund-request";
     const exportRoute = url === "/api/export/download";
     if (access.state === "export" && !renewalRoute && !exportRoute) throw new HttpError(403,"Доступ переведён в режим экспорта. Скачайте данные или продлите тариф.");
     if (access.state === "expired" && !renewalRoute && !exportRoute) throw new HttpError(403,"Период экспорта завершён. Продлите тариф или обратитесь в поддержку.");
@@ -1074,7 +1074,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url === "/api/admin") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
-      return send(res, 200, { ...store.adminData(), partnerApplications: store.listPartnerApplications(), partnerCommissions: store.listPartnerCommissions(), partnerPayoutRequests: store.listPartnerPayoutRequests(), refunds:listRefunds() });
+      return send(res, 200, { ...store.adminData(), partnerApplications: store.listPartnerApplications(), partnerCommissions: store.listPartnerCommissions(), partnerPayoutRequests: store.listPartnerPayoutRequests(), refunds:listRefunds(), refundRequests:store.listRefundRequests() });
     }
     if (req.method === "POST" && url === "/api/admin/manage") {
       if (!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");
@@ -1118,6 +1118,13 @@ const server = http.createServer(async (req, res) => {
       const b=await json<{id?:unknown}>(req);
       try{return send(res,200,await syncRefund(Number(b.id)));}
       catch(e){throw new HttpError(400,userMsg(e,"Не удалось проверить возврат"));}
+    }
+    if(req.method==="POST" && url==="/api/admin/refund-requests/handle") {
+      if(!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");
+      const b=await json<{id?:unknown}>(req);
+      if(!Number.isSafeInteger(Number(b.id))||Number(b.id)<1) throw new HttpError(400,"Некорректный номер запроса");
+      if(!store.handleRefundRequest(user,Number(b.id))) throw new HttpError(404,"Открытый запрос не найден");
+      return send(res,200,{ok:true});
     }
     if (req.method === "GET" && url === "/api/admin/storage-integrity") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
@@ -1231,7 +1238,28 @@ const server = http.createServer(async (req, res) => {
     /* Тарифы и оплата */
     if (req.method === "GET" && url === "/api/billing/status") {
       await syncPending(user.company_id);
-      return send(res, 200, { plan: planView(user.company_id), plans: PLANS, configured: billingConfigured(), checkoutEnabled: checkoutEnabled(), legal: legalVersions(), payments: listPayments(user.company_id) });
+      return send(res, 200, { plan: planView(user.company_id), plans: PLANS, configured: billingConfigured(), checkoutEnabled: checkoutEnabled(), legal: legalVersions(), payments: listPayments(user.company_id), refundablePayments:user.role==="owner"?listRefundablePayments(user.company_id):[], refundRequests:user.role==="owner"?store.listOwnRefundRequests(user.company_id,user.id):[] });
+    }
+    if(req.method==="POST" && url==="/api/billing/refund-request") {
+      if(user.role!=="owner") throw new HttpError(403,"Запросить возврат может только владелец компании");
+      throttle("refund-request:"+user.id,5);
+      const b=await json<{paymentId?:unknown;reason?:unknown}>(req);
+      let request:ReturnType<typeof store.createRefundRequest>;
+      try { request=store.createRefundRequest(user,String(b.paymentId||""),String(b.reason||"")); }
+      catch(e) { throw new HttpError(400,userMsg(e,"Не удалось отправить запрос")); }
+      const notified=await notifyOwner(`Запрос на проверку возврата №${request.id} — Таймкод`,[
+        `Новый запрос на проверку возврата №${request.id}.`,
+        `Компания: ${request.company}`,
+        `Владелец: ${request.ownerName} <${request.ownerEmail}>`,
+        `Платёж: ${request.paymentId}`,
+        `Тариф: ${request.plan}`,
+        `Сумма платежа: ${Number(request.amount).toLocaleString("ru-RU")} ₽`,
+        `Причина:`,request.reason,
+        `Дата: ${new Date(request.created).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})}`,
+        `Кабинет администратора: ${siteUrl(req)}/app/`
+      ].join("\n"));
+      if(notified) store.markRefundRequestNotified(request.id);
+      return send(res,200,{ok:true,id:request.id,emailSent:notified});
     }
     if (req.method === "POST" && url === "/api/billing/checkout") {
       throttle("checkout:" + user.id, 20);

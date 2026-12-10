@@ -211,6 +211,10 @@ export function listPayments(companyId: number) {
   return store.db.prepare("SELECT id, plan, amount, status, created, paid_at FROM payments WHERE company_id = ? ORDER BY created DESC LIMIT 20").all(companyId);
 }
 
+export function listRefundablePayments(companyId:number) {
+  return store.db.prepare("SELECT id,plan,amount,created,paid_at FROM payments WHERE company_id=? AND status='paid' ORDER BY paid_at DESC,created DESC LIMIT 100").all(companyId);
+}
+
 /** Текущий незавершённый платёж для уведомления владельца компании. */
 export function pendingPayment(companyId: number) {
   const row = store.db.prepare("SELECT id, plan, amount, created, confirmation_url AS confirmationUrl FROM payments WHERE company_id=? AND status='pending' ORDER BY created DESC LIMIT 1")
