@@ -66,8 +66,9 @@
     var box = $("#auth"); box.hidden = false; box.innerHTML = "";
     var reg = mode === "register";
     var err = h("div", { class: "err", role: "alert", hidden: true });
-    var company = h("input", { class: "inp", name: "organization", "aria-label": "Название компании", placeholder: "Название компании", autocomplete: "organization" });
-    var name = h("input", { class: "inp", name: "name", "aria-label": "Ваше имя", placeholder: "Ваше имя", autocomplete: "name" });
+    var company = h("input", { class: "inp", name: "organization", "aria-label": reg ? "Название компании, обязательно" : "Название компании", placeholder: reg ? "Название компании *" : "Название компании", autocomplete: "organization", required: reg, "aria-required": reg ? "true" : null });
+    var name = h("input", { class: "inp", name: "name", "aria-label": reg ? "Ваше имя, обязательно" : "Ваше имя", placeholder: reg ? "Ваше имя *" : "Ваше имя", autocomplete: "name", required: reg, "aria-required": reg ? "true" : null });
+    [company, name].forEach(function (field) { field.addEventListener("input", function () { if (field.value.trim()) field.removeAttribute("aria-invalid"); }); });
     var regRole = h("select", { class: "inp", name: "role", "aria-label": "Ваша роль", required: true }, [h("option", { value: "", disabled: true, selected: true }, ["Выберите роль"]), h("option", { value: "rop" }, ["Руководитель отдела продаж (РОП)"]), h("option", { value: "owner" }, ["Основатель"])]);
     var regHint = h("p", { class: "sub2", style: "margin:-8px 0 4px" }, ["После регистрации вы попадёте в кабинет выбранной роли."]);
     regRole.addEventListener("change", function () {
@@ -83,12 +84,14 @@
     function fail(m) { err.hidden = false; err.textContent = m; }
     function submit() {
       if (go.disabled) return;
+      if (reg && !company.value.trim()) { company.setAttribute("aria-invalid", "true"); fail("Укажите название компании"); company.focus(); return; }
+      if (reg && !name.value.trim()) { name.setAttribute("aria-invalid", "true"); fail("Укажите ваше имя"); name.focus(); return; }
       if (!email.value.trim() || !pass.value) { fail("Введите почту и пароль"); return; }
       if (reg && regRole.value !== "rop" && regRole.value !== "owner") { fail("Выберите роль: руководитель или основатель"); return; }
       if (reg && !dataBasis.checked) { fail("Подтвердите, что компания определила правовые основания записи и передачи разговоров"); return; }
       err.hidden = true; go.disabled = true;
       var p = reg
-        ? jpost("/api/auth/register", { company: company.value, name: name.value, email: email.value, password: pass.value, role: regRole.value, consent: consent.checked, consentVersion: "3.0", dataBasisConfirmed: dataBasis.checked, dataBasisVersion: "1.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
+        ? jpost("/api/auth/register", { company: company.value.trim(), name: name.value.trim(), email: email.value, password: pass.value, role: regRole.value, consent: consent.checked, consentVersion: "3.0", dataBasisConfirmed: dataBasis.checked, dataBasisVersion: "1.0", referralCode: (function () { try { return (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).ref || (JSON.parse(localStorage.getItem("timecode_utm") || "{}") || {}).referral || ""; } catch (e) { return ""; } })() })
         : jpost("/api/auth/login", { email: email.value, password: pass.value });
       p.then(function () { if (reg) track("registration"); sessionStorage.setItem("timecode_start_tour", "1"); box.hidden = true; boot(); }).catch(function (e) { go.disabled = false; fail(e.message); });
     }
