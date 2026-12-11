@@ -125,10 +125,10 @@ nav { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 }
 @media (max-width: 900px) { .nv { width: auto; } }
 .nv[aria-current="true"] { background: var(--nav-act); color: var(--nav-ink); font-weight: 600; }
-.nv svg { width: 16px; height: 16px; flex: none; opacity: .95; color: var(--acc); transition: color .18s ease; }
-.nv:focus-visible svg,.nv[aria-current="true"] svg { color: var(--acc); }
+.nv svg { width: 16px; height: 16px; flex: none; opacity: .95; color: var(--nav-ink2); transition: color .18s ease; }
+.nv:focus-visible svg { color: var(--acc); }
 @media (hover: hover) {
-  .nv:hover { color: var(--nav-ink); }
+  .nv:hover,.nv[aria-current="true"]:hover { color: var(--acc); }
   .nv:hover svg { color: var(--acc); }
 }
 .nv .cnt { margin-left: auto; font-family: var(--m); font-size: 11px; background: var(--nav-line); padding: 2px 6px; border-radius: 5px; }
