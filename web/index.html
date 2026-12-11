@@ -91,6 +91,7 @@
         { "@type": "Question", "name": "Что будет в отчёте?", "acceptedAnswer": { "@type": "Answer", "text": "Расшифровка разговора и проверка по оценочной карте: критерий, найденная цитата и время соответствующего фрагмента." } },
         { "@type": "Question", "name": "Нужно ли подключать телефонию или команду?", "acceptedAnswer": { "@type": "Answer", "text": "Нет, чтобы проверить один звонок. Создайте кабинет и загрузите файл вручную. Интеграции можно изучить позже." } },
         { "@type": "Question", "name": "Что входит в бесплатные 100 минут?", "acceptedAnswer": { "@type": "Answer", "text": "Это общий пробный лимит на загруженные звонки и активное время завершённых тренировок. Минуты не выдаются отдельно на каждую функцию." } },
+        { "@type": "Question", "name": "Сколько стоят тарифы?", "acceptedAnswer": { "@type": "Answer", "text": "Тариф Старт стоит 29 990 ₽ за 30 суток, Рост — 59 870 ₽, Команда — 99 499 ₽. Покупать тариф для начала бесплатной пробы не нужно; автоматическое списание не подключается." } },
         { "@type": "Question", "name": "Что будет после окончания лимита?", "acceptedAnswer": { "@type": "Answer", "text": "Вы сможете посмотреть тарифы в кабинете и решить, продолжать ли пользоваться сервисом. Автоматически оплачиваемый тариф не подключается." } },
         { "@type": "Question", "name": "Как обрабатываются записи звонков?", "acceptedAnswer": { "@type": "Answer", "text": "Условия обработки, роли сторон и сроки указаны в политике обработки персональных данных, договоре и поручении на обработку. Компания, которая загружает запись, отвечает за законность её записи и передачи на обработку." } },
         { "@type": "Question", "name": "Будет ли Таймкод гарантировать рост продаж?", "acceptedAnswer": { "@type": "Answer", "text": "Нет. Сервис показывает материал для разбора звонков и работу по критериям. Результат зависит от команды, продукта, процесса продаж и других факторов." } }
@@ -259,8 +260,9 @@ h2 em { font-style: italic; color: var(--flash); }
 /* как работает */
 .how { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 72px; align-items: start; }
 @media (max-width: 900px) { .how { grid-template-columns: minmax(0, 1fr); gap: 40px; } }
-.how .head { position: sticky; top: 120px; }
-@media (max-width: 900px) { .how .head { position: static; } }
+.how .head { position: static; }
+.how > .section-cta { grid-column: 2; justify-self: start; margin-top: 0; }
+@media (max-width: 900px) { .how > .section-cta { grid-column: 1; } }
 .steps { border-top: 1px solid var(--line); margin: 0; padding: 0; list-style: none; }
 .step { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; padding: 28px 0; border-bottom: 1px solid var(--line); }
 .step .n { font-family: var(--m); font-size: 13px; color: var(--ember); padding-top: 8px; }
@@ -373,7 +375,9 @@ details a, .cons a, .demo .alt a { color: var(--flash); text-decoration: underli
 .section-cta { display: flex; align-items: center; gap: 18px; margin: 24px 0 0; }
 .section-cta span { color: var(--smoke); font-size: 14px; }
 .report-cta { padding: 0 0 32px; }
-@media (max-width: 600px) { .section-cta { align-items: flex-start; flex-direction: column; gap: 10px; } .section-cta .btn { width: 100%; } .trial-panel .btn,.trial-final .btn { width: 100%; white-space: normal; } }
+.report-cta .section-cta { justify-content: center; text-align: center; }
+.report-cta .section-cta .btn { max-width: min(100%, 440px); }
+@media (max-width: 600px) { .section-cta { align-items: flex-start; flex-direction: column; gap: 10px; } .section-cta .btn { width: 100%; } .report-cta .section-cta { align-items: center; } .trial-panel .btn,.trial-final .btn { width: 100%; white-space: normal; } }
 .exit-offer { width: min(560px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); overflow: auto; padding: clamp(26px, 5vw, 44px); border: 1px solid var(--line2); border-radius: 24px; background: var(--panel); color: var(--ash); box-shadow: 0 24px 90px rgba(0, 0, 0, .55); }
 .exit-offer::backdrop { background: rgba(0, 0, 0, .78); backdrop-filter: blur(5px); }
 .exit-offer[open] { animation: exit-offer-in .22s ease-out both; }
@@ -387,6 +391,17 @@ details a, .cons a, .demo .alt a { color: var(--flash); text-decoration: underli
 .exit-offer .btn:hover { background: #ff8450; }
 .exit-offer-note { margin: 12px 0 0; color: var(--smoke2); font-size: 13px; text-align: center; }
 @media (prefers-reduced-motion: reduce) { .exit-offer[open] { animation: none; } }
+
+/* тарифы */
+.price-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-top:28px; }
+.price-card { min-width:0; border:1px solid var(--line2); border-radius:18px; padding:24px; background:var(--panel); }
+.price-card h3 { margin:0 0 12px; font-family:var(--serif); font-size:32px; font-weight:500; }
+.price-card .price { margin:0 0 14px; font-family:var(--m); font-size:clamp(21px,2.4vw,28px); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.price-card .price small { font:400 14px var(--f); color:var(--smoke); }
+.price-card ul { margin:0; padding-left:20px; color:var(--smoke); line-height:1.7; }
+.pricing-note { margin:22px 0 0; color:var(--smoke); font-size:14px; }
+.pricing-note a { color:var(--flash); text-underline-offset:3px; }
+@media(max-width:900px){.price-grid{grid-template-columns:1fr}.price-card{padding:21px}.price-card .price{font-size:28px}}
 
 /* плавающая кнопка на телефоне */
 .dock { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 50; display: none; transform: translateY(140%); transition: transform .4s ease; }
@@ -440,6 +455,7 @@ footer a:hover { color: var(--ash); }
     <nav aria-label="Разделы">
       <a href="#how">Как работает</a>
       <a href="#trial">Бесплатные 100 минут</a>
+      <a href="#pricing">Тарифы</a>
       <a href="/blog">Блог</a>
       <a href="#faq">Вопросы</a>
     </nav>
@@ -586,6 +602,23 @@ footer a:hover { color: var(--ash); }
   </div>
 </section>
 
+<!-- ============ ТАРИФЫ ============ -->
+<section id="pricing" class="lined" aria-labelledby="pricing-title">
+  <div class="wrap">
+    <div class="rv">
+      <div class="kick">Тарифы после пробы</div>
+      <h2 id="pricing-title">Цены и лимиты <em>на 30 суток</em></h2>
+      <p class="sub">Сначала можно проверить сервис на бесплатных 100 минутах. Платный тариф выбирается отдельно, автоматического списания нет.</p>
+    </div>
+    <div class="price-grid rv">
+      <article class="price-card"><h3>Старт</h3><div class="price">29 990 ₽ <small>/ 30 суток</small></div><ul><li>6 000 минут анализа</li><li>до 10 пользователей</li><li>оценка звонков по чек-листу</li><li>аналитика и рейтинг</li></ul></article>
+      <article class="price-card"><h3>Рост</h3><div class="price">59 870 ₽ <small>/ 30 суток</small></div><ul><li>15 000 минут анализа</li><li>до 25 пользователей</li><li>оценка звонков по чек-листу</li><li>аналитика и рейтинг</li></ul></article>
+      <article class="price-card"><h3>Команда</h3><div class="price">99 499 ₽ <small>/ 30 суток</small></div><ul><li>30 000 минут анализа</li><li>до 50 пользователей</li><li>оценка звонков по чек-листу</li><li>аналитика и рейтинг</li></ul></article>
+    </div>
+    <p class="pricing-note">Полные условия и состав тарифов — в <a href="/tariff-specification">спецификации тарифов</a>.</p>
+  </div>
+</section>
+
 <!-- ============ СРАВНЕНИЕ ============ -->
 <section id="compare" aria-labelledby="compare-title">
   <div class="wrap">
@@ -683,6 +716,7 @@ footer a:hover { color: var(--ash); }
       <details><summary><h3>Что будет в отчёте?</h3></summary><p>Расшифровка разговора и проверка по оценочной карте: критерий, найденная цитата и время соответствующего фрагмента. Отчёт помогает увидеть, что прозвучало или осталось без договорённости; выводы можно сверить с записью.</p></details>
       <details><summary><h3>Нужно ли подключать телефонию или команду?</h3></summary><p>Нет, чтобы проверить один звонок. Создайте кабинет и загрузите файл вручную. Интеграции можно изучить позже, если решите продолжить.</p></details>
       <details><summary><h3>Что входит в бесплатные 100 минут?</h3></summary><p>Это общий пробный лимит на загруженные звонки и активное время завершённых тренировок. Минуты не выдаются отдельно на каждую функцию.</p></details>
+      <details><summary><h3>Сколько стоят тарифы?</h3></summary><p>«Старт» — 29 990 ₽ за 30 суток, «Рост» — 59 870 ₽, «Команда» — 99 499 ₽. В тарифах соответственно 6 000, 15 000 и 30 000 минут анализа. Бесплатную пробу можно пройти до покупки; автоматическое списание не подключается. <a href="#pricing">Посмотреть тарифы</a>.</p></details>
       <details><summary><h3>Что будет после окончания лимита?</h3></summary><p>Вы сможете посмотреть тарифы в кабинете и решить, продолжать ли пользоваться сервисом. Автоматически оплачиваемый тариф не подключается.</p></details>
       <details><summary><h3>Как обрабатываются записи звонков?</h3></summary><p>Условия обработки, роли сторон и сроки указаны в <a href="/privacy">политике обработки персональных данных</a>, договоре и поручении на обработку. Компания, которая загружает запись, отвечает за законность её записи и передачи на обработку. Для новых обычных звонков аудио автоматически удаляется через 90 дней, транскрипция и отчёт — через 365 дней. Для старых записей автоматическая очистка приостановлена до инвентаризации и отдельного решения.</p></details>
       <details><summary><h3>Будет ли Таймкод гарантировать рост продаж?</h3></summary><p>Нет. Сервис показывает материал для разбора звонков и работу по критериям. Результат зависит от команды, продукта, процесса продаж и других факторов.</p></details>
@@ -858,7 +892,7 @@ footer a:hover { color: var(--ash); }
   } else rv.forEach(function (el) { el.classList.add("in"); });
 
   /* ---------- плавающая кнопка на телефоне ---------- */
-  var dock = $("dock"), heroBtn = document.querySelector(".hero .btn"), demo = $("demo");
+  var dock = $("dock"), mainCtas = [].slice.call(document.querySelectorAll("main [data-trial-cta]"));
   function reachGoal(name) { try { if (typeof window.ym === "function") window.ym(113725045, "reachGoal", name); } catch (e) {} }
   function trialTarget() {
     var params = new URLSearchParams();
@@ -879,10 +913,13 @@ footer a:hover { color: var(--ash); }
     }).catch(function () {}).then(function () { location.href = target; });
   }); });
   if (dock && "IntersectionObserver" in window) {
-    var heroVisible = true, demoVisible = false;
-    var sync = function () { dock.classList.toggle("on", !heroVisible && !demoVisible); };
-    new IntersectionObserver(function (es) { heroVisible = es[0].isIntersecting; sync(); }).observe(heroBtn);
-    new IntersectionObserver(function (es) { demoVisible = es[0].isIntersecting; sync(); }, { threshold: 0.05 }).observe(demo);
+    var visibleCtas = new Set();
+    var sync = function () { dock.classList.toggle("on", visibleCtas.size === 0); };
+    var ctaObserver = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) { if (entry.isIntersecting) visibleCtas.add(entry.target); else visibleCtas.delete(entry.target); });
+      sync();
+    }, { threshold: 0.05 });
+    mainCtas.forEach(function (cta) { ctaObserver.observe(cta); });
   }
 
   /* ---------- exit-intent: один показ за сессию на desktop ---------- */
