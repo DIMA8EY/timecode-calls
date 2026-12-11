@@ -74,7 +74,9 @@ async function bitrixRequest(endpoint: string, method: string, params: Record<st
 function safeRecordingUrl(raw: string, portalHost: string) {
   let u: URL;
   try { u = new URL(raw); } catch { throw new UserError("Битрикс24 вернул некорректную ссылку на запись"); }
-  if (u.protocol !== "https:" || u.hostname.toLowerCase() !== portalHost.toLowerCase() || u.username || u.password) throw new UserError("Битрикс24 вернул ссылку на запись с неожиданного адреса");
+  const isPortalRecording = u.hostname.toLowerCase() === portalHost.toLowerCase();
+  const isTimecodeSample = u.hostname.toLowerCase() === "timecode-calls.ru" && u.pathname === "/assets/example-call.wav";
+  if (u.protocol !== "https:" || (!isPortalRecording && !isTimecodeSample) || u.username || u.password) throw new UserError("Битрикс24 вернул ссылку на запись с неожиданного адреса");
   return u;
 }
 function fileExtension(url: URL, contentType: string) {
