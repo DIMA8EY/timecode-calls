@@ -415,7 +415,7 @@
     var btn = h("button", { class: "btn ghost", type: "button" }, ["Отправить письмо ещё раз"]);
     btn.addEventListener("click", function () {
       btn.disabled = true;
-      jpost("/api/auth/resend", {}).then(function (d) { msg.textContent = d.mailed ? "Письмо отправлено, проверьте почту (и папку «Спам»)." : "Почтовый сервер не настроен: ссылка выведена в консоль сервера."; })
+      jpost("/api/auth/resend", {}).then(function (d) { msg.textContent = d.verified ? "Эта почта уже подтверждена." : "Почтовый сервер принял письмо к отправке. Проверьте входящие и папку «Спам»."; })
         .catch(function (e) { msg.textContent = e.message; }).then(function () { btn.disabled = false; });
     });
     return h("div", { class: "card p", style: "display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px;border-color:var(--acc)" }, [h("b", {}, ["Подтвердите почту"]), msg, btn]);

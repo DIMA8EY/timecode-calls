@@ -355,12 +355,12 @@ function notifyTelegram(text: string) {
     signal: AbortSignal.timeout(10000),
   }).catch((e) => console.error("tg notify error:", e.message));
 }
-async function sendVerification(req: http.IncomingMessage, user: { id: number; email: string; name: string }) {
+async function sendVerification(req: http.IncomingMessage, user: { id: number; email: string; name: string }): Promise<boolean> {
   const link = (smtpConfigured() ? siteUrl(req) : 'http://' + (req.headers.host || 'localhost')) + '/api/auth/verify?token=' + store.createEmailToken(user.id);
   try {
-    await sendMail(user.email, 'Подтвердите почту в Таймкоде',
+    return await sendMail(user.email, 'Подтвердите почту в Таймкоде',
       `Здравствуйте, ${user.name}!\n\nЧтобы подтвердить почту, откройте ссылку (действует 48 часов):\n${link}\n\nЕсли вы не регистрировались в Таймкоде, просто проигнорируйте письмо.`);
-  } catch (e) { console.error('mail error:', e instanceof Error ? e.message : e); }
+  } catch (e) { console.error('mail error:', e instanceof Error ? e.message : e); return false; }
 }
 function notifyRegistration(company: string, name: string, email: string, role: string) {
   const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
@@ -960,8 +960,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/api/auth/resend") {
       throttle("resend:" + user.id, 3);
       if (store.isEmailVerified(user.id)) return send(res, 200, { ok: true, verified: true });
-      await sendVerification(req, user);
-      return send(res, 200, { ok: true, mailed: smtpConfigured() });
+      const mailed = await sendVerification(req, user);
+      if (!mailed) throw new HttpError(502, "Не удалось отправить письмо с подтверждением. Попробуйте ещё раз позже или напишите в поддержку.");
+      return send(res, 200, { ok: true, mailed: true });
     }
     if (req.method === "GET" && url === "/api/me") {
       const company = (store.db.prepare("SELECT name FROM companies WHERE id = ?").get(user.company_id) as { name: string } | undefined)?.name ?? "";
