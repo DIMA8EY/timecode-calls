@@ -633,10 +633,9 @@ textarea.inp { resize: vertical; font: inherit; }
 .crm-choice-copy .sub2 { font-size:12px; line-height:1.35; }
 .crm-choice-state { flex:none; color:var(--ink3); font-size:11px; }
 .crm-choice[aria-pressed="true"] .crm-choice-state { color:var(--acc); font-weight:600; }
-.crm-mark { width:42px; height:42px; flex:none; display:grid; place-items:center; border-radius:12px; color:#fff; font-weight:800; font-size:14px; letter-spacing:-.04em; }
-.crm-mark-bitrix24 { background:linear-gradient(145deg,#2fc7f7,#1768d2); }
-.crm-mark-amocrm { background:#ef5b3f; font-size:12px; }
-.crm-mark-onecrm { background:#d52b1e; }
+.crm-mark { width:42px; height:42px; flex:none; display:grid; place-items:center; border-radius:12px; background:#fff; border:1px solid var(--line,#e6ddd2); }
+.crm-mark img { display:block; width:100%; height:100%; object-fit:contain; }
+.crm-mark-bitrix24 { width:68px; }
 .crm-panel { display:grid; gap:12px; margin-top:14px; }
 .crm-config { min-width:0; }
 .crm-config[hidden],.crm-panel[hidden] { display:none; }
