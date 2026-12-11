@@ -1968,6 +1968,42 @@
     r.appendChild(box);
     api("/api/integrations").then(function (d) {
       box.innerHTML = "";
+      var crmConnections = (d.crmConnections && d.crmConnections.connections) || {};
+      var bitrix = crmConnections.bitrix24 || { connected: false };
+      var crm = d.crm || { links: [], unknown: [] }, managers = d.managers || [];
+      var crmPanelNodes = {}, crmChoiceNodes = {};
+      var crmPanel = h("div", { class: "crm-panel" });
+      var crmChoiceGrid = h("div", { class: "crm-choice-grid" });
+      var crmChoices = [
+        { id:"bitrix24", mark:"Б24", name:"Битрикс24", desc:"Загрузка записей телефонии", ready:!!bitrix.connected },
+        { id:"amocrm", mark:"amo", name:"amoCRM", desc:"Передача записей через API", ready:(d.keys || []).some(function (k) { return /amocrm/i.test(k.name); }) },
+        { id:"onecrm", mark:"1C", name:"1С:CRM", desc:"Подключение через API", ready:(d.keys || []).some(function (k) { return /1с:crm|1c:crm/i.test(k.name); }) }
+      ];
+      var activeCrm = bitrix.connected ? "bitrix24" : "";
+      function selectCrm(id) {
+        activeCrm = id;
+        crmPanel.hidden = !id;
+        Object.keys(crmChoiceNodes).forEach(function (key) { crmChoiceNodes[key].setAttribute("aria-pressed", String(key === id)); });
+        Object.keys(crmPanelNodes).forEach(function (key) { crmPanelNodes[key].hidden = key !== id; });
+      }
+      crmChoices.forEach(function (choice) {
+        var state = choice.ready ? "Настроено" : "Настроить";
+        var tile = h("button", { class:"crm-choice", type:"button", "aria-pressed":String(activeCrm === choice.id), onclick:function () { selectCrm(choice.id); } }, [
+          h("span", { class:"crm-mark crm-mark-" + choice.id, "aria-hidden":"true" }, [choice.mark]),
+          h("span", { class:"crm-choice-copy" }, [h("b", {}, [choice.name]), h("span", { class:"sub2" }, [choice.desc])]),
+          h("span", { class:"crm-choice-state" }, [state])
+        ]);
+        crmChoiceNodes[choice.id] = tile;
+        crmChoiceGrid.appendChild(tile);
+      });
+      box.appendChild(h("div", { class:"card p crm-integrations" }, [
+        h("b", { style:"font-size:17px" }, ["Подключите CRM"]),
+        h("p", { class:"sub2", style:"margin:5px 0 16px" }, ["Выберите систему — откроются подходящие настройки подключения."]),
+        crmChoiceGrid,
+        crmPanel
+      ]));
+      crmPanel.hidden = !activeCrm;
+      var advancedBody = h("div", { class:"crm-advanced-body" });
 
       /* --- API-ключи --- */
       var keyMsg = h("div", { hidden: true });
@@ -2003,9 +2039,9 @@
           return api("/api/integrations");
         }).then(function (d2) { renderKeys(d2.keys); }).catch(function (e) { keyMsg.hidden = false; keyMsg.className = "err"; keyMsg.textContent = e.message; }).then(function () { addBtn.disabled = false; });
       });
-      box.appendChild(h("div", { class: "card p" }, [
+      advancedBody.appendChild(h("div", { class: "crm-subsection" }, [
         h("b", { style: "font-size:15px" }, ["API-ключи"]),
-        h("p", { class: "sub2", style: "margin:8px 0 12px" }, ["CRM или телефония авторизуется через ключ в заголовке Authorization: Bearer tmk_…. Ключ показывается один раз при создании."]),
+        h("p", { class: "sub2", style: "margin:6px 0 12px" }, ["Ключ даёт телефонии или интегратору доступ к загрузке звонков. Полный ключ показывается только при создании."]),
         keyList,
         h("div", { style: "height:10px" }),
         keyMsg,
@@ -2014,8 +2050,6 @@
       ]));
 
       /* --- Подключение Bitrix24: входящий вебхук + импорт записей --- */
-      var crmConnections = (d.crmConnections && d.crmConnections.connections) || {};
-      var bitrix = crmConnections.bitrix24 || { connected: false };
       var bitrixMsg = h("div", { hidden: true });
       var bitrixWebhook = h("input", { class: "inp", type: "url", placeholder: "https://ваш-портал.bitrix24.ru/rest/ID/КЛЮЧ/", style: "width:100%;margin:8px 0" });
       if (bitrix.connected) bitrixWebhook.placeholder = "Вебхук уже сохранён. Вставьте новый адрес только если нужно заменить подключение.";
@@ -2060,32 +2094,57 @@
         if (!confirm("Отключить Битрикс24? Уже загруженные звонки останутся в Таймкоде.")) return;
         jdel("/api/integrations/bitrix24").then(function () { go("integr"); }).catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; });
       });
-      box.appendChild(h("div", { class: "card p" }, [
-        h("b", { style: "font-size:15px" }, ["Битрикс24 — импорт записей"]),
-        h("p", { class: "sub2", style: "margin:8px 0" }, ["В Битрикс24 создайте входящий вебхук с правом просмотра статистики телефонии и вставьте его адрес. Таймкод заберёт доступные записи, ID звонка и пользователя. Записи без аудио пропускаются; повторная синхронизация не создаёт дубликаты."]),
+      crmPanelNodes.bitrix24 = h("div", { class: "card p crm-config" }, [
+        h("b", { style: "font-size:16px" }, ["Подключение Битрикс24"]),
+        h("p", { class: "sub2", style: "margin:6px 0 12px" }, ["Создайте входящий вебхук в Битрикс24 с правом просмотра статистики телефонии. Таймкод импортирует записи звонков и ID сотрудников; повторная синхронизация не создаёт дубликаты."]),
         bitrixStatus, bitrixMsg, bitrixWebhook,
         h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap" }, [bitrixConnect, bitrixDisconnect, bitrixDays, bitrixSync])
-      ]));
+      ]);
+      crmPanel.appendChild(crmPanelNodes.bitrix24);
+      crmPanelNodes.bitrix24.hidden = activeCrm !== "bitrix24";
 
       /* --- amoCRM: API-передача звонков из подключённой телефонии --- */
-      var amoMsg = h("div", { hidden: true });
-      var amoKeyBtn = h("button", { class: "btn", type: "button" }, ["Создать ключ для amoCRM"]);
-      var amoKeyText = h("div", { class: "sub2", style: "margin-top:8px;word-break:break-all" });
-      amoKeyBtn.addEventListener("click", function () {
-        amoKeyBtn.disabled = true;
-        jpost("/api/integrations/keys", { name: "amoCRM · телефония" }).then(function (r2) {
-          amoMsg.hidden = false; amoMsg.className = "ok-msg"; amoMsg.textContent = "Ключ создан. Скопируйте его сейчас — повторно показать ключ нельзя.";
-          amoKeyText.textContent = "Authorization: Bearer " + r2.key + " · URL загрузки: " + d.base + "/api/v1/calls · X-CRM-Source: amocrm · X-CRM-Manager-Id: ID сотрудника amoCRM · X-CRM-Call-Id: уникальный ID звонка";
-        }).catch(function (e) { amoMsg.hidden = false; amoMsg.className = "err"; amoMsg.textContent = e.message; }).then(function () { amoKeyBtn.disabled = false; });
-      });
-      box.appendChild(h("div", { class: "card p" }, [
-        h("b", { style: "font-size:15px" }, ["amoCRM — передача звонков из телефонии"]),
-        h("p", { class: "sub2", style: "margin:8px 0" }, ["amoCRM не отдаёт аудиозаписи всех подключённых АТС одним универсальным API. Поэтому звонок и готовый аудиофайл должна отправлять подключённая телефония или её коннектор. Создайте ключ и передайте его интегратору; неизвестный ID сотрудника можно связать с менеджером ниже. В Таймкод загружается файл, не временная ссылка."]),
-        amoMsg, amoKeyBtn, amoKeyText
-      ]));
+      function apiKeyPanel(title, crmName, source, copy) {
+        var msg = h("div", { hidden:true });
+        var keyResult = h("div", { class:"crm-key-result", hidden:true });
+        var keyCode = h("code", { class:"mono" });
+        var copyBtn = h("button", { class:"btn ghost sm", type:"button" }, ["Скопировать ключ"]);
+        copyBtn.addEventListener("click", function () {
+          var value = keyCode.textContent || "";
+          if (!value || !navigator.clipboard) { msg.hidden = false; msg.className = "err"; msg.textContent = "Не удалось скопировать автоматически. Выделите ключ и скопируйте вручную."; return; }
+          navigator.clipboard.writeText(value).then(function () { msg.hidden = false; msg.className = "ok-msg"; msg.textContent = "Ключ скопирован."; }).catch(function () { msg.hidden = false; msg.className = "err"; msg.textContent = "Не удалось скопировать ключ. Выделите его и скопируйте вручную."; });
+        });
+        keyResult.appendChild(h("div", { class:"crm-key-value" }, [keyCode, copyBtn]));
+        var createBtn = h("button", { class:"btn", type:"button" }, ["Создать API-ключ"]);
+        createBtn.addEventListener("click", function () {
+          createBtn.disabled = true; msg.hidden = true;
+          jpost("/api/integrations/keys", { name: crmName + " · телефония" }).then(function (result) {
+            keyCode.textContent = result.key;
+            keyResult.hidden = false;
+            msg.hidden = false; msg.className = "ok-msg"; msg.textContent = "Ключ создан. Скопируйте его сейчас — повторно показать ключ нельзя.";
+          }).catch(function (e) { msg.hidden = false; msg.className = "err"; msg.textContent = e.message; }).then(function () { createBtn.disabled = false; });
+        });
+        return h("div", { class:"card p crm-config" }, [
+          h("b", { style:"font-size:16px" }, [title]),
+          h("p", { class:"sub2", style:"margin:6px 0 12px" }, [copy]),
+          msg, createBtn, keyResult,
+          h("div", { class:"crm-endpoint" }, [h("span", { class:"sub2" }, ["URL загрузки"]), h("code", { class:"mono" }, [d.base + "/api/v1/calls"])]),
+          h("div", { class:"crm-api-fields" }, [
+            h("div", {}, [h("span", { class:"sub2" }, ["Авторизация"]), h("code", { class:"mono" }, ["Authorization: Bearer <API-ключ>"])]),
+            h("div", {}, [h("span", { class:"sub2" }, ["Источник CRM"]), h("code", { class:"mono" }, ["X-CRM-Source: " + source])]),
+            h("div", {}, [h("span", { class:"sub2" }, ["Идентификаторы"]), h("code", { class:"mono" }, ["X-CRM-Manager-Id · X-CRM-Call-Id"])]),
+          ]),
+          h("p", { class:"sub2", style:"margin:8px 0 0" }, ["Загружайте готовый аудиофайл и передавайте ID сотрудника и уникальный ID звонка. Неизвестные ID можно связать с менеджером в дополнительных настройках."])
+        ]);
+      }
+      crmPanelNodes.amocrm = apiKeyPanel("Подключение amoCRM", "amoCRM", "amocrm", "Передавайте звонки из телефонии или коннектора в Таймкод. Универсального доступа к записям всех телефоний через amoCRM нет; подключение источника аудио может потребовать настройки интегратора.");
+      crmPanel.appendChild(crmPanelNodes.amocrm);
+      crmPanelNodes.amocrm.hidden = activeCrm !== "amocrm";
+      crmPanelNodes.onecrm = apiKeyPanel("Подключение 1С:CRM", "1С:CRM", "1c_crm", "Готового встроенного коннектора 1С:CRM пока нет. Создайте API-ключ и передайте его разработчику или интегратору, который настроит отправку записей в Таймкод.");
+      crmPanel.appendChild(crmPanelNodes.onecrm);
+      crmPanelNodes.onecrm.hidden = activeCrm !== "onecrm";
 
       /* --- Сотрудники CRM --- */
-      var crm = d.crm || { links: [], unknown: [] }, managers = d.managers || [];
       var crmMsg = h("div", { hidden: true });
       function crmSelect() { return h("select", { class: "inp", style: "min-width:180px" }, [h("option", { value: "" }, ["Выберите менеджера"])].concat(managers.map(function (u) { return h("option", { value: String(u.id) }, [u.name]); }))); }
       function saveCrm(source, employeeId, sel, button) {
@@ -2100,7 +2159,7 @@
       var sourceI = h("input", { class: "inp", placeholder: "CRM, например amocrm", style: "max-width:190px" });
       var employeeI = h("input", { class: "inp", placeholder: "ID сотрудника в CRM", style: "max-width:220px" });
       var manualSel = crmSelect(), manualBtn = h("button", { class: "btn sm", type: "button", onclick: function () { saveCrm(sourceI.value, employeeI.value, manualSel, manualBtn); } }, ["Добавить связь"]);
-      box.appendChild(h("div", { class: "card p" }, [
+      advancedBody.appendChild(h("div", { class: "crm-subsection" }, [
         h("b", { style: "font-size:15px" }, ["Сотрудники CRM"]),
         h("p", { class: "sub2", style: "margin:8px 0" }, ["Свяжите ID сотрудника из CRM с менеджером Таймкода один раз. Новые записи будут назначаться автоматически; уже загруженные без менеджера тоже обновятся."]),
         crmMsg,
@@ -2141,7 +2200,7 @@
         whTest.disabled = true;
         jpost("/api/integrations/webhook/test", {}).then(function (r2) { whMsg.hidden = false; whMsg.className = "ok-msg"; whMsg.textContent = "Ответ вебхука: " + r2.status; }).catch(function (e) { whMsg.hidden = false; whMsg.className = "err"; whMsg.textContent = e.message; }).then(function () { whTest.disabled = false; });
       });
-      box.appendChild(h("div", { class: "card p" }, [
+      advancedBody.appendChild(h("div", { class: "crm-subsection" }, [
         h("b", { style: "font-size:15px" }, ["Вебхук (Таймкод → CRM)"]),
         h("p", { class: "sub2", style: "margin:8px 0 12px" }, ["Таймкод пришлёт POST с разбором звонка в формате JSON, подписанный HMAC-SHA256. Событие call.done — звонок разобран, call.error — ошибка."]),
         whMsg,
@@ -2156,7 +2215,7 @@
       var sup = (info && info.support) || {};
       if (sup.telegram) noDevItems.push(h("a", { class: "btn sm", href: "https://t.me/" + String(sup.telegram).replace(/^@/, ""), target: "_blank", rel: "noopener" }, ["Написать в Telegram"]));
       if (sup.email) noDevItems.push(h("a", { class: "btn ghost sm", href: "mailto:" + sup.email }, ["Написать на email"]));
-      box.appendChild(h("div", { class: "card p" }, [
+      advancedBody.appendChild(h("div", { class: "crm-subsection" }, [
         h("b", { style: "font-size:15px" }, ["Нет своего разработчика?"]),
         h("p", { class: "sub2", style: "margin:8px 0 12px" }, [
           "Код, который передаёт звонки из вашей CRM или АТС в Таймкод, — это обычно 15–20 строк (пример для amoCRM есть в документации), но формат вебхука у каждой CRM/АТС свой, поэтому написать его нужно один раз под вашу систему. Напишите нам — подключим бесплатно как часть внедрения."
@@ -2172,6 +2231,14 @@
           "."
         ])
       ]));
+      var advancedDetails = h("details", { class: "card p crm-advanced" }, [
+        h("summary", {}, ["Дополнительные настройки"]),
+        h("p", { class: "sub2 crm-advanced-hint" }, ["Общие API-ключи, привязка сотрудников и отправка результатов из Таймкода в вашу CRM."]),
+        advancedBody
+      ]);
+      if ((crm.unknown || []).length) advancedDetails.open = true;
+      box.appendChild(advancedDetails);
+      if (activeCrm) selectCrm(activeCrm);
     }).catch(function (e) { box.innerHTML = ""; box.appendChild(h("p", { class: "err" }, [e.message])); });
   }
 
