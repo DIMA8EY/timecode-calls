@@ -485,8 +485,9 @@
   }
   function crmLogo(id) {
     var logos = { bitrix24: "bitrix24.svg", amocrm: "amocrm.svg", onecrm: "1c-crm.png" };
-    var span = h("span", { class:"crm-mark crm-mark-" + id, "aria-hidden":"true" });
-    if (logos[id]) span.appendChild(h("img", { src:"/assets/crm/" + logos[id], alt:"", loading:"lazy", decoding:"async" }));
+    var width = id === "bitrix24" ? 68 : 42;
+    var span = h("span", { class:"crm-mark crm-mark-" + id, "aria-hidden":"true", style:"box-sizing:border-box;display:grid;place-items:center;flex:none;width:" + width + "px;height:42px;overflow:hidden;border:1px solid var(--line,#e6ddd2);border-radius:12px;background:#fff" });
+    if (logos[id]) span.appendChild(h("img", { src:"/assets/crm/" + logos[id], alt:"", loading:"lazy", decoding:"async", style:"display:block;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain" }));
     return span;
   }
   function firstName(name) {
