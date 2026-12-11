@@ -1974,6 +1974,29 @@
     var box = $("#auth"); box.hidden = false; box.innerHTML = "";
     var err = h("div", { class: "err", hidden: true });
     var email = h("input", { class: "inp", name: "email", "aria-label": "Почта", type: "email", placeholder: "Почта", autocomplete: "username" });
+    var go2 = h("button", { class: "btn", type: "button" }, ["Отправить ссылку для сброса"]);
+    go2.addEventListener("click", function () {
+      err.hidden = true;
+      if (!email.value.trim()) { err.hidden = false; err.textContent = "Введите почту от аккаунта"; email.focus(); return; }
+      go2.disabled = true;
+      jpost("/api/auth/password-reset/request", { email: email.value })
+        .then(function (d) { err.hidden = false; err.className = "ok-msg"; err.textContent = d.message; go2.remove(); })
+        .catch(function (e) { err.hidden = false; err.textContent = e.message; go2.disabled = false; });
+    });
+    box.appendChild(h("div", { class: "auth-box" }, [
+      h("div", { class: "brand" }, [h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M3 12h3"/><path pathLength="1" d="M6 12 8.5 5"/><path pathLength="1" d="M8.5 5 12.5 19"/><path pathLength="1" d="M12.5 19 15 10"/><path pathLength="1" d="M15 10l1.8 4"/><path pathLength="1" d="M16.8 14H21"/></svg>' }), h("span", {}, [h("b", {}, ["Таймкод"])])]),
+      h("h1", {}, ["Восстановление доступа"]),
+      h("p", { class: "sub" }, ["Укажите почту аккаунта. Мы отправим одноразовую ссылку, чтобы задать новый пароль. Она действует 30 минут."]),
+      err, h("div", { class: "fields" }, [email]), go2,
+      h("div", { class: "switch" }, [h("button", { type: "button", onclick: showRecoveryCode }, ["У меня есть код восстановления"])]),
+      h("div", { class: "switch" }, [h("button", { type: "button", onclick: function () { showAuth("login"); } }, ["← Назад ко входу"])])
+    ]));
+    email.focus();
+  }
+  function showRecoveryCode() {
+    var box = $("#auth"); box.hidden = false; box.innerHTML = "";
+    var err = h("div", { class: "err", hidden: true });
+    var email = h("input", { class: "inp", name: "email", "aria-label": "Почта", type: "email", placeholder: "Почта", autocomplete: "username" });
     var code = h("input", { class: "inp", name: "recovery-code", "aria-label": "Код восстановления", placeholder: "Код восстановления", autocomplete: "off" });
     var pass = h("input", { class: "inp", name: "new-password", "aria-label": "Новый пароль", type: "password", placeholder: "Новый пароль, не короче 8 символов", autocomplete: "new-password" });
     var go2 = h("button", { class: "btn", type: "button" }, ["Сменить пароль"]);
@@ -1986,8 +2009,9 @@
     box.appendChild(h("div", { class: "auth-box" }, [
       h("div", { class: "brand" }, [h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M3 12h3"/><path pathLength="1" d="M6 12 8.5 5"/><path pathLength="1" d="M8.5 5 12.5 19"/><path pathLength="1" d="M12.5 19 15 10"/><path pathLength="1" d="M15 10l1.8 4"/><path pathLength="1" d="M16.8 14H21"/></svg>' }), h("span", {}, [h("b", {}, ["Таймкод"])])]),
       h("h1", {}, ["Восстановление доступа"]),
-      h("p", { class: "sub" }, ["Введите почту, код восстановления из «Настроек» и новый пароль. Кода нет? Тогда вернуть доступ может только поддержка."]),
+      h("p", { class: "sub" }, ["Введите почту, сохранённый код восстановления и новый пароль."]),
       err, h("div", { class: "fields" }, [email, code, pass]), go2,
+      h("div", { class: "switch" }, [h("button", { type: "button", onclick: showRecover }, ["← Восстановить по ссылке на почту"])]),
       h("div", { class: "switch" }, [h("button", { type: "button", onclick: function () { showAuth("login"); } }, ["← Назад ко входу"])])
     ]));
     email.focus();

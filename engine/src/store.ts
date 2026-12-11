@@ -203,6 +203,7 @@ export function acceptDataBasisAcknowledgement(user: User, version: string): boo
 /* ---------- подтверждение почты ---------- */
 try { db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1'); } catch { /* колонка уже есть: прежние пользователи считаются подтверждёнными */ }
 db.exec('CREATE TABLE IF NOT EXISTS email_tokens (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL)');
+db.exec('CREATE TABLE IF NOT EXISTS password_reset_tokens (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL)');
 db.exec(`CREATE TABLE IF NOT EXISTS problems (
  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id), code TEXT NOT NULL,
  status TEXT NOT NULL DEFAULT 'new', assigned_rop_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -239,6 +240,43 @@ export function confirmEmail(token: string): boolean {
   db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(row.user_id);
   db.prepare('DELETE FROM email_tokens WHERE user_id = ?').run(row.user_id);
   return true;
+}
+
+export const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
+export function createPasswordResetToken(email: string): { token: string; user: { email: string; name: string } } | null {
+  const em = email.trim().toLowerCase();
+  const row = db.prepare("SELECT id,email,name FROM users WHERE lower(email)=? AND active=1").get(em) as
+    { id: number; email: string; name: string } | undefined;
+  if (!row) return null;
+  const token = crypto.randomBytes(32).toString("hex");
+  db.prepare("DELETE FROM password_reset_tokens WHERE user_id=? OR expires<?").run(row.id, now());
+  db.prepare("INSERT INTO password_reset_tokens(token_hash,user_id,expires) VALUES(?,?,?)").run(sha(token), row.id, now() + PASSWORD_RESET_TTL_MS);
+  return { token, user: { email: row.email, name: row.name } };
+}
+export function cancelPasswordResetToken(token: string) {
+  db.prepare("DELETE FROM password_reset_tokens WHERE token_hash=?").run(sha(token));
+}
+export async function consumePasswordResetToken(token: string, next: string): Promise<boolean> {
+  if (next.length < 8) throw new UserError("Новый пароль короче 8 символов");
+  if (next.length > 200) throw new UserError("Новый пароль слишком длинный");
+  if (!/^[a-f0-9]{64}$/.test(token)) return false;
+  const passHash = await hashPassword(next);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db.prepare(`SELECT t.user_id,u.active FROM password_reset_tokens t
+      JOIN users u ON u.id=t.user_id JOIN companies c ON c.id=u.company_id
+      WHERE t.token_hash=? AND t.expires>=?`).get(sha(token), now()) as { user_id: number; active: number } | undefined;
+    if (!row || row.active === 0) {
+      db.prepare("DELETE FROM password_reset_tokens WHERE token_hash=?").run(sha(token));
+      db.exec("COMMIT");
+      return false;
+    }
+    db.prepare("UPDATE users SET pass_hash=?,recovery_hash=NULL WHERE id=?").run(passHash, row.user_id);
+    db.prepare("DELETE FROM password_reset_tokens WHERE user_id=?").run(row.user_id);
+    db.prepare("DELETE FROM sessions WHERE user_id=?").run(row.user_id);
+    db.exec("COMMIT");
+    return true;
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
 }
 
 /** Одноразовая ссылка для первого входа созданного сотрудника. */

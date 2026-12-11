@@ -693,6 +693,43 @@ const server = http.createServer(async (req, res) => {
       if (!u) throw new HttpError(401, "Неверная почта или пароль");
       return send(res, 200, { user: u }, { "Set-Cookie": sessionCookie(store.startSession(u.id)) });
     }
+    if (req.method === "POST" && url === "/api/auth/password-reset/request") {
+      throttle("password-reset:" + ip, 5);
+      if (!smtpConfigured()) throw new HttpError(503, "Отправка писем временно недоступна. Попробуйте позже.");
+      const b = await json<{ email?: unknown }>(req);
+      const email = String(b.email || "").trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "Введите корректный адрес почты");
+      const reset = store.createPasswordResetToken(email);
+      if (reset) {
+        const link = `${siteUrl(req)}/api/auth/password-reset?token=${encodeURIComponent(reset.token)}`;
+        try {
+          const mailed = await sendMail(reset.user.email, "Сброс пароля в Таймкоде",
+            `Здравствуйте, ${reset.user.name}!\n\nЧтобы задать новый пароль, откройте ссылку (действует 30 минут и используется один раз):\n${link}\n\nЕсли вы не запрашивали сброс пароля, просто проигнорируйте это письмо.`);
+          if (!mailed) throw new Error("SMTP не принял письмо");
+        } catch (e) {
+          store.cancelPasswordResetToken(reset.token);
+          console.error("password reset email error:", e instanceof Error ? e.message : e);
+          throw new HttpError(503, "Не удалось отправить письмо. Попробуйте позже.");
+        }
+      }
+      return send(res, 200, { ok: true, message: "Если аккаунт с этой почтой существует, мы отправили ссылку для смены пароля. Проверьте входящие и папку «Спам»." });
+    }
+    if (req.method === "GET" && url === "/api/auth/password-reset") {
+      const token = new URL(req.url || "", "http://x").searchParams.get("token") || "";
+      if (!/^[a-f0-9]{64}$/.test(token)) throw new HttpError(400, "Ссылка недействительна или устарела");
+      const page = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Сменить пароль — Таймкод</title><body style="font:16px system-ui;max-width:520px;margin:9vh auto;padding:20px;color:#201b18;background:#f6f2ed"><main style="background:#fffdfa;border:1px solid #e6ddd2;border-radius:20px;padding:28px"><p style="color:#c83c0b;font-size:12px;font-weight:700;letter-spacing:.14em">ТАЙМКОД · ВОССТАНОВЛЕНИЕ ДОСТУПА</p><h1>Задайте новый пароль</h1><p>Ссылка действует 30 минут и используется один раз.</p><form id="form"><label for="password">Новый пароль</label><input id="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required style="box-sizing:border-box;width:100%;margin:8px 0 16px;padding:13px;border:1px solid #ded5cb;border-radius:10px;font:inherit"><label for="confirm">Повторите пароль</label><input id="confirm" type="password" autocomplete="new-password" minlength="8" maxlength="200" required style="box-sizing:border-box;width:100%;margin:8px 0 16px;padding:13px;border:1px solid #ded5cb;border-radius:10px;font:inherit"><button id="submit" style="width:100%;padding:14px;border:0;border-radius:11px;background:#c83c0b;color:white;font:inherit;font-weight:700;cursor:pointer">Сменить пароль</button></form><p id="status" role="status" aria-live="polite"></p></main><script>document.getElementById('form').onsubmit=async function(e){e.preventDefault();const p=document.getElementById('password').value,c=document.getElementById('confirm').value,b=document.getElementById('submit'),s=document.getElementById('status');if(p!==c){s.textContent='Пароли не совпадают.';return}b.disabled=true;try{const r=await fetch('/api/auth/password-reset/confirm',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'moment'},body:JSON.stringify({token:'${token}',password:p})});const d=await r.json();if(!r.ok)throw Error(d.error||'Ссылка недействительна или устарела');s.textContent='Пароль изменён. Теперь войдите в кабинет с новым паролем.';document.getElementById('form').remove()}catch(error){s.textContent=error.message;b.disabled=false}}</script></body></html>`;
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" });
+      return void res.end(page);
+    }
+    if (req.method === "POST" && url === "/api/auth/password-reset/confirm") {
+      throttle("password-reset-confirm:" + ip, 10);
+      const b = await json<{ token?: unknown; password?: unknown }>(req);
+      let ok = false;
+      try { ok = await store.consumePasswordResetToken(String(b.token || ""), String(b.password || "")); }
+      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось сменить пароль")); }
+      if (!ok) throw new HttpError(400, "Ссылка недействительна, истекла или уже использована. Запросите новую.");
+      return send(res, 200, { ok: true });
+    }
     if (req.method === "POST" && url === "/api/auth/recover") {
       throttle("recover:" + ip, 8);
       const b = await json<{ email: string; code: string; password: string }>(req);
