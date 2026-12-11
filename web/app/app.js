@@ -353,12 +353,12 @@
     if (!info || !info.plan || me.role === "mgr") return;
     var p = info.plan;
     var expired = !!(p.until && p.until <= Date.now());
-    var usedPct = p.limit > 0 ? Math.max(0, Math.min(100, p.used / p.limit * 100)) : 0;
+    var leftPct = p.limit > 0 ? Math.max(0, Math.min(100, p.left / p.limit * 100)) : 0;
     var low = p.left <= p.limit * 0.1;
     var card = h("div", { class: "quota-card" + (low ? " low" : "") }, [
       h("b", {}, [expired ? "Тариф закончился" : (p.trial ? "Пробный период" : "Тариф «" + p.name + "»")]),
       !p.trial && p.until ? h("span", { class: "quota-date" }, ["до " + new Date(p.until).toLocaleDateString("ru-RU", { day: "numeric", month: "long" })]) : null,
-      h("div", { class: "quota-track" }, [h("i", { style: "width:" + usedPct + "%" })]),
+      h("div", { class: "quota-track", role: "meter", "aria-label": p.trial ? "Остаток пробных минут" : "Остаток минут тарифа", "aria-valuemin": "0", "aria-valuemax": String(p.limit), "aria-valuenow": String(p.left), "aria-valuetext": p.left + " из " + p.limit + " минут" }, [h("i", { style: "width:" + leftPct + "%" })]),
       h("span", { class: "quota-caption" }, ["Осталось " + p.left + " из " + p.limit + " минут"]),
       p.trial ? h("span", { class: "quota-caption" }, ["Звонки и тренажёр расходуют общий лимит минут"]) : null,
       low && !expired ? h("span", { class: "quota-warning" }, ["Осталось не более 10% минут"]) : null,

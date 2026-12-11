@@ -125,7 +125,7 @@ nav { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 }
 @media (max-width: 900px) { .nv { width: auto; } }
 .nv[aria-current="true"] { background: var(--nav-act); color: var(--nav-ink); font-weight: 600; }
-.nv svg { width: 16px; height: 16px; flex: none; opacity: .9; color: var(--nav-ink2); transition: color .18s ease; }
+.nv svg { width: 16px; height: 16px; flex: none; opacity: .95; color: var(--acc); transition: color .18s ease; }
 .nv:focus-visible svg,.nv[aria-current="true"] svg { color: var(--acc); }
 @media (hover: hover) {
   .nv:hover { color: var(--nav-ink); }
@@ -608,8 +608,8 @@ textarea.inp { resize: vertical; font: inherit; }
   .quota-card { width: 100%; margin-top: 12px; }
 }
 .quota-date,.quota-caption { color: var(--nav-ink2); }
-.quota-track { height: 5px; border-radius: 8px; overflow: hidden; background: var(--nav-line); }
-.quota-track i { display: block; height: 100%; background: var(--acc); }
+.quota-track { height: 7px; border-radius: 8px; overflow: hidden; background: color-mix(in srgb,var(--acc) 14%,var(--nav-line)); }
+.quota-track i { display: block; height: 100%; border-radius: inherit; background: var(--acc); transition: width .25s ease; }
 .quota-warning { color: var(--acc); }
 .quota-manage { padding: 5px 0 0; border: 0; border-top: 1px solid var(--nav-line); background: transparent; color: var(--nav-ink); text-align: left; font: inherit; cursor: pointer; }
 .criterion { display:inline-block; margin:1px 2px; padding:2px 4px; border-radius:4px; font:11px var(--m); }
