@@ -120,17 +120,17 @@ nav { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .nv {
   display: flex; align-items: center; gap: 10px; background: none; border: 0; color: var(--nav-ink2);
   padding: 9px 10px; border-radius: 8px; text-align: left; font-size: 14px; white-space: nowrap; width: 100%;
-  transition: background-color .3s ease, color .3s ease;
+  transition: color .18s ease;
+  -webkit-tap-highlight-color: transparent;
 }
 @media (max-width: 900px) { .nv { width: auto; } }
-.nv:hover { color: var(--nav-ink); background: var(--nav-line); }
 .nv[aria-current="true"] { background: var(--nav-act); color: var(--nav-ink); font-weight: 600; }
-.nv svg { width: 16px; height: 16px; flex: none; opacity: .9; color: var(--nav-ink2); transition: color .3s ease,filter .3s ease,transform .3s ease; }
-.nv svg path { stroke-dasharray: 1; stroke-dashoffset: 0; }
-.nv:hover svg,.nv:focus-visible svg,.nv[aria-current="true"] svg { color: var(--acc); }
-.nv:hover svg { transform: scale(1.08); filter: drop-shadow(0 0 4px color-mix(in srgb,var(--acc) 55%,transparent)); }
-.nv:hover svg path,.nv:focus-visible svg path,.nv[aria-current="true"] svg path { animation: nav-icon-draw .9s cubic-bezier(.2,.8,.2,1) both; }
-@keyframes nav-icon-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.nv svg { width: 16px; height: 16px; flex: none; opacity: .9; color: var(--nav-ink2); transition: color .18s ease; }
+.nv:focus-visible svg,.nv[aria-current="true"] svg { color: var(--acc); }
+@media (hover: hover) {
+  .nv:hover { color: var(--nav-ink); }
+  .nv:hover svg { color: var(--acc); }
+}
 .nv .cnt { margin-left: auto; font-family: var(--m); font-size: 11px; background: var(--nav-line); padding: 2px 6px; border-radius: 5px; }
 .acct { margin-top: auto; border-top: 1px solid var(--nav-line); padding-top: 12px; font-size: 12.5px; color: var(--nav-ink2); }
 /* На телефоне блок аккаунта остаётся одной строкой: имя, роль и кнопка «Выйти». */
