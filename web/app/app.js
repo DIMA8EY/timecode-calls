@@ -900,15 +900,23 @@
 
   /* ===================== разбор звонка ===================== */
   var VD = { ok: ["ok", "+"], warn: ["wn", "~"], bad: ["bd", "−"], na: ["na", "·"] };
-  function findingsList(findings) {
+  function introExample(managerName) {
+    var companyName = String(info && info.company || "").trim() || "название компании";
+    var managerFirstName = firstName(managerName || "") || "имя менеджера";
+    return "Здравствуйте! " + companyName + ", меня зовут " + managerFirstName + ". Удобно сейчас говорить?";
+  }
+  function findingsList(findings, managerName) {
     return h("div", { class: "rub" }, findings.map(function (f) {
+      var better = managerName !== undefined && f.code === "A1" && (f.verdict === "bad" || f.verdict === "warn")
+        ? introExample(managerName)
+        : f.better;
       return h("div", { class: "find" }, [
         h("span", { class: "st " + VD[f.verdict][0] }, [VD[f.verdict][1]]),
         h("div", {}, [
           h("b", {}, [f.code + " · " + (f.title || ruTitle(f.code))]),
           f.quote ? h("div", { class: "sub2", style: "font-style:italic" }, ["«" + f.quote + "»" + (f.at != null ? " · " + mmss(f.at) : "")]) : null,
           h("div", { class: "sub2" }, [f.demoted ? f.demoted : f.why]),
-          f.better ? h("div", { class: "better" }, [h("span", { class: "bl" }, ["Как надо было"]), "«" + f.better + "»"]) : null
+          better ? h("div", { class: "better" }, [h("span", { class: "bl" }, ["Как надо было"]), "«" + better + "»"]) : null
         ])
       ]);
     }));
@@ -1031,7 +1039,7 @@
         h("b", {}, ["Запись звонка"]),
         h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Аудиофайл сейчас недоступен. Расшифровка и оценка сохранены. Если исходный файл остался у вас, обратитесь в поддержку."])
       ]));
-      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Проверка по оценочной карте"])]), findingsList(c.findings)]));
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Проверка по оценочной карте"])]), findingsList(c.findings, c.manager_id ? c.manager_name : "")]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), h("span", { class: "hint" }, ["отметка в конце: следующий шаг не подтверждён; это сигнал риска"])]), transcriptBox(c.transcript, c.loss_at)]));
     }).catch(function (e) { fail(box, e); });
   }
