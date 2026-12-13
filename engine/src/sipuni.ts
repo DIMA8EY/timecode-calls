@@ -37,16 +37,7 @@ function unseal(value: string): Credentials {
   } catch { throw new UserError("Не удалось прочитать настройки SIPuni. Подключите интеграцию заново."); }
 }
 
-export function pilotCompanyId() {
-  const id = Number(process.env.SIPUNI_PILOT_COMPANY_ID || 0);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
-}
-export function isPilotCompany(companyId: number) { return pilotCompanyId() === companyId; }
-function assertPilot(companyId: number) {
-  if (!isPilotCompany(companyId)) throw new UserError("SIPuni сейчас доступен только в пилотном кабинете.");
-}
 function connection(companyId: number) {
-  assertPilot(companyId);
   return store.db.prepare("SELECT company_id,config,status FROM sipuni_connections WHERE company_id=?")
     .get(companyId) as Connection | undefined;
 }
@@ -83,7 +74,6 @@ async function postCsv(path: string, params: Record<string, string>, fieldsInSig
 
 export async function testCredentials(user: User, userNumber: string, secret: string) {
   if (user.role === "mgr") throw new UserError("Подключение настраивает владелец или РОП");
-  assertPilot(user.company_id);
   const account = userNumber.trim(), key = secret.trim();
   if (!/^\d{3,32}$/.test(account)) throw new UserError("Введите номер SIPuni из кабинета интеграции API");
   if (key.length < 8 || key.length > 512 || /[\r\n]/.test(key)) throw new UserError("Проверьте секретный ключ SIPuni");
@@ -98,7 +88,6 @@ export async function testCredentials(user: User, userNumber: string, secret: st
 
 export function disconnect(user: User) {
   if (user.role === "mgr") throw new UserError("Отключить интеграцию может владелец или РОП");
-  assertPilot(user.company_id);
   store.db.prepare("DELETE FROM sipuni_connections WHERE company_id=?").run(user.company_id);
 }
 
@@ -184,7 +173,6 @@ function safeFilename(value: string) {
 export async function syncRecent(companyId: number, actor: User, maxNew: number, importer: Importer, onProgress: (progress: SyncProgress) => void) {
   const c = connection(companyId);
   if (!c || c.status !== "connected") throw new UserError("Сначала подключите SIPuni");
-  if (!isPilotCompany(companyId)) throw new UserError("SIPuni сейчас доступен только в пилотном кабинете.");
   const verifiedActor = syncActor(companyId);
   if (!verifiedActor) throw new UserError("Проверьте подтверждение почты, доступ компании и правовые основания записи в кабинете.");
   const credentials = unseal(c.config), limit = Math.max(1, Math.min(20, Math.trunc(maxNew) * 2));

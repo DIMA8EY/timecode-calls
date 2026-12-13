@@ -463,9 +463,8 @@
   }
   function crmLogo(id) {
     var logos = { bitrix24: "bitrix24.svg", amocrm: "amocrm.svg", onecrm: "1c-crm.png" };
-    var width = id === "bitrix24" ? 68 : 54;
-    var span = h("span", { class:"crm-mark crm-mark-" + id, "aria-hidden":"true", style:"box-sizing:border-box;display:grid;place-items:center;flex:none;width:" + width + "px;height:42px;overflow:hidden;border:1px solid var(--line,#e6ddd2);border-radius:12px;background:#fff" });
-    if (logos[id]) span.appendChild(h("img", { src:"/assets/crm/" + logos[id], alt:"", loading:"lazy", decoding:"async", style:"display:block;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain" }));
+    var span = h("span", { class:"crm-mark crm-mark-" + id, "aria-hidden":"true" });
+    if (logos[id]) span.appendChild(h("img", { src:"/assets/crm/" + logos[id], alt:"", loading:"lazy", decoding:"async" }));
     else if (id === "mango") span.appendChild(h("span", { style:"font:800 9px/1.05 Arial,sans-serif;letter-spacing:.02em;text-align:center;color:#ef5423" }, ["MANGO", h("br", {}), h("span", { style:"font-size:7px;letter-spacing:.11em" }, ["OFFICE"])]));
     else if (id === "sipuni") span.appendChild(h("span", { style:"font:800 12px/1 Arial,sans-serif;letter-spacing:.02em;color:#e54b3c" }, ["sipuni"]));
     return span;
@@ -2016,7 +2015,7 @@
         { id:"amocrm", mark:"amo", name:"amoCRM", desc:"Передача записей через API", ready:(d.keys || []).some(function (k) { return /amocrm/i.test(k.name); }) },
         { id:"onecrm", mark:"1C", name:"1С:CRM", desc:"Подключение через API", ready:(d.keys || []).some(function (k) { return /1с:crm|1c:crm/i.test(k.name); }) }
       ];
-      if (d.sipuniPilotEnabled) crmChoices.splice(2, 0, { id:"sipuni", mark:"S", name:"SIPuni", desc:"Пилот · API записей телефонии", ready:!!sipuni.connected });
+      crmChoices.splice(2, 0, { id:"sipuni", mark:"S", name:"SIPuni", desc:"IP-телефония · импорт записей через API", ready:!!sipuni.connected });
       var activeCrm = bitrix.connected ? "bitrix24" : mango.connected ? "mango" : sipuni.connected ? "sipuni" : "";
       function selectCrm(id) {
         activeCrm = id;
@@ -2196,8 +2195,8 @@
       crmPanel.appendChild(crmPanelNodes.mango);
       crmPanelNodes.mango.hidden=activeCrm!=="mango";
 
-      /* --- SIPuni: ограниченный пилот на одном кабинете --- */
-      if (d.sipuniPilotEnabled) {
+      /* --- SIPuni: подключается отдельно для каждой компании --- */
+      {
         var sipuniMsg=h("div",{hidden:true});
         var sipuniStatus=h("p",{class:"sub2",style:"margin:8px 0"},[sipuni.connected?"Подключено · API статистики проверен" : "Не подключено"]);
         var sipuniUser=h("input",{class:"inp",type:"text",inputmode:"numeric",autocomplete:"off",placeholder:"Номер SIPuni",style:"min-width:180px;flex:1"});
@@ -2239,8 +2238,8 @@
           jdel("/api/integrations/sipuni").then(function(){go("integr");}).catch(function(e){sipuniMsg.hidden=false;sipuniMsg.className="err";sipuniMsg.textContent=e.message;});
         });
         crmPanelNodes.sipuni=h("div",{class:"card p crm-config"},[
-          h("b",{style:"font-size:16px"},["Пилотное подключение SIPuni · "+(info.company||"эта компания")]),
-          h("p",{class:"sub2",style:"margin:6px 0 12px"},["Проверяем API статистики и вручную импортируем последние записи. Автоматическую загрузку включим после проверки CSV, аудио и соответствия сотрудников."]),
+          h("b",{style:"font-size:16px"},["Подключение SIPuni · "+(info.company||"эта компания")]),
+          h("p",{class:"sub2",style:"margin:6px 0 12px"},["Подключение настраивается отдельно для каждой компании. Проверяйте и импортируйте последние записи вручную после подключения API статистики."]),
           sipuniStatus,sipuniMsg,
           h("ol",{class:"sub2",style:"padding-left:22px"},[
             h("li",{},["В SIPuni включите «Интеграции → Интеграция по API → Статистика»."]),
@@ -2252,7 +2251,7 @@
             h("p",{class:"sub2"},[sipuni.lastSync?"Последняя проверка: "+when(sipuni.lastSync):"Ключи сохранены; записи ещё не проверялись.",sipuni.lastError?" · Последняя ошибка: "+sipuni.lastError:""]),
             h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap"},[sipuniSync,sipuniDisconnect])
           ]):null,
-          h("p",{class:"sub2"},[h("a",{href:"https://doc.sipuni.com/articles/636-642--poluchenie-statistiki/",target:"_blank",rel:"noopener noreferrer"},["Инструкция SIPuni API статистики"])," · Пилот открыт только в кабинете этой компании."])
+          h("p",{class:"sub2"},[h("a",{href:"https://doc.sipuni.com/articles/636-642--poluchenie-statistiki/",target:"_blank",rel:"noopener noreferrer"},["Инструкция SIPuni API статистики"])," · Ключи и записи хранятся отдельно в кабинете каждой компании."])
         ]);
         crmPanel.appendChild(crmPanelNodes.sipuni);
         crmPanelNodes.sipuni.hidden=activeCrm!=="sipuni";

@@ -1442,8 +1442,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { keys: integ.listKeys(user.company_id), base: siteUrl(req),
           crm: integ.crmLinks(user.company_id), managers: store.listUsers(user.company_id).filter((u: any) => u.role === "mgr" && u.active),
           crmEmployees: crmConnectors.listCrmEmployees(user.company_id),
-          sipuniPilotEnabled: sipuni.isPilotCompany(user.company_id),
-          crmConnections: { ...crmSummary, connections: { ...crmSummary.connections, mango: mangoOffice.connectionSummary(user.company_id,siteUrl(req)), ...(sipuni.isPilotCompany(user.company_id) ? { sipuni: sipuni.connectionSummary(user.company_id) } : {}) } },
+          crmConnections: { ...crmSummary, connections: { ...crmSummary.connections, mango: mangoOffice.connectionSummary(user.company_id,siteUrl(req)), sipuni: sipuni.connectionSummary(user.company_id) } },
           webhook: w ? { url: w.url, enabled: !!w.enabled, secret: user.role === "owner" ? w.secret : null, last_status: w.last_status, last_at: w.last_at } : null });
       }
       try {
@@ -1470,7 +1469,6 @@ const server = http.createServer(async (req, res) => {
           return send(res, 200, await sipuni.testCredentials(user, String(b.user || ""), String(b.secret || "")));
         }
         if (req.method === "GET" && url === "/api/integrations/sipuni/sync") {
-          if (!sipuni.isPilotCompany(user.company_id)) throw new HttpError(403, "SIPuni сейчас доступен только в пилотном кабинете.");
           return send(res, 200, sipuniSyncJobs.get(user.company_id) || { status: "idle" });
         }
         if (req.method === "POST" && url === "/api/integrations/sipuni/sync") {
