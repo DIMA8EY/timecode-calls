@@ -64,13 +64,14 @@ function launchBitrixSync(companyId: number, actor: store.User, days: number) {
   });
   return job;
 }
-const bitrixPollTimer=setInterval(()=>{
+function pollConnectedBitrix(){
   for(const companyId of crmConnectors.connectedBitrixCompanyIds()) {
     if(bitrixSyncJobs.get(companyId)?.status==="running") continue;
     const actor=crmConnectors.syncActor(companyId);
     if(actor) launchBitrixSync(companyId,actor,3);
   }
-},180000);
+}
+const bitrixPollTimer=setInterval(pollConnectedBitrix,180000);
 bitrixPollTimer.unref();
 
 async function bitrixEventPayload(req:http.IncomingMessage) {
@@ -97,6 +98,8 @@ function loadEnv() {
   }
 }
 loadEnv();
+const bitrixInitialPoll=setTimeout(pollConnectedBitrix,5000);
+bitrixInitialPoll.unref();
 cleanupStaleExports();
 store.failStuckCalls();
 
