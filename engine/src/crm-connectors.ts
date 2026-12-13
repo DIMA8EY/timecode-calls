@@ -70,14 +70,14 @@ export function setBitrixEventToken(user: User, token: string) {
 }
 export function verifyBitrixEvent(endpointId: string, token: string) {
   const row = store.db.prepare(`SELECT e.company_id,e.application_token_hash FROM bitrix_event_endpoints e
-    JOIN crm_connections c ON c.company_id=e.company_id AND c.source='bitrix24' AND c.status='connected'
+    JOIN crm_connections c ON c.company_id=e.company_id AND c.source='bitrix24' AND c.status IN ('connected','error')
     WHERE e.endpoint_id=?`).get(endpointId) as {company_id:number;application_token_hash:string|null}|undefined;
   if (!row?.application_token_hash || token.length < 16 || token.length > 200) return null;
   const expected=Buffer.from(row.application_token_hash,"hex"), actual=Buffer.from(crypto.createHash("sha256").update(token).digest("hex"),"hex");
   return expected.length===actual.length && crypto.timingSafeEqual(expected,actual) ? row.company_id : null;
 }
 export function connectedBitrixCompanyIds() {
-  return (store.db.prepare("SELECT company_id FROM crm_connections WHERE source='bitrix24' AND status='connected' ORDER BY company_id").all() as {company_id:number}[]).map(x=>x.company_id);
+  return (store.db.prepare("SELECT company_id FROM crm_connections WHERE source='bitrix24' AND status IN ('connected','error') ORDER BY company_id").all() as {company_id:number}[]).map(x=>x.company_id);
 }
 export function syncActor(companyId: number): User | null {
   if (store.companyIsBlocked(companyId) || !store.hasDataBasisAcknowledgement(companyId)) return null;
