@@ -142,6 +142,7 @@ export async function syncBitrix(user: User, days: number, importAudio: (stream:
   const endpoint = unseal(saved.config), portal = new URL(endpoint);
   const since = new Date(now() - Math.max(1, Math.min(30, Math.floor(days) || 7)) * 86400000).toISOString();
   let start = 0, scanned = 0, imported = 0, skipped = 0, duplicates = 0;
+  const lookedUpEmployees=new Set<string>();
   try {
     while (start < 500) {
       const data = await bitrixRequest(endpoint, "voximplant.statistic.get", { FILTER: { ">=CALL_START_DATE": since }, SORT: "ID", ORDER: "ASC", start });
@@ -150,12 +151,16 @@ export async function syncBitrix(user: User, days: number, importAudio: (stream:
       progress({ scanned, imported, skipped, duplicates });
       for (const call of calls) {
         const crmEmployeeId=String(call.PORTAL_USER_ID || "");
-        if (crmEmployeeId && !store.db.prepare("SELECT 1 FROM crm_employees WHERE company_id=? AND source='bitrix24' AND employee_id=? AND display_name!=''").get(user.company_id,crmEmployeeId)) {
-          try {
-            const users=await bitrixRequest(endpoint,"user.get",{FILTER:{ID:crmEmployeeId},SELECT:["ID","NAME","LAST_NAME","SECOND_NAME"]});
-            const employee=Array.isArray(users.result)?(users.result as Array<{ID?:string;NAME?:string;LAST_NAME?:string;SECOND_NAME?:string}>)[0]:undefined;
-            if(employee) saveCrmEmployee(user.company_id,crmEmployeeId,[employee.NAME,employee.LAST_NAME].filter(Boolean).join(" ") || [employee.LAST_NAME,employee.NAME,employee.SECOND_NAME].filter(Boolean).join(" "));
-          } catch { /* scope user_brief может быть не выдан: звонок всё равно импортируем, покажем ID */ }
+        if (crmEmployeeId && !lookedUpEmployees.has(crmEmployeeId)) {
+          lookedUpEmployees.add(crmEmployeeId);
+          const known=store.db.prepare("SELECT display_name,updated FROM crm_employees WHERE company_id=? AND source='bitrix24' AND employee_id=?").get(user.company_id,crmEmployeeId) as {display_name:string;updated:number}|undefined;
+          if(!known || !known.display_name && known.updated<now()-86400000) {
+            try {
+              const users=await bitrixRequest(endpoint,"user.get",{FILTER:{ID:crmEmployeeId},SELECT:["ID","NAME","LAST_NAME","SECOND_NAME"]});
+              const employee=Array.isArray(users.result)?(users.result as Array<{ID?:string;NAME?:string;LAST_NAME?:string;SECOND_NAME?:string}>)[0]:undefined;
+              saveCrmEmployee(user.company_id,crmEmployeeId,employee?([employee.NAME,employee.LAST_NAME].filter(Boolean).join(" ") || [employee.LAST_NAME,employee.NAME,employee.SECOND_NAME].filter(Boolean).join(" ")):"");
+            } catch { saveCrmEmployee(user.company_id,crmEmployeeId,""); /* ретраим user_brief не чаще раза в сутки */ }
+          }
         }
         const callId = String(call.ID || call.CALL_ID || call.EXTERNAL_CALL_ID || "");
         if (!callId || !call.CALL_RECORD_URL || call.CALL_FAILED_CODE && call.CALL_FAILED_CODE !== "200") { skipped++; progress({ scanned, imported, skipped, duplicates }); continue; }
