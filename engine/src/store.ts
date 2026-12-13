@@ -901,6 +901,18 @@ export const MIGRATIONS: string[][] = [
       endpoint_id TEXT NOT NULL UNIQUE, application_token_hash TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL
     )`,
   ],
+  [ // 28: подключение Mango Office по подписанным событиям API Realtime
+    `CREATE TABLE IF NOT EXISTS mango_connections (
+      company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+      endpoint_id TEXT NOT NULL UNIQUE,
+      config TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'connected',
+      last_sync INTEGER,
+      last_error TEXT,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL
+    )`,
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);

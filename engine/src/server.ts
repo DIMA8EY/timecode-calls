@@ -25,6 +25,7 @@ import type { Transcript } from "./types.js";
 import { createCheckout, syncPending, handleWebhook, planView, billingConfigured, checkoutEnabled, legalVersions, listPayments, listRefundablePayments, pendingPayment, prepareRefund, executeRefund, syncRefund, listRefunds } from "./billing.js";
 import * as integ from "./integrations.js";
 import * as crmConnectors from "./crm-connectors.js";
+import * as mangoOffice from "./mango-office.js";
 import { PLANS } from "./plans.js";
 import { checkNpd } from "./npd.js";
 import * as academy from "./academy.js";
@@ -49,6 +50,7 @@ const retentionTimer = setInterval(runDailyMaintenance, 24 * 60 * 60 * 1000);
 retentionTimer.unref();
 const MAX = 500 * 1048576;
 const bitrixSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: crmConnectors.BitrixSyncProgress; result?: crmConnectors.BitrixSyncProgress; error?: string; updated: number }>();
+const mangoImports = new Set<string>();
 function launchBitrixSync(companyId: number, actor: store.User, days: number) {
   const running=bitrixSyncJobs.get(companyId);
   if(running?.status==="running") return running;
@@ -66,6 +68,18 @@ function launchBitrixSync(companyId: number, actor: store.User, days: number) {
     const current=bitrixSyncJobs.get(companyId); if(current?.id===job.id) bitrixSyncJobs.set(companyId,{...current,status:"error",error:"Не удалось синхронизировать звонки. Проверьте вебхук, права и почту владельца.",updated:Date.now()});
   });
   return job;
+}
+function launchMangoImport(companyId: number, employeeId: number, recordingId: string) {
+  const key = companyId + ":" + recordingId;
+  if (mangoImports.has(key)) return;
+  mangoImports.add(key);
+  const importer=(stream:http.IncomingMessage, owner:store.User, filename:string, managerId:number|null, externalId:string|undefined, crm:{source:string;employeeId:string;callId:string})=>acceptUpload(stream,owner,filename,managerId,externalId,crm,true);
+  void mangoOffice.importRecording(companyId, employeeId, recordingId, importer)
+    .catch((error) => {
+      mangoOffice.recordFailure(companyId, error);
+      console.error("Mango Office recording import failed", error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "[URL скрыта]").slice(0, 400) : "unknown error");
+    })
+    .finally(() => mangoImports.delete(key));
 }
 function pollConnectedBitrix(){
   const companies=crmConnectors.connectedBitrixCompanyIds();let started=0;
@@ -237,10 +251,14 @@ function shapeAnalysis(a: Awaited<ReturnType<typeof analyzeYandex>>) {
 }
 const runAnalysis = (t: Transcript) => analyzeYandex(t);
 
-/** Приём записи: проверки, поток в файл, постановка в очередь. Общий для кабинета и для API с ключом. */
-async function acceptUpload(req: http.IncomingMessage, user: store.User, name: string, managerId: number | null, externalId?: string, crm?: { source: string; employeeId: string; callId: string }, trustedIntegration = false): Promise<number> {
+function assertUploadAllowed(user: store.User) {
   if (!store.hasDataBasisAcknowledgement(user.company_id)) throw new HttpError(403, "Владелец компании должен подтвердить наличие правовых оснований для передачи записей на обработку");
   if (!store.isEmailVerified(user.id)) throw new HttpError(403, "Сначала подтвердите почту: ссылка в письме, которое мы отправили при регистрации");
+}
+
+/** Приём записи: проверки, поток в файл, постановка в очередь. Общий для кабинета и для API с ключом. */
+async function acceptUpload(req: http.IncomingMessage, user: store.User, name: string, managerId: number | null, externalId?: string, crm?: { source: string; employeeId: string; callId: string }, trustedIntegration = false): Promise<number> {
+  assertUploadAllowed(user);
   if (!trustedIntegration) throttle("upload:" + user.id, 60);
   const fext = path.extname(name).slice(1).toLowerCase();
   if (hasStt() && !NATIVE_EXT.has(fext) && !(CONVERTIBLE_EXT.has(fext) && canConvert())) throw new HttpError(400, `Формат .${fext || "?"} не поддерживается. Загрузите mp3, wav, ogg, amr или m4a.`);
@@ -662,6 +680,18 @@ const server = http.createServer(async (req, res) => {
       const b = await json(req, 65536);
       try { await handleWebhook(b); } catch (e) { console.error("yookassa webhook", e); throw new HttpError(500, "Повторите позже"); }
       return send(res, 200, { ok: true });
+    }
+
+    /* Mango Office API Realtime event; API key + raw JSON + salt are checked before queueing. */
+    const mangoEventRoute=url.match(/^\/api\/integrations\/mango\/events\/([0-9a-f-]{36})$/i);
+    if(req.method==="POST"&&mangoEventRoute) {
+      throttle("mango-event:"+ip,300);
+      const raw=(await body(req,65536)).toString("utf8");
+      const form=new URLSearchParams(raw), apiKey=form.get("vpbx_api_key")||"", sign=form.get("sign")||"", json=form.get("json")||"";
+      const verified=mangoOffice.verifyEvent(mangoEventRoute[1]!,apiKey,sign,json);
+      if(!verified) throw new HttpError(401,"Событие Mango Office не прошло проверку подписи");
+      launchMangoImport(verified.companyId,Number(verified.event.user_id),verified.event.recording_id!);
+      return send(res,200,{ok:true});
     }
 
     /* Bitrix24 исходящий вебхук: проверяем Application token до постановки синхронизации. */
@@ -1399,10 +1429,11 @@ const server = http.createServer(async (req, res) => {
       if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");
       if (req.method === "GET" && url === "/api/integrations") {
         const w = integ.getWebhook(user.company_id);
+        const crmSummary=crmConnectors.connectionSummary(user.company_id,siteUrl(req));
         return send(res, 200, { keys: integ.listKeys(user.company_id), base: siteUrl(req),
           crm: integ.crmLinks(user.company_id), managers: store.listUsers(user.company_id).filter((u: any) => u.role === "mgr" && u.active),
           crmEmployees: crmConnectors.listCrmEmployees(user.company_id),
-          crmConnections: crmConnectors.connectionSummary(user.company_id,siteUrl(req)),
+          crmConnections: { ...crmSummary, connections: { ...crmSummary.connections, mango: mangoOffice.connectionSummary(user.company_id,siteUrl(req)) } },
           webhook: w ? { url: w.url, enabled: !!w.enabled, secret: user.role === "owner" ? w.secret : null, last_status: w.last_status, last_at: w.last_at } : null });
       }
       try {
@@ -1415,6 +1446,13 @@ const server = http.createServer(async (req, res) => {
         if (req.method === "POST" && url === "/api/integrations/bitrix24/connect") {
           const b = await json<{ webhookUrl?: unknown }>(req);
           return send(res, 200, await crmConnectors.saveBitrixWebhook(user, String(b.webhookUrl || "")));
+        }
+        if (req.method === "POST" && url === "/api/integrations/mango/connect") {
+          const b=await json<{apiKey?:unknown;apiSalt?:unknown}>(req);
+          return send(res,200,mangoOffice.saveConnection(user,String(b.apiKey||""),String(b.apiSalt||""),siteUrl(req)));
+        }
+        if (req.method === "DELETE" && url === "/api/integrations/mango") {
+          mangoOffice.disconnect(user); return send(res,200,{ok:true});
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/event-token") {
           const b=await json<{applicationToken?:unknown}>(req);
@@ -1506,11 +1544,13 @@ const server = http.createServer(async (req, res) => {
       return send(res, 202, { ok: true, status: "processing" });
     }
     if (req.method === "POST" && url === "/api/calls") {
+      assertUploadAllowed(user);
       let name = "call.mp3";
       try { name = decodeURIComponent(String(req.headers["x-filename"] || "call.mp3")).slice(0, 200) || "call.mp3"; } catch { /* битое имя файла — берём запасное */ }
-      let managerId: number | null = user.role === "mgr" || user.role === "owner" ? user.id : null;
+      let managerId: number | null = user.role === "mgr" ? user.id : null;
       const wanted = Number(req.headers["x-manager-id"] || 0);
-      if (canManage && wanted) {
+      if (canManage && !wanted) throw new HttpError(400, "Выберите менеджера перед загрузкой звонка");
+      if (canManage) {
         if (!Number.isInteger(wanted) || wanted < 1 || !store.managerBelongs(user.company_id, wanted)) throw new HttpError(400, "Менеджер не найден");
         managerId = wanted;
       }

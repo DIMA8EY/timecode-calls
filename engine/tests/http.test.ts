@@ -2,8 +2,10 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type http from "node:http";
+import { createServer } from "node:http";
 
 let base = "";
 let server: http.Server;
@@ -28,7 +30,7 @@ async function call(method: string, url: string, o: Opts = {}) {
 }
 
 async function signup(email: string, verified = true) {
-    const r = await call("POST", "/api/auth/register", { body: { company: "Ко " + email, name: "Имя", email, password: "password123", consent: true, consentVersion: "3.0", dataBasisConfirmed: true, dataBasisVersion: "1.0" } });
+    const r = await call("POST", "/api/auth/register", { body: { company: "Ко " + email, name: "Имя", email, password: "password123", role: "owner", consent: true, consentVersion: "3.0", dataBasisConfirmed: true, dataBasisVersion: "1.0" } });
   expect(r.status).toBe(200);
   if (verified) store.confirmEmail(store.createEmailToken(r.json.user.id));
   return { id: r.json.user.id as number, cookie: r.cookie! };
@@ -180,11 +182,11 @@ describe("роли", () => {
     expect(add.status).toBe(403);
     expect((await call("GET", "/api/users", { cookie: owner.cookie })).status).toBe(200);
   });
-  it("руководителя добавляет только владелец", async () => {
+  it("руководитель может добавлять руководителей и менеджеров", async () => {
     const owner = await signup("own2@h.ru");
     const rop = await addStaff(owner, "rop", "rop2@h.ru");
     const r = await call("POST", "/api/users", { cookie: rop.cookie, body: { name: "X", email: "x2@h.ru", role: "rop", password: "password123" } });
-    expect(r.status).toBe(403);
+    expect(r.status).toBe(200);
     const m = await call("POST", "/api/users", { cookie: rop.cookie, body: { name: "X", email: "x3@h.ru", role: "mgr", password: "password123" } });
     expect(m.status).toBe(200);
   });
@@ -228,12 +230,30 @@ describe("загрузка звонка", () => {
     const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.from("audio") });
     expect(r.status).toBe(403);
   });
+  it("владелец и РОП обязаны назначить менеджера до загрузки; менеджер назначается сам", async () => {
+    const owner = await signup("upload-manager-required@h.ru");
+    const manager = await addStaff(owner, "mgr", "upload-manager-self@h.ru");
+    const rop = await addStaff(owner, "rop", "upload-manager-rop@h.ru");
+    store.confirmEmail(store.createEmailToken(manager.id));
+    store.confirmEmail(store.createEmailToken(rop.id));
+    const missing = await call("POST", "/api/calls", { cookie: owner.cookie, raw: Buffer.from("audio") });
+    expect(missing.status).toBe(400);
+    expect(missing.json.error).toContain("Выберите менеджера");
+    const missingRop = await call("POST", "/api/calls", { cookie: rop.cookie, raw: Buffer.from("audio") });
+    expect(missingRop.status).toBe(400);
+    expect(missingRop.json.error).toContain("Выберите менеджера");
+    const assigned = await call("POST", "/api/calls", { cookie: owner.cookie, raw: Buffer.from("audio"), headers: { "x-manager-id": String(manager.id) } });
+    expect(assigned.status).toBe(202);
+    const selfUpload = await call("POST", "/api/calls", { cookie: manager.cookie, raw: Buffer.from("audio") });
+    expect(selfUpload.status).toBe(202);
+  });
   it("пустое тело — 400, файл принимается потоком, ошибка разбора без внутренних деталей", async () => {
     const u = await signup("upl@h.ru");
+    const mgr = await addStaff(u, "mgr", "upl-mgr@h.ru");
     const leftovers = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith("moment-") && fs.existsSync(path.join(os.tmpdir(), f, "call.mp3")));
     const before = new Set(leftovers()); // остатки прошлых прогонов не считаем
     expect((await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(0) })).status).toBe(400);
-    const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(200_000, 1), headers: { "x-filename": encodeURIComponent("звонок.mp3") } });
+    const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(200_000, 1), headers: { "x-filename": encodeURIComponent("звонок.mp3"), "x-manager-id": String(mgr.id) } });
     expect(r.status).toBe(202);
     let row: any;
     for (let i = 0; i < 50; i++) {
@@ -255,10 +275,11 @@ describe("загрузка звонка", () => {
   }, 15000);
   it("неизвестный формат (xyz), отклоняется до загрузки с понятным текстом", async () => {
     const u = await signup("amr@h.ru");
+    const mgr = await addStaff(u, "mgr", "amr-mgr@h.ru");
     const saved = [process.env.YANDEX_STT_KEY, process.env.YANDEX_FOLDER_ID];
     process.env.YANDEX_STT_KEY = "test"; process.env.YANDEX_FOLDER_ID = "test"; // файл до распознавания не дойдёт
     try {
-      const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(1000, 1), headers: { "x-filename": "phone_20260831.xyz" } });
+      const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(1000, 1), headers: { "x-filename": "phone_20260831.xyz", "x-manager-id": String(mgr.id) } });
       expect(r.status).toBe(400);
       expect(r.json.error).toMatch(/.xyz.*mp3, wav, ogg/);
     } finally {
@@ -268,13 +289,15 @@ describe("загрузка звонка", () => {
   });
   it("загрузки одного пользователя ограничены по частоте", async () => {
     const u = await signup("flood@h.ru");
+    const mgr = await addStaff(u, "mgr", "flood-mgr@h.ru");
     let last = 0;
-    for (let i = 0; i < 62; i++) last = (await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(0) })).status;
+    for (let i = 0; i < 62; i++) last = (await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.alloc(0), headers: { "x-manager-id": String(mgr.id) } })).status;
     expect(last).toBe(429);
   });
   it("битое имя файла в заголовке не роняет сервер", async () => {
     const u = await signup("badname@h.ru");
-    const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.from("abc"), headers: { "x-filename": "%E0%A4%A" } });
+    const mgr = await addStaff(u, "mgr", "badname-mgr@h.ru");
+    const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.from("abc"), headers: { "x-filename": "%E0%A4%A", "x-manager-id": String(mgr.id) } });
     expect(r.status).toBe(202);
   });
   it("чужой менеджер в x-manager-id отклоняется, у менеджера заголовок игнорируется", async () => {
@@ -309,7 +332,7 @@ describe("ошибки не раскрывают внутренности", () =
   });
   it("повторная регистрация той же почты даёт понятное сообщение", async () => {
     await signup("dup@h.ru");
-    const r = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "DUP@h.ru", password: "password123", consent: true, consentVersion: "3.0", dataBasisConfirmed: true, dataBasisVersion: "1.0" } });
+     const r = await call("POST", "/api/auth/register", { body: { company: "К", name: "И", email: "DUP@h.ru", password: "password123", role: "owner", consent: true, consentVersion: "3.0", dataBasisConfirmed: true, dataBasisVersion: "1.0" } });
     expect(r.status).toBe(400);
     expect(r.json.error).toBe("Эта почта уже зарегистрирована");
   });
@@ -400,7 +423,7 @@ describe("статика", () => {
     expect((await call("GET", "/api/partner", {cookie:verified.cookie})).json.partner.agreement_version).toBe("6.4");
     const root = await call("GET","/");
     expect(root.text).toContain('!out.ref && !out.referral');
-    const created = await call("POST","/api/auth/register",{body:{company:"Payout test",name:"Клиент",email:"payout-client@example.ru",password:"password123",consent:true,consentVersion:"3.0",dataBasisConfirmed:true,dataBasisVersion:"1.0",referralCode:partner.code}});
+    const created = await call("POST","/api/auth/register",{body:{company:"Payout test",name:"Клиент",email:"payout-client@example.ru",password:"password123",role:"owner",consent:true,consentVersion:"3.0",dataBasisConfirmed:true,dataBasisVersion:"1.0",referralCode:partner.code}});
     expect(created.status).toBe(200);
     const referred = {company_id:created.json.user.company_id as number};
     expect(store.db.prepare("SELECT code FROM company_referrals WHERE company_id=?").get(referred.company_id)).toEqual({code:partner.code});
@@ -507,6 +530,166 @@ describe("статика", () => {
     expect(integ.existingCrmCall(actor.company_id,"amocrm","abc-2")).toBeNull();
     expect((await call("POST","/api/v1/calls",{headers:{...headers,"x-crm-source":"../bad"},raw:Buffer.from("audio")})).status).toBe(400);
     expect(mgr2.id).not.toBe(mgr.id);
+  });
+  it("принимает по две синтетические записи на каждого CRM-сотрудника и назначает их после привязки ID", async () => {
+    const savedEnv = Object.fromEntries(["YANDEX_STT_KEY", "YANDEX_API_KEY", "YANDEX_FOLDER_ID", "YANDEX_GPT_KEY", "WEBHOOK_ALLOW_PRIVATE"].map((key) => [key, process.env[key]]));
+    for (const key of ["YANDEX_STT_KEY", "YANDEX_API_KEY", "YANDEX_FOLDER_ID", "YANDEX_GPT_KEY"]) delete process.env[key];
+    process.env.WEBHOOK_ALLOW_PRIVATE = "1";
+    const received: { headers: http.IncomingHttpHeaders; body: string }[] = [];
+    const sink = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => { received.push({ headers: req.headers, body }); res.writeHead(200); res.end("{}"); });
+    });
+    await new Promise<void>((ok) => sink.listen(0, "127.0.0.1", ok));
+    try {
+      const owner = await signup("crm-batch-owner@h.ru");
+      const managers = await Promise.all([
+        addStaff(owner, "mgr", "crm-batch-m1@h.ru"),
+        addStaff(owner, "mgr", "crm-batch-m2@h.ru"),
+        addStaff(owner, "mgr", "crm-batch-m3@h.ru"),
+      ]);
+      const actor = store.userBySession(owner.cookie.split("=")[1]!)!;
+      const integ = await import("../src/integrations.js");
+      const { key } = integ.createKey(actor, "Локальная проверка CRM");
+      const port = (sink.address() as AddressInfo).port;
+      const webhook = await call("POST", "/api/integrations/webhook", { cookie: owner.cookie, body: { url: `http://127.0.0.1:${port}/events`, enabled: true } });
+      expect(webhook.status).toBe(200);
+      const ping = await call("POST", "/api/integrations/webhook/test", { cookie: owner.cookie });
+      expect(ping.status).toBe(200);
+      expect(ping.json.status).toBe("ok 200");
+      expect(received[0]?.headers["x-timecode-signature"]).toMatch(/^sha256=/);
+      expect(JSON.parse(received[0]!.body).event).toBe("ping");
+
+      const employeeIds = ["amocrm-employee-101", "amocrm-employee-202", "amocrm-employee-303"];
+      const audio = Buffer.alloc(8000 * 2 * 2);
+      for (let sample = 0; sample < audio.length / 2; sample++) {
+        const value = Math.round(Math.sin(2 * Math.PI * 440 * sample / 8000) * 5000);
+        audio.writeInt16LE(value, sample * 2);
+      }
+      const uploaded: { employeeId: string; managerId: number; callId: string; id: number }[] = [];
+      for (let i = 0; i < managers.length; i++) {
+        for (let j = 0; j < 2; j++) {
+          const callId = `synthetic-${i + 1}-${j + 1}`;
+          const response = await call("POST", "/api/v1/calls", { headers: {
+            authorization: `Bearer ${key}`, "x-crm-source": "amocrm", "x-crm-manager-id": employeeIds[i]!,
+            "x-crm-call-id": callId, "x-filename": `${callId}.wav`,
+          }, raw: audio });
+          expect(response.status).toBe(202);
+          uploaded.push({ employeeId: employeeIds[i]!, managerId: managers[i]!.id, callId, id: response.json.id });
+        }
+      }
+      expect((await call("GET", "/api/integrations", { cookie: owner.cookie })).json.crm.unknown).toEqual([
+        { source: "amocrm", employeeId: employeeIds[0], calls: 2 },
+        { source: "amocrm", employeeId: employeeIds[1], calls: 2 },
+        { source: "amocrm", employeeId: employeeIds[2], calls: 2 },
+      ]);
+
+      for (const employeeId of employeeIds) {
+        const linked = await call("POST", "/api/integrations/crm-managers", { cookie: owner.cookie, body: {
+          source: "amocrm", employeeId, managerId: managers[employeeIds.indexOf(employeeId)]!.id,
+        } });
+        expect(linked.status).toBe(200);
+      }
+      for (const item of uploaded) {
+        const stored = store.getCall(actor, item.id);
+        expect(stored).toMatchObject({ manager_id: item.managerId, crm_source: "amocrm", crm_manager_id: item.employeeId, external_id: item.callId });
+      }
+
+      for (let i = 0; i < managers.length; i++) {
+        const callId = `after-link-${i + 1}`;
+        const response = await call("POST", "/api/v1/calls", { headers: {
+          authorization: `Bearer ${key}`, "x-crm-source": "amocrm", "x-crm-manager-id": employeeIds[i]!,
+          "x-crm-call-id": callId, "x-filename": `${callId}.wav`,
+        }, raw: audio });
+        expect(response.status).toBe(202);
+        expect(store.getCall(actor, response.json.id)?.manager_id).toBe(managers[i]!.id);
+      }
+
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        const processing = Number((store.db.prepare("SELECT COUNT(*) AS n FROM calls WHERE crm_source='amocrm' AND crm_manager_id IN (?,?,?) AND status='processing'").get(...employeeIds) as { n: number }).n);
+        if (processing === 0 && received.length >= 10) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(received).toHaveLength(10);
+      const delivered = received.slice(1).map((event) => ({
+        event: JSON.parse(event.body).event,
+        validSignature: event.headers["x-timecode-signature"] === "sha256=" + crypto.createHmac("sha256", webhook.json.secret)
+          .update(`${event.headers["x-timecode-timestamp"]}.${event.body}`).digest("hex"),
+      }));
+      expect(delivered).toEqual(Array.from({ length: 9 }, () => ({ event: "call.error", validSignature: true })));
+
+      const duplicate = await call("POST", "/api/v1/calls", { headers: {
+        authorization: `Bearer ${key}`, "x-crm-source": "amocrm", "x-crm-manager-id": employeeIds[0]!,
+        "x-crm-call-id": uploaded[0]!.callId, "x-filename": "duplicate.wav",
+      }, raw: audio });
+      expect(duplicate.status).toBe(200);
+      expect(duplicate.json).toMatchObject({ id: uploaded[0]!.id, duplicate: true });
+    } finally {
+      await new Promise<void>((ok) => sink.close(() => ok()));
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
+  });
+  it("принимает подписанное Mango-событие, импортирует запись один раз и даёт связать ID абонента с менеджером", async () => {
+    const savedKey = process.env.INTEGRATION_ENCRYPTION_KEY;
+    const originalFetch = globalThis.fetch;
+    process.env.INTEGRATION_ENCRYPTION_KEY = "mango-test-encryption-key-32-chars-min";
+    const owner = await signup("mango-owner@h.ru");
+    const manager = await addStaff(owner, "mgr", "mango-manager@h.ru");
+    const apiKey = "test-mango-api-key-123", apiSalt = "test-mango-api-salt-456";
+    try {
+      const saved = await call("POST", "/api/integrations/mango/connect", { cookie: owner.cookie, body: { apiKey, apiSalt } });
+      expect(saved.status).toBe(200);
+      expect(saved.json.callbackUrl).toContain("/api/integrations/mango/events/");
+      const state = await call("GET", "/api/integrations", { cookie: owner.cookie });
+      expect(state.json.crmConnections.connections.mango).toMatchObject({ connected: true, status: "connected" });
+      expect(JSON.stringify(state.json)).not.toContain(apiKey);
+      expect(JSON.stringify(state.json)).not.toContain(apiSalt);
+
+      const callbackPath = new URL(saved.json.callbackUrl).pathname;
+      const event = { entry_id: "sample-entry", product_id: 123, user_id: 9001, recording_id: "MANGO:recording+/=" };
+      const json = JSON.stringify(event);
+      const sign = crypto.createHash("sha256").update(apiKey + json + apiSalt).digest("hex");
+      const body = new URLSearchParams({ vpbx_api_key: apiKey, sign, json }).toString();
+      const rejected = await call("POST", callbackPath, { headers: { "content-type": "application/x-www-form-urlencoded" }, raw: Buffer.from(body.replace(sign, "0".repeat(64))) });
+      expect(rejected.status).toBe(401);
+
+      globalThis.fetch = async (input, init) => {
+        const address = input instanceof Request ? input.url : String(input);
+        if (address === "https://app.mango-office.ru/vpbx/queries/recording/post") {
+          expect(String(init?.body)).toContain("recording_id");
+          return new Response(null, { status: 302, headers: { location: "https://files.mango-office.ru/test-recording" } });
+        }
+        if (address === "https://files.mango-office.ru/test-recording") return new Response(Buffer.from("fake mp3 recording"), { status: 200, headers: { "content-type": "audio/mpeg" } });
+        return originalFetch(input, init);
+      };
+      const accepted = await call("POST", callbackPath, { headers: { "content-type": "application/x-www-form-urlencoded" }, raw: Buffer.from(body) });
+      expect(accepted.status).toBe(200);
+      const companyId = (store.db.prepare("SELECT company_id FROM users WHERE id=?").get(owner.id) as { company_id: number }).company_id;
+      const deadline = Date.now() + 5000;
+      let imported: { id: number; manager_id: number | null } | undefined;
+      while (Date.now() < deadline) {
+        imported = store.db.prepare("SELECT id,manager_id FROM calls WHERE company_id=? AND crm_source='mango' AND external_id=?").get(companyId, event.recording_id) as typeof imported;
+        if (imported) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(imported).toBeDefined();
+      expect(imported!.manager_id).toBeNull();
+      expect((await call("GET", "/api/integrations", { cookie: owner.cookie })).json.crm.unknown).toContainEqual({ source: "mango", employeeId: "9001", calls: 1 });
+      const linked = await call("POST", "/api/integrations/crm-managers", { cookie: owner.cookie, body: { source: "mango", employeeId: "9001", managerId: manager.id } });
+      expect(linked.status).toBe(200);
+      expect(store.db.prepare("SELECT manager_id FROM calls WHERE id=?").get(imported!.id)).toEqual({ manager_id: manager.id });
+
+      await call("POST", callbackPath, { headers: { "content-type": "application/x-www-form-urlencoded" }, raw: Buffer.from(body) });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(store.db.prepare("SELECT COUNT(*) AS n FROM calls WHERE company_id=? AND crm_source='mango' AND external_id=?").get(companyId, event.recording_id)).toEqual({ n: 1 });
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (savedKey === undefined) delete process.env.INTEGRATION_ENCRYPTION_KEY; else process.env.INTEGRATION_ENCRYPTION_KEY = savedKey;
+    }
   });
   it("общий минутный лимит блокирует тренажёр после его исчерпания", async () => {
     const u0=await signup("trainer-zero@h.ru"),user0=store.userBySession(u0.cookie.split("=")[1]!)!;

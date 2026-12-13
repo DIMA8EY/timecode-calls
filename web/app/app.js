@@ -466,6 +466,7 @@
     var width = id === "bitrix24" ? 68 : 42;
     var span = h("span", { class:"crm-mark crm-mark-" + id, "aria-hidden":"true", style:"box-sizing:border-box;display:grid;place-items:center;flex:none;width:" + width + "px;height:42px;overflow:hidden;border:1px solid var(--line,#e6ddd2);border-radius:12px;background:#fff" });
     if (logos[id]) span.appendChild(h("img", { src:"/assets/crm/" + logos[id], alt:"", loading:"lazy", decoding:"async", style:"display:block;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain" }));
+    else if (id === "mango") span.appendChild(h("span", { style:"font:800 9px/1.05 Arial,sans-serif;letter-spacing:.02em;text-align:center;color:#ef5423" }, ["MANGO", h("br", {}), h("span", { style:"font-size:7px;letter-spacing:.11em" }, ["OFFICE"])]));
     return span;
   }
   function firstName(name) {
@@ -1055,14 +1056,19 @@
       ]));
       return;
     }
-    var mgrSel = h("select", { class: "inp", style: "max-width:300px" }, [h("option", { value: "" }, ["Не указан"])]);
+    var mgrSel = h("select", { class: "inp", style: "max-width:300px", required: "", "aria-required": "true" }, [h("option", { value: "" }, ["Сначала выберите менеджера"])]);
+    var mgrNotice = h("p", { class: "sub2", role: "status", "aria-live": "polite" }, ["Выберите менеджера: без этого запись не отправится в разбор."]);
     var results = h("div", {});
     if (me.role !== "mgr") {
       api("/api/users").then(function (d) {
         d.users.filter(function (u) { return u.role === "mgr"; }).forEach(function (u) { mgrSel.appendChild(h("option", { value: String(u.id) }, [u.name])); });
-      }).catch(function () { /* список менеджеров необязателен: загрузка работает и с «Не указан» */ });
-      r.appendChild(h("div", { class: "card p" }, [h("span", { class: "lbl" }, ["Чей это звонок"]), mgrSel]));
-      r.appendChild(h("p", { class: "sub2" }, ["Выберите менеджера перед загрузкой. По голосу имя не определяется; если оставить «Не указан», его можно назначить позже в разборе звонка."]));
+        if (!d.users.some(function (u) { return u.role === "mgr"; })) {
+          mgrNotice.className = "err";
+          mgrNotice.textContent = "В команде пока нет менеджеров. Добавьте сотрудника в разделе «Команда», затем загрузите звонок.";
+        }
+      }).catch(function () { mgrNotice.className = "err"; mgrNotice.textContent = "Не удалось загрузить список менеджеров. Обновите страницу и попробуйте снова."; });
+      r.appendChild(h("div", { class: "card p" }, [h("span", { class: "lbl" }, ["Чей это звонок? *"]), mgrSel, mgrNotice]));
+      mgrSel.addEventListener("change", function () { mgrSel.removeAttribute("aria-invalid"); mgrNotice.className = "sub2"; mgrNotice.textContent = "Звонок будет отправлен в разбор от имени выбранного менеджера."; });
     }
     var inp = h("input", { type: "file", multiple: "", accept: "audio/*,.mp3,.wav,.ogg,.amr,.m4a,.aac", style: "display:none", onchange: function (e) { add([].slice.call(e.target.files)); e.target.value = ""; } });
     var drop = h("div", { class: "drop" }, [
@@ -1074,6 +1080,13 @@
     ["dragleave", "drop"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); }); });
     drop.addEventListener("drop", function (e) { add([].slice.call(e.dataTransfer.files)); });
     function add(files) {
+      if (me.role !== "mgr" && !mgrSel.value) {
+        mgrSel.setAttribute("aria-invalid", "true");
+        mgrNotice.className = "err";
+        mgrNotice.textContent = "Сначала выберите менеджера. Звонок не загружен.";
+        mgrSel.focus();
+        return;
+      }
       files.forEach(function (f) {
         var tag = h("span", { class: "tag warn" }, [h("span", { class: "spin" }), "загружается"]);
         var row = h("div", { class: "q-item", style: "grid-template-columns:minmax(0,1fr) auto" }, [h("div", {}, [h("b", {}, [f.name]), h("div", { class: "sub2 mono" }, [(f.size / 1048576).toFixed(1) + " МБ"])]), tag]);
@@ -2025,16 +2038,18 @@
       box.innerHTML = "";
       var crmConnections = (d.crmConnections && d.crmConnections.connections) || {};
       var bitrix = crmConnections.bitrix24 || { connected: false };
+      var mango = crmConnections.mango || { connected: false, callbackUrl: "" };
       var crm = d.crm || { links: [], unknown: [] }, managers = d.managers || [];
       var crmPanelNodes = {}, crmChoiceNodes = {};
       var crmPanel = h("div", { class: "crm-panel" });
       var crmChoiceGrid = h("div", { class: "crm-choice-grid" });
       var crmChoices = [
         { id:"bitrix24", mark:"Б24", name:"Битрикс24", desc:"Загрузка записей телефонии", ready:!!bitrix.connected },
+        { id:"mango", mark:"MANGO", name:"Mango Office", desc:"IP-телефония · события о записи", ready:!!mango.connected },
         { id:"amocrm", mark:"amo", name:"amoCRM", desc:"Передача записей через API", ready:(d.keys || []).some(function (k) { return /amocrm/i.test(k.name); }) },
         { id:"onecrm", mark:"1C", name:"1С:CRM", desc:"Подключение через API", ready:(d.keys || []).some(function (k) { return /1с:crm|1c:crm/i.test(k.name); }) }
       ];
-      var activeCrm = bitrix.connected ? "bitrix24" : "";
+      var activeCrm = bitrix.connected ? "bitrix24" : mango.connected ? "mango" : "";
       function selectCrm(id) {
         activeCrm = id;
         crmPanel.hidden = !id;
@@ -2042,7 +2057,7 @@
         Object.keys(crmPanelNodes).forEach(function (key) { crmPanelNodes[key].hidden = key !== id; });
       }
       crmChoices.forEach(function (choice) {
-        var state = choice.ready ? "Настроено" : "Настроить";
+        var state = choice.id === "mango" ? (choice.ready ? "Ключи сохранены" : "Настроить") : choice.ready ? "Настроено" : "Настроить";
         var tile = h("button", { class:"crm-choice", type:"button", "aria-pressed":String(activeCrm === choice.id), onclick:function () { selectCrm(choice.id); } }, [
           crmLogo(choice.id),
           h("span", { class:"crm-choice-copy" }, [h("b", {}, [choice.name]), h("span", { class:"sub2" }, [choice.desc])]),
@@ -2178,6 +2193,40 @@
       ]);
       crmPanel.appendChild(crmPanelNodes.bitrix24);
       crmPanelNodes.bitrix24.hidden = activeCrm !== "bitrix24";
+
+      /* --- Mango Office: подписанное событие о готовой записи --- */
+      var mangoMsg=h("div",{hidden:true});
+      var mangoStatus=h("span",{class:"tag "+(mango.connected?"good":"mute")},[mango.connected?"Ключи сохранены":"Не подключено"]);
+      var mangoKey=h("input",{class:"inp",type:"password",autocomplete:"off",placeholder:mango.connected?"API Key сохранён (введите новый для замены)":"API Key Mango Office",style:"min-width:220px;flex:1"});
+      var mangoSalt=h("input",{class:"inp",type:"password",autocomplete:"off",placeholder:mango.connected?"API Salt сохранён (введите новый для замены)":"API Salt Mango Office",style:"min-width:220px;flex:1"});
+      var mangoSave=h("button",{class:"btn",type:"button"},[mango.connected?"Заменить ключи":"Сохранить ключи"]);
+      mangoSave.addEventListener("click",function(){
+        if(!mangoKey.value.trim()||!mangoSalt.value.trim()){mangoMsg.hidden=false;mangoMsg.className="err";mangoMsg.textContent="Введите API Key и API Salt из кабинета Mango Office.";return;}
+        mangoSave.disabled=true;mangoMsg.hidden=true;
+        jpost("/api/integrations/mango/connect",{apiKey:mangoKey.value,apiSalt:mangoSalt.value}).then(function(){mangoKey.value="";mangoSalt.value="";go("integr");})
+          .catch(function(e){mangoMsg.hidden=false;mangoMsg.className="err";mangoMsg.textContent=e.message;})
+          .finally(function(){mangoSave.disabled=false;});
+      });
+      var mangoEndpoint=mango.connected?h("code",{class:"mono",style:"overflow-wrap:anywhere;display:block;padding:10px;border:1px solid var(--line,#e6ddd2);border-radius:10px"},[mango.callbackUrl]):null;
+      var mangoCopy=h("button",{class:"btn ghost sm",type:"button"},["Скопировать адрес обработчика"]);
+      mangoCopy.addEventListener("click",function(){if(!mango.callbackUrl||!navigator.clipboard)return;navigator.clipboard.writeText(mango.callbackUrl).then(function(){mangoMsg.hidden=false;mangoMsg.className="ok-msg";mangoMsg.textContent="Адрес обработчика скопирован.";}).catch(function(){mangoMsg.hidden=false;mangoMsg.className="err";mangoMsg.textContent="Не удалось скопировать. Выделите адрес и скопируйте вручную.";});});
+      var mangoDisconnect=h("button",{class:"btn-link danger",type:"button"},["Отключить Mango Office"]);
+      mangoDisconnect.addEventListener("click",function(){if(!confirm("Отключить Mango Office? Уже загруженные звонки останутся в Таймкоде."))return;jdel("/api/integrations/mango").then(function(){go("integr");}).catch(function(e){mangoMsg.hidden=false;mangoMsg.className="err";mangoMsg.textContent=e.message;});});
+      var mangoSteps=h("ol",{class:"sub2",style:"padding-left:22px"},[
+        h("li",{},["Сохраните API Key и API Salt из кабинета Mango Office. Они будут зашифрованы в Таймкоде."]),
+        h("li",{},["В настройках API Realtime Mango добавьте событие «record/added» и укажите адрес обработчика ниже."]),
+        h("li",{},["После тестового звонка Таймкод получит ID абонента и запись. Если ID ещё не связан, сопоставьте его с менеджером в блоке «Сотрудники CRM» ниже."])
+      ]);
+      crmPanelNodes.mango=h("div",{class:"card p crm-config"},[
+        h("b",{style:"font-size:16px"},["Подключение Mango Office"]),
+        h("p",{class:"sub2",style:"margin:6px 0 12px"},["Импортируем записи через официальный API Realtime. Таймкод принимает подписанное событие о готовой записи, затем запрашивает аудиофайл у Mango Office."]),
+        mangoStatus,mangoMsg,mangoSteps,
+        h("p",{class:"sub2"},[h("a",{href:"https://lkk.mango-office.ru/support/5_api-i-razrabotka/1_api-mango-office/5_opisanie_metodov_api_virtualnoy_ats_mango/1_1_api_realtime/3_1_8_sobytie_o_pomeschenii_zapisi_razgovora_v/",target:"_blank",rel:"noopener noreferrer"},["Документация Mango: событие о готовой записи"])," · ",h("a",{href:"https://lkk.mango-office.ru/support/5_api-i-razrabotka/1_api-mango-office/5_opisanie_metodov_api_virtualnoy_ats_mango/5_5_api_zapisi_razgovorov_rechevaya_analitika/3_5_1_poluchenie_zapisi_razgovora_posredstvom/",target:"_blank",rel:"noopener noreferrer"},["получение аудио"]) ]),
+        h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap"},[mangoKey,mangoSalt,mangoSave]),
+        mango.connected?h("div",{class:"crm-subsection"},[h("b",{},["Адрес события Mango Office"]),mangoEndpoint,h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:8px"},[mangoCopy,mangoDisconnect]),h("p",{class:"sub2"},[mango.lastSync?"Последняя принятая запись: "+when(mango.lastSync):"Ключи сохранены; получение звонка проверим после настройки события в кабинете Mango.",mango.lastError?" Последняя ошибка импорта: "+mango.lastError:""]) ]):null
+      ]);
+      crmPanel.appendChild(crmPanelNodes.mango);
+      crmPanelNodes.mango.hidden=activeCrm!=="mango";
 
       /* --- amoCRM: API-передача звонков из подключённой телефонии --- */
       function apiKeyPanel(title, crmName, source, copy) {

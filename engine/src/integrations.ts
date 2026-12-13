@@ -74,7 +74,7 @@ export function crmEmployeeId(value: string): string {
 }
 export function crmCallId(value: string): string {
   const id = value.trim();
-  if (!/^[a-zA-Z0-9._:-]{1,200}$/.test(id)) throw new UserError("Некорректный ID звонка CRM");
+  if (!/^[a-zA-Z0-9._:=+-]{1,200}$/.test(id)) throw new UserError("Некорректный ID звонка CRM");
   return id;
 }
 export function managerByCrmId(companyId: number, source: string, employeeId: string): number | null {

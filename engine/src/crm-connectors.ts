@@ -91,10 +91,14 @@ export function syncActor(companyId: number): User | null {
 }
 function saveCrmEmployee(companyId:number, employeeId:string, displayName:string) {
   if (!employeeId) return;
+  rememberCrmEmployee(companyId, "bitrix24", employeeId, displayName);
+}
+export function rememberCrmEmployee(companyId:number, source:string, employeeId:string, displayName:string) {
+  if (!employeeId) return;
   const name=displayName.trim().replace(/\s+/g," ").slice(0,120) || "";
-  store.db.prepare(`INSERT INTO crm_employees(company_id,source,employee_id,display_name,updated) VALUES(?,'bitrix24',?,?,?)
+  store.db.prepare(`INSERT INTO crm_employees(company_id,source,employee_id,display_name,updated) VALUES(?,?,?,?,?)
     ON CONFLICT(company_id,source,employee_id) DO UPDATE SET display_name=CASE WHEN excluded.display_name!='' THEN excluded.display_name ELSE crm_employees.display_name END,updated=excluded.updated`)
-    .run(companyId,employeeId,name,now());
+    .run(companyId,source,employeeId,name,now());
 }
 export function listCrmEmployees(companyId:number) {
   return store.db.prepare(`SELECT c.crm_source source,c.crm_manager_id employeeId,
