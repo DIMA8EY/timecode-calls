@@ -194,15 +194,16 @@ describe("платёж ЮKassa", () => {
   });
 
   it("сохраняет URL checkout для продолжения оплаты", async () => {
-    const user = await store.registerCompany("Checkout", "Тест", "checkout@test.ru", "password123");
+    const owner = await store.registerCompany("Checkout", "Тест", "checkout@test.ru", "password123");
+    const user = await store.addUser(owner.company_id, "Руководитель", "checkout-rop@test.ru", "rop", "password123");
     const url = "https://yoomoney.ru/checkout/payments/v2/contract?orderId=test-payment-resume";
     globalThis.fetch = (async () => new Response(JSON.stringify({ id: "test-payment-resume", status: "pending", confirmation: { confirmation_url: url } }), { status: 200 })) as typeof fetch;
     await expect(billing.createCheckout(user, "start", "https://timecode.example/app/?paid=1")).rejects.toThrow("Примите действующие редакции");
     const result = await billing.createCheckout(user, "start", "https://timecode.example/app/?paid=1",{accepted:true,offer:"test-offer",tariff:"test-tariff",dpa:"test-dpa"});
     expect(result.url).toBe(url);
-    expect(store.db.prepare("SELECT offer_version,tariff_version,dpa_version,company_id,user_id,order_id,payment_id,price,minutes,managers FROM offer_acceptances WHERE payment_id=?").get(result.id)).toMatchObject({offer_version:"test-offer",tariff_version:"test-tariff",dpa_version:"test-dpa",company_id:user.company_id,user_id:user.id,payment_id:result.id,price:29990,minutes:6000,managers:10});
+    expect(store.db.prepare("SELECT offer_version,tariff_version,dpa_version,company_id,user_id,order_id,payment_id,price,minutes,managers FROM offer_acceptances WHERE payment_id=?").get(result.id)).toMatchObject({offer_version:"test-offer",tariff_version:"test-tariff",dpa_version:"test-dpa",company_id:owner.company_id,user_id:user.id,payment_id:result.id,price:29990,minutes:6000,managers:10});
     expect(store.db.prepare("SELECT confirmation_url FROM payments WHERE id=?").get(result.id)).toEqual({ confirmation_url: url });
-    expect(billing.pendingPayment(user.company_id)).toMatchObject({ id: result.id, planName: "Старт", confirmationUrl: url });
+    expect(billing.pendingPayment(owner.company_id)).toMatchObject({ id: result.id, planName: "Старт", confirmationUrl: url });
   });
 
   it("сохраняет URL из повторно полученного pending-платежа", async () => {

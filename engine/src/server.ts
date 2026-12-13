@@ -26,6 +26,7 @@ import { createCheckout, syncPending, handleWebhook, planView, billingConfigured
 import * as integ from "./integrations.js";
 import * as crmConnectors from "./crm-connectors.js";
 import * as mangoOffice from "./mango-office.js";
+import * as sipuni from "./sipuni.js";
 import { PLANS } from "./plans.js";
 import { checkNpd } from "./npd.js";
 import * as academy from "./academy.js";
@@ -50,6 +51,7 @@ const retentionTimer = setInterval(runDailyMaintenance, 24 * 60 * 60 * 1000);
 retentionTimer.unref();
 const MAX = 500 * 1048576;
 const bitrixSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: crmConnectors.BitrixSyncProgress; result?: crmConnectors.BitrixSyncProgress; error?: string; updated: number }>();
+const sipuniSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: sipuni.SyncProgress; result?: sipuni.SyncProgress; error?: string; updated: number }>();
 const mangoImports = new Set<string>();
 function launchBitrixSync(companyId: number, actor: store.User, days: number) {
   const running=bitrixSyncJobs.get(companyId);
@@ -66,6 +68,28 @@ function launchBitrixSync(companyId: number, actor: store.User, days: number) {
     const detail=(error instanceof Error?(error.stack||error.message):"Unknown sync error").replace(/https?:\/\/\S+/g,"[URL скрыта]").slice(0,1200);
     console.error("Bitrix sync failed",detail);
     const current=bitrixSyncJobs.get(companyId); if(current?.id===job.id) bitrixSyncJobs.set(companyId,{...current,status:"error",error:"Не удалось синхронизировать звонки. Проверьте вебхук, права и почту владельца.",updated:Date.now()});
+  });
+  return job;
+}
+function launchSipuniSync(companyId: number, actor: store.User, maxNew: number) {
+  const running = sipuniSyncJobs.get(companyId);
+  if (running?.status === "running") return running;
+  const job = { id: crypto.randomUUID(), status: "running" as const, progress: { scanned: 0, imported: 0, skipped: 0, duplicates: 0, errors: 0 }, updated: Date.now() };
+  sipuniSyncJobs.set(companyId, job);
+  const importer = (stream: http.IncomingMessage, owner: store.User, filename: string, managerId: number | null, externalId: string | undefined,
+    crm: { source: string; employeeId: string; callId: string }) => acceptUpload(stream, owner, filename, managerId, externalId, crm, true);
+  void sipuni.syncRecent(companyId, actor, maxNew, importer, (progress) => {
+    const current = sipuniSyncJobs.get(companyId);
+    if (current?.id === job.id) sipuniSyncJobs.set(companyId, { ...current, progress, updated: Date.now() });
+  }).then((result) => {
+    console.info("SIPuni sync completed", result);
+    const current = sipuniSyncJobs.get(companyId);
+    if (current?.id === job.id) sipuniSyncJobs.set(companyId, { ...current, status: "done", progress: result, result, updated: Date.now() });
+  }).catch((error) => {
+    sipuni.recordFailure(companyId, error);
+    console.error("SIPuni sync failed", error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "[URL скрыта]").slice(0, 400) : "unknown error");
+    const current = sipuniSyncJobs.get(companyId);
+    if (current?.id === job.id) sipuniSyncJobs.set(companyId, { ...current, status: "error", error: userMsg(error, "Не удалось синхронизировать SIPuni"), updated: Date.now() });
   });
   return job;
 }
@@ -1115,7 +1139,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/me") {
       const company = (store.db.prepare("SELECT name FROM companies WHERE id = ?").get(user.company_id) as { name: string } | undefined)?.name ?? "";
       const op = operator();
-      return send(res, 200, { user, company, dataBasisAccepted: store.hasDataBasisAcknowledgement(user.company_id), dataBasisVersion: store.DATA_BASIS_ACK_VERSION, access: store.companyAccess(user.company_id), stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
+      return send(res, 200, { user, company, dataBasisAccepted: store.hasDataBasisAcknowledgement(user.company_id), dataBasisVersion: store.DATA_BASIS_ACK_VERSION, access: store.companyAccess(user.company_id), stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" || user.role === "rop" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
     }
     if (req.method === "POST" && url === "/api/company/data-basis-acknowledgement") {
       const b = await json<{ version?: unknown }>(req);
@@ -1418,7 +1442,8 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { keys: integ.listKeys(user.company_id), base: siteUrl(req),
           crm: integ.crmLinks(user.company_id), managers: store.listUsers(user.company_id).filter((u: any) => u.role === "mgr" && u.active),
           crmEmployees: crmConnectors.listCrmEmployees(user.company_id),
-          crmConnections: { ...crmSummary, connections: { ...crmSummary.connections, mango: mangoOffice.connectionSummary(user.company_id,siteUrl(req)) } },
+          sipuniPilotEnabled: sipuni.isPilotCompany(user.company_id),
+          crmConnections: { ...crmSummary, connections: { ...crmSummary.connections, mango: mangoOffice.connectionSummary(user.company_id,siteUrl(req)), ...(sipuni.isPilotCompany(user.company_id) ? { sipuni: sipuni.connectionSummary(user.company_id) } : {}) } },
           webhook: w ? { url: w.url, enabled: !!w.enabled, secret: user.role === "owner" ? w.secret : null, last_status: w.last_status, last_at: w.last_at } : null });
       }
       try {
@@ -1438,6 +1463,25 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === "DELETE" && url === "/api/integrations/mango") {
           mangoOffice.disconnect(user); return send(res,200,{ok:true});
+        }
+        if (req.method === "POST" && url === "/api/integrations/sipuni/connect") {
+          throttle("sipuni-connect:" + user.id, 5);
+          const b = await json<{ user?: unknown; secret?: unknown }>(req);
+          return send(res, 200, await sipuni.testCredentials(user, String(b.user || ""), String(b.secret || "")));
+        }
+        if (req.method === "GET" && url === "/api/integrations/sipuni/sync") {
+          if (!sipuni.isPilotCompany(user.company_id)) throw new HttpError(403, "SIPuni сейчас доступен только в пилотном кабинете.");
+          return send(res, 200, sipuniSyncJobs.get(user.company_id) || { status: "idle" });
+        }
+        if (req.method === "POST" && url === "/api/integrations/sipuni/sync") {
+          throttle("sipuni-sync:" + user.company_id, 5);
+          const b = await json<{ limit?: unknown }>(req);
+          const actor = crmConnectors.syncActor(user.company_id);
+          if (!actor) throw new HttpError(403, "Проверьте подтверждение почты, доступ компании и правовые основания записи в кабинете.");
+          return send(res, 202, launchSipuniSync(user.company_id, actor, Math.max(1, Math.min(10, Math.trunc(Number(b.limit) || 5)))));
+        }
+        if (req.method === "DELETE" && url === "/api/integrations/sipuni") {
+          sipuni.disconnect(user); return send(res, 200, { ok: true });
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/event-token") {
           const b=await json<{applicationToken?:unknown}>(req);

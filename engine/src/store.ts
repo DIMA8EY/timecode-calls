@@ -913,6 +913,17 @@ export const MIGRATIONS: string[][] = [
       updated INTEGER NOT NULL
     )`,
   ],
+  [ // 29: пилотная интеграция SIPuni
+    `CREATE TABLE IF NOT EXISTS sipuni_connections (
+      company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+      config TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'connected',
+      last_sync INTEGER,
+      last_error TEXT,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL
+    )`,
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);

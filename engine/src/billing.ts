@@ -62,7 +62,7 @@ export function planView(companyId: number) {
 export async function createCheckout(user: User, planId: string, returnUrl: string, acceptance?:{accepted:boolean;offer:string;tariff:string;dpa:string}): Promise<{ id: string; url: string }> {
   if (process.env.CHECKOUT_ENABLED !== "1") throw new UserError("Онлайн-оплата временно закрыта до проверки безопасного платёжного сценария");
   if (!billingConfigured()) throw new UserError("Онлайн-оплата пока не подключена. Напишите нам, выставим счёт.");
-  if (user.role !== "owner") throw new UserError("Оплачивает тариф владелец компании");
+  if (user.role !== "owner" && user.role !== "rop") throw new UserError("Оплатить тариф может владелец или руководитель компании");
   const plan = planById(planId);
   if (!plan) throw new UserError("Неизвестный тариф");
   const legal=legalVersions();

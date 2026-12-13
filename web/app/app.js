@@ -184,7 +184,7 @@
       $("#auth").hidden = true; $("#app").classList.add("on");
       $("#acctName").textContent = me.name;
       $("#acctRole").textContent = ROLE_NAME[me.role] + " · " + info.company;
-      if (paidReturn && me.role === "owner") showPaymentResult(returnedPaymentId);
+      if (paidReturn && (me.role === "owner" || me.role === "rop")) showPaymentResult(returnedPaymentId);
       else go("dash");
       if (window.TimecodeHello) window.TimecodeHello.play();
       if (!paidReturn && sessionStorage.getItem("timecode_start_tour") === "1") {
@@ -326,7 +326,7 @@
     { k: "calls", t: "Звонки", i: "calls", r: ["owner", "rop"] },
     { k: "calls", t: "Мои звонки", i: "calls", r: ["mgr"] },
     { k: "upload", t: "Загрузить", i: "up", r: ["owner", "rop", "mgr"] },
-    { k: "train", t: "Тренажёр", i: "train", r: ["rop", "mgr"] },
+    { k: "train", t: "Тренажёр", i: "train", r: ["owner", "rop", "mgr"] },
     { k: "mytasks", t: "Мои задачи", i: "tasks", r: ["mgr"] },
     { k: "analytics", t: "Аналитика", i: "ana", r: ["owner", "rop", "mgr"] },
     { k: "audit", t: "Отчёт по звонкам", i: "report", r: ["owner", "rop"] },
@@ -335,7 +335,7 @@
     { k: "team", t: "Команда", i: "team", r: ["owner", "rop"] },
     { k: "rubric", t: "Оценочная карта", i: "rub", r: ["owner", "rop"] },
     { k: "integr", t: "Интеграции", i: "link", r: ["owner", "rop"] },
-    { k: "plans", t: "Тарифы", i: "pay", r: ["owner"] },
+    { k: "plans", t: "Тарифы", i: "pay", r: ["owner", "rop"] },
     { k: "settings", t: "Настройки", i: "set", r: ["owner", "rop", "mgr"] }
   ];
   var TITLES = { dash: "Дашборд", calls: "Звонки", call: "Разбор звонка", upload: "Загрузить записи", train: "Тренажёр", mytasks: "Мои задачи", rank: "Рейтинг менеджеров", analytics: "Аналитика", audit: "Отчёт по звонкам", problems: "Проблемы", team: "Команда", rubric: "Оценочная карта", settings: "Настройки", plans: "Тарифы", integr: "Интеграции", admin: "Админ-панель" };
@@ -376,7 +376,7 @@
       h("span", { class: "quota-caption" }, ["Осталось " + p.left + " из " + p.limit + " минут"]),
       p.trial ? h("span", { class: "quota-caption" }, ["Звонки и тренажёр расходуют общий лимит минут"]) : null,
       low && !expired ? h("span", { class: "quota-warning" }, ["Осталось не более 10% минут"]) : null,
-      me.role === "owner" ? h("button", { class: "quota-manage", type: "button", onclick: function () { go("plans"); } }, ["Управление тарифом"]) : null
+      me.role === "owner" || me.role === "rop" ? h("button", { class: "quota-manage", type: "button", onclick: function () { go("plans"); } }, ["Управление тарифом"]) : null
     ]);
     quota.appendChild(card);
   }
@@ -386,7 +386,7 @@
   }
   function paymentNotice() {
     var p = info && info.pendingPayment;
-    if (!p || me.role !== "owner") return null;
+    if (!p || (me.role !== "owner" && me.role !== "rop")) return null;
     // Закрытие действует для конкретного платежа и сохраняется при переходах по кабинету.
     try { if (window.localStorage.getItem("dismissedPendingPayment") === String(p.id)) return null; } catch (e) {}
     var resume = p.confirmationUrl && /^https:\/\//i.test(p.confirmationUrl);
@@ -463,10 +463,11 @@
   }
   function crmLogo(id) {
     var logos = { bitrix24: "bitrix24.svg", amocrm: "amocrm.svg", onecrm: "1c-crm.png" };
-    var width = id === "bitrix24" ? 68 : 42;
+    var width = id === "bitrix24" ? 68 : 54;
     var span = h("span", { class:"crm-mark crm-mark-" + id, "aria-hidden":"true", style:"box-sizing:border-box;display:grid;place-items:center;flex:none;width:" + width + "px;height:42px;overflow:hidden;border:1px solid var(--line,#e6ddd2);border-radius:12px;background:#fff" });
     if (logos[id]) span.appendChild(h("img", { src:"/assets/crm/" + logos[id], alt:"", loading:"lazy", decoding:"async", style:"display:block;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain" }));
     else if (id === "mango") span.appendChild(h("span", { style:"font:800 9px/1.05 Arial,sans-serif;letter-spacing:.02em;text-align:center;color:#ef5423" }, ["MANGO", h("br", {}), h("span", { style:"font-size:7px;letter-spacing:.11em" }, ["OFFICE"])]));
+    else if (id === "sipuni") span.appendChild(h("span", { style:"font:800 12px/1 Arial,sans-serif;letter-spacing:.02em;color:#e54b3c" }, ["sipuni"]));
     return span;
   }
   function firstName(name) {
@@ -2004,6 +2005,7 @@
       var crmConnections = (d.crmConnections && d.crmConnections.connections) || {};
       var bitrix = crmConnections.bitrix24 || { connected: false };
       var mango = crmConnections.mango || { connected: false, callbackUrl: "" };
+      var sipuni = crmConnections.sipuni || { connected: false, lastSync: null, lastError: null };
       var crm = d.crm || { links: [], unknown: [] }, managers = d.managers || [];
       var crmPanelNodes = {}, crmChoiceNodes = {};
       var crmPanel = h("div", { class: "crm-panel" });
@@ -2014,7 +2016,8 @@
         { id:"amocrm", mark:"amo", name:"amoCRM", desc:"Передача записей через API", ready:(d.keys || []).some(function (k) { return /amocrm/i.test(k.name); }) },
         { id:"onecrm", mark:"1C", name:"1С:CRM", desc:"Подключение через API", ready:(d.keys || []).some(function (k) { return /1с:crm|1c:crm/i.test(k.name); }) }
       ];
-      var activeCrm = bitrix.connected ? "bitrix24" : mango.connected ? "mango" : "";
+      if (d.sipuniPilotEnabled) crmChoices.splice(2, 0, { id:"sipuni", mark:"S", name:"SIPuni", desc:"Пилот · API записей телефонии", ready:!!sipuni.connected });
+      var activeCrm = bitrix.connected ? "bitrix24" : mango.connected ? "mango" : sipuni.connected ? "sipuni" : "";
       function selectCrm(id) {
         activeCrm = id;
         crmPanel.hidden = !id;
@@ -2193,6 +2196,68 @@
       crmPanel.appendChild(crmPanelNodes.mango);
       crmPanelNodes.mango.hidden=activeCrm!=="mango";
 
+      /* --- SIPuni: ограниченный пилот на одном кабинете --- */
+      if (d.sipuniPilotEnabled) {
+        var sipuniMsg=h("div",{hidden:true});
+        var sipuniStatus=h("p",{class:"sub2",style:"margin:8px 0"},[sipuni.connected?"Подключено · API статистики проверен" : "Не подключено"]);
+        var sipuniUser=h("input",{class:"inp",type:"text",inputmode:"numeric",autocomplete:"off",placeholder:"Номер SIPuni",style:"min-width:180px;flex:1"});
+        var sipuniSecret=h("input",{class:"inp",type:"password",autocomplete:"new-password",placeholder:sipuni.connected?"Ключ сохранён · введите новый, чтобы заменить":"Секретный ключ API статистики",style:"min-width:260px;flex:2"});
+        var sipuniConnect=h("button",{class:"btn",type:"button",disabled:!d.crmConnections.configured},[sipuni.connected?"Проверить и заменить доступ":"Проверить и подключить"]);
+        var sipuniSync=h("button",{class:"btn",type:"button",disabled:!sipuni.connected},["Проверить последние записи"]);
+        var sipuniDisconnect=h("button",{class:"btn-link danger",type:"button",disabled:!sipuni.connected},["Отключить SIPuni"]);
+        if(!d.crmConnections.configured) sipuniStatus.textContent="Сначала включите серверное шифрование интеграций; ключ SIPuni не будет сохранён открытым текстом.";
+        sipuniConnect.addEventListener("click",function(){
+          if(!sipuniUser.value.trim()||!sipuniSecret.value.trim()){sipuniMsg.hidden=false;sipuniMsg.className="err";sipuniMsg.textContent="Введите номер SIPuni и секретный ключ API статистики.";return;}
+          sipuniConnect.disabled=true;sipuniMsg.hidden=true;
+          jpost("/api/integrations/sipuni/connect",{user:sipuniUser.value,secret:sipuniSecret.value}).then(function(){sipuniUser.value="";sipuniSecret.value="";go("integr");})
+            .catch(function(e){sipuniMsg.hidden=false;sipuniMsg.className="err";sipuniMsg.textContent=e.message;})
+            .finally(function(){sipuniConnect.disabled=!d.crmConnections.configured;});
+        });
+        function pollSipuniSync(){
+          api("/api/integrations/sipuni/sync").then(function(s){
+            if(s.status==="running"){
+              var p=s.progress||{};sipuniMsg.hidden=false;sipuniMsg.className="sub2";
+              sipuniMsg.textContent="Проверено записей: "+(p.scanned||0)+" · загружено: "+(p.imported||0)+" · уже были: "+(p.duplicates||0)+". Идёт загрузка…";
+              setTimeout(pollSipuniSync,1000);return;
+            }
+            if(s.status==="error")throw new Error(s.error||"Не удалось синхронизировать SIPuni");
+            if(s.status==="done"){
+              var x=s.result||s.progress||{};sipuniMsg.hidden=false;sipuniMsg.className=x.errors?"err":"ok-msg";
+              sipuniMsg.textContent="Проверено: "+(x.scanned||0)+" · передано на разбор: "+(x.imported||0)+" · уже были: "+(x.duplicates||0)+" · ошибок: "+(x.errors||0)+"."+(x.skipped?" Пропущено: "+x.skipped+".":"");
+              sipuniSync.disabled=false;return;
+            }
+            throw new Error("Состояние проверки потеряно. Запустите её ещё раз.");
+          }).catch(function(e){sipuniMsg.hidden=false;sipuniMsg.className="err";sipuniMsg.textContent=e.message;sipuniSync.disabled=false;});
+        }
+        sipuniSync.addEventListener("click",function(){
+          sipuniSync.disabled=true;sipuniMsg.hidden=true;
+          jpost("/api/integrations/sipuni/sync",{limit:5}).then(pollSipuniSync)
+            .catch(function(e){sipuniMsg.hidden=false;sipuniMsg.className="err";sipuniMsg.textContent=e.message;sipuniSync.disabled=false;});
+        });
+        sipuniDisconnect.addEventListener("click",function(){
+          if(!confirm("Отключить SIPuni? Уже загруженные звонки останутся в Таймкоде."))return;
+          jdel("/api/integrations/sipuni").then(function(){go("integr");}).catch(function(e){sipuniMsg.hidden=false;sipuniMsg.className="err";sipuniMsg.textContent=e.message;});
+        });
+        crmPanelNodes.sipuni=h("div",{class:"card p crm-config"},[
+          h("b",{style:"font-size:16px"},["Пилотное подключение SIPuni · "+(info.company||"эта компания")]),
+          h("p",{class:"sub2",style:"margin:6px 0 12px"},["Проверяем API статистики и вручную импортируем последние записи. Автоматическую загрузку включим после проверки CSV, аудио и соответствия сотрудников."]),
+          sipuniStatus,sipuniMsg,
+          h("ol",{class:"sub2",style:"padding-left:22px"},[
+            h("li",{},["В SIPuni включите «Интеграции → Интеграция по API → Статистика»."]),
+            h("li",{},["Введите номер системы и секретный ключ. Таймкод проверит доступ через список операторов и сохранит ключ зашифрованным."]),
+            h("li",{},["Нажмите «Проверить последние записи». Если выгрузка содержит ID или имя оператора, свяжите его с менеджером в блоке ниже."])
+          ]),
+          h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap"},[sipuniUser,sipuniSecret,sipuniConnect]),
+          sipuni.connected?h("div",{class:"crm-subsection"},[
+            h("p",{class:"sub2"},[sipuni.lastSync?"Последняя проверка: "+when(sipuni.lastSync):"Ключи сохранены; записи ещё не проверялись.",sipuni.lastError?" · Последняя ошибка: "+sipuni.lastError:""]),
+            h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap"},[sipuniSync,sipuniDisconnect])
+          ]):null,
+          h("p",{class:"sub2"},[h("a",{href:"https://doc.sipuni.com/articles/636-642--poluchenie-statistiki/",target:"_blank",rel:"noopener noreferrer"},["Инструкция SIPuni API статистики"])," · Пилот открыт только в кабинете этой компании."])
+        ]);
+        crmPanel.appendChild(crmPanelNodes.sipuni);
+        crmPanelNodes.sipuni.hidden=activeCrm!=="sipuni";
+      }
+
       /* --- amoCRM: API-передача звонков из подключённой телефонии --- */
       function apiKeyPanel(title, crmName, source, copy) {
         var msg = h("div", { hidden:true });
@@ -2357,7 +2422,8 @@
       var planMsg = h("div", { hidden: true });
       box.appendChild(planMsg);
       var legalCheck = null;
-      if (legal && info.user && info.user.role === "owner") {
+      var canPay = info.user && (info.user.role === "owner" || info.user.role === "rop");
+      if (legal && canPay) {
         if (checkoutEnabled && configured) legalCheck = h("input", { type: "checkbox" });
         var terms = h("div", { class: "card p", style: "margin:12px 0" }, [
           h("p", {}, ["Перед оплатой ознакомьтесь с документами:"]),
@@ -2369,9 +2435,9 @@
         box.appendChild(terms);
       }
       box.appendChild(h("div", { class: "plans" }, plans.map(function (p) {
-        var isOwner = info.user && info.user.role === "owner";
+        var canPay = info.user && (info.user.role === "owner" || info.user.role === "rop");
         var btn = null;
-        if (isOwner && configured && legal && checkoutEnabled) {
+        if (canPay && configured && legal && checkoutEnabled) {
           btn = h("button", { class: "btn", type: "button", style: "margin-top:12px;width:100%" }, [p.id === (plan.id || "") ? "Продлить" : "Оплатить"]);
           btn.addEventListener("click", function () {
             if (!legalCheck || !legalCheck.checked) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = "Сначала примите оферту, тариф и поручение на обработку данных"; return; }
@@ -2381,7 +2447,7 @@
               location.href = r2.url;
             }).catch(function (e) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = e.message; btn.disabled = false; });
           });
-        } else if (isOwner) {
+        } else if (canPay) {
           var checkoutNote = !configured ? "Для онлайн-оплаты нужен ЮKassa. Или напишите нам — выставим счёт." : !legal ? "Оплата откроется после публикации оферты и приложений." : "Онлайн-оплата временно закрыта до проверки безопасного платёжного сценария.";
           btn = h("p", { class: "sub2", style: "margin-top:10px;font-size:12px" }, [checkoutNote]);
         }
