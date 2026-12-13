@@ -271,7 +271,7 @@ export async function consumePasswordResetToken(token: string, next: string): Pr
       db.exec("COMMIT");
       return false;
     }
-    db.prepare("UPDATE users SET pass_hash=?,recovery_hash=NULL WHERE id=?").run(passHash, row.user_id);
+    db.prepare("UPDATE users SET pass_hash=? WHERE id=?").run(passHash, row.user_id);
     db.prepare("DELETE FROM password_reset_tokens WHERE user_id=?").run(row.user_id);
     db.prepare("DELETE FROM sessions WHERE user_id=?").run(row.user_id);
     db.exec("COMMIT");
@@ -942,7 +942,6 @@ for (const ddl of [
   "ALTER TABLE calls ADD COLUMN kind TEXT",      // talk | no_contact: до ЛПР не дозвонились, в статистику не идёт
   "ALTER TABLE calls ADD COLUMN reason TEXT",
   "ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
-  "ALTER TABLE users ADD COLUMN recovery_hash TEXT",
   "ALTER TABLE clients ADD COLUMN photo TEXT",
 ]) { try { db.exec(ddl); } catch { /* колонка уже есть */ } }
 migrate();
@@ -1493,31 +1492,6 @@ export function deleteUser(actor: User, targetId: number) {
     db.prepare("DELETE FROM users WHERE id = ?").run(targetId);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
-}
-
-/* ---------- код восстановления: вход без почты, если забыл пароль ---------- */
-const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-/** Выдаёт новый код и сохраняет только его хеш: показать код можно один раз. Старый код перестаёт работать. */
-export async function createRecoveryCode(userId: number): Promise<string> {
-  const bytes = crypto.randomBytes(16);
-  const raw = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
-  db.prepare("UPDATE users SET recovery_hash = ? WHERE id = ?").run(await hashPassword(raw), userId);
-  return raw.match(/.{1,4}/g)!.join("-");
-}
-export function hasRecoveryCode(userId: number): boolean {
-  return !!(db.prepare("SELECT recovery_hash FROM users WHERE id = ?").get(userId) as { recovery_hash: string | null } | undefined)?.recovery_hash;
-}
-export async function recoverPassword(email: string, code: string, next: string): Promise<boolean> {
-  if (next.length < 8) throw new UserError("Новый пароль короче 8 символов");
-  const row = db.prepare("SELECT id, recovery_hash, active FROM users WHERE lower(email) = ?").get(email.trim().toLowerCase()) as
-    { id: number; recovery_hash: string | null; active: number } | undefined;
-  const raw = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  // Хеш считаем и для несуществующей почты: по времени ответа нельзя понять, есть ли такой пользователь.
-  const ok = await checkPassword(raw, row?.recovery_hash ?? DUMMY_HASH);
-  if (!row || !row.recovery_hash || !ok || row.active === 0) return false;
-  db.prepare("UPDATE users SET pass_hash = ?, recovery_hash = NULL WHERE id = ?").run(await hashPassword(next), row.id);
-  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(row.id);
-  return true;
 }
 
 export function managerBelongs(companyId: number, userId: number): boolean {

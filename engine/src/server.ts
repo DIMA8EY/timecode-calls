@@ -850,15 +850,6 @@ const server = http.createServer(async (req, res) => {
       if (!ok) throw new HttpError(400, "Ссылка недействительна, истекла или уже использована. Запросите новую.");
       return send(res, 200, { ok: true });
     }
-    if (req.method === "POST" && url === "/api/auth/recover") {
-      throttle("recover:" + ip, 8);
-      const b = await json<{ email: string; code: string; password: string }>(req);
-      let ok = false;
-      try { ok = await store.recoverPassword(String(b.email || ""), String(b.code || ""), String(b.password || "")); }
-      catch (e) { throw new HttpError(400, userMsg(e, "Не удалось сменить пароль")); }
-      if (!ok) throw new HttpError(400, "Почта или код восстановления не подходят");
-      return send(res, 200, { ok: true });
-    }
     if (req.method === "POST" && url === "/api/auth/logout") {
       const t = cookie(req, "sid");
       if (t) store.endSession(t);
@@ -1124,7 +1115,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/me") {
       const company = (store.db.prepare("SELECT name FROM companies WHERE id = ?").get(user.company_id) as { name: string } | undefined)?.name ?? "";
       const op = operator();
-      return send(res, 200, { user, company, dataBasisAccepted: store.hasDataBasisAcknowledgement(user.company_id), dataBasisVersion: store.DATA_BASIS_ACK_VERSION, access: store.companyAccess(user.company_id), stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), recovery: store.hasRecoveryCode(user.id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
+      return send(res, 200, { user, company, dataBasisAccepted: store.hasDataBasisAcknowledgement(user.company_id), dataBasisVersion: store.DATA_BASIS_ACK_VERSION, access: store.companyAccess(user.company_id), stt: hasStt(), llm: llmName(), tts: !!process.env.YANDEX_TTS_KEY, scenario: SCENARIO, isAdmin: store.isAdmin(user), verified: store.isEmailVerified(user.id), voice: store.getVoice(user.id), voices: VOICES, product: store.getProduct(user.company_id), avgCheck: store.getAvgCheck(user.company_id), quota: { limit: store.quota(user.company_id).limit, left: Math.max(0, store.minutesLeft(user.company_id)) }, trainerQuota: store.trainerQuota(user.company_id), plan: planView(user.company_id), billing: billingConfigured(), plans: PLANS, trialCallCount: user.role === "mgr" ? null : store.completedRealCallCount(user.company_id), pendingPayment: user.role === "owner" ? pendingPayment(user.company_id) : null, support: { email: op.email || null, telegram: op.telegram || null } });
     }
     if (req.method === "POST" && url === "/api/company/data-basis-acknowledgement") {
       const b = await json<{ version?: unknown }>(req);
@@ -1180,12 +1171,6 @@ const server = http.createServer(async (req, res) => {
       try { await store.changePassword(user.id, String(b.current || ""), String(b.next || ""), cookie(req, "sid")); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось сменить пароль")); }
       return send(res, 200, { ok: true });
-    }
-    if (req.method === "POST" && url === "/api/auth/recovery-code") {
-      throttle("pw:" + user.id);
-      const b = await json<{ password: string }>(req);
-      if (!(await store.login(user.email, String(b.password || "")))) throw new HttpError(400, "Пароль неверный");
-      return send(res, 200, { code: await store.createRecoveryCode(user.id) });
     }
     if (req.method === "GET" && url === "/api/rubric") {
       return send(res, 200, { rubric: RUBRIC.map(({ code, block, title, weight, looksFor }) => ({ code, block, title, weight, looksFor })) });

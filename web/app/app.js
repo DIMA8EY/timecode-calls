@@ -1964,32 +1964,13 @@
       pmsg, h("div", { class: "fields" }, fields), psave
     ]));
 
-    if (!isMgr) { r.appendChild(pwCard()); r.appendChild(recoveryCard()); }
-  }
-
-  /* ===================== код восстановления ===================== */
-  function recoveryCard() {
-    var status = h("p", { class: "sub2", style: "margin:6px 0 10px" }, [info.recovery ? "Код восстановления создан. Если забудете пароль, войдите по нему на экране входа." : "Кода пока нет. Создайте его и сохраните: без почты это единственный способ вернуть доступ, если забудете пароль."]);
-    var btn = h("button", { class: "btn ghost", type: "button" }, [info.recovery ? "Создать новый код" : "Создать код восстановления"]);
-    btn.addEventListener("click", function () {
-      var close, err = h("div", { class: "err", hidden: true });
-      var pw = h("input", { class: "inp", type: "password", placeholder: "Ваш текущий пароль", autocomplete: "current-password" });
-      var ok = h("button", { class: "btn", type: "button" }, ["Показать код"]);
-      var body = h("div", {}, [h("p", {}, ["Подтвердите пароль. Код покажем один раз, старый код перестанет работать."]), err, h("div", { class: "fields" }, [pw])]);
-      ok.addEventListener("click", function () {
-        err.hidden = true; ok.disabled = true;
-        jpost("/api/auth/recovery-code", { password: pw.value }).then(function (d) {
-          info.recovery = true; status.textContent = "Код восстановления создан. Если забудете пароль, войдите по нему на экране входа."; btn.textContent = "Создать новый код";
-          body.innerHTML = "";
-          body.appendChild(h("p", {}, ["Сохраните код в надёжном месте, например в менеджере паролей. Больше мы его не покажем."]));
-          body.appendChild(h("div", { class: "mono", style: "font-size:22px;letter-spacing:.06em;padding:14px;border:1px dashed var(--acc);border-radius:10px;text-align:center;user-select:all" }, [d.code]));
-          ok.remove();
-        }).catch(function (e) { err.hidden = false; err.textContent = e.message; ok.disabled = false; });
-      });
-      close = openModal("Код восстановления", [body, h("div", { class: "row" }, [h("button", { class: "btn ghost", type: "button", onclick: function () { close(); } }, ["Закрыть"]), ok])]);
-      pw.focus();
-    });
-    return h("div", { class: "card p" }, [h("b", { style: "font-size:15px" }, ["Код восстановления"]), status, btn]);
+    if (!isMgr) {
+      r.appendChild(pwCard());
+      r.appendChild(h("div", { class: "card p" }, [
+        h("b", { style: "font-size:15px" }, ["Если забыли пароль"]),
+        h("p", { class: "sub2", style: "margin:6px 0 0" }, ["На экране входа нажмите «Забыли пароль?» — ссылка для смены пароля придёт на почту аккаунта и будет действовать 30 минут."])
+      ]));
+    }
   }
   function showRecover() {
     var box = $("#auth"); box.hidden = false; box.innerHTML = "";
@@ -2009,30 +1990,6 @@
       h("h1", {}, ["Восстановление доступа"]),
       h("p", { class: "sub" }, ["Укажите почту аккаунта. Мы отправим одноразовую ссылку, чтобы задать новый пароль. Она действует 30 минут."]),
       err, h("div", { class: "fields" }, [email]), go2,
-      h("div", { class: "switch" }, [h("button", { type: "button", onclick: showRecoveryCode }, ["У меня есть код восстановления"])]),
-      h("div", { class: "switch" }, [h("button", { type: "button", onclick: function () { showAuth("login"); } }, ["← Назад ко входу"])])
-    ]));
-    email.focus();
-  }
-  function showRecoveryCode() {
-    var box = $("#auth"); box.hidden = false; box.innerHTML = "";
-    var err = h("div", { class: "err", hidden: true });
-    var email = h("input", { class: "inp", name: "email", "aria-label": "Почта", type: "email", placeholder: "Почта", autocomplete: "username" });
-    var code = h("input", { class: "inp", name: "recovery-code", "aria-label": "Код восстановления", placeholder: "Код восстановления", autocomplete: "off" });
-    var pass = h("input", { class: "inp", name: "new-password", "aria-label": "Новый пароль", type: "password", placeholder: "Новый пароль, не короче 8 символов", autocomplete: "new-password" });
-    var go2 = h("button", { class: "btn", type: "button" }, ["Сменить пароль"]);
-    go2.addEventListener("click", function () {
-      err.hidden = true; go2.disabled = true;
-      jpost("/api/auth/recover", { email: email.value, code: code.value, password: pass.value })
-        .then(function () { showAuth("login", "Пароль изменён. Войдите с новым паролем."); })
-        .catch(function (e) { err.hidden = false; err.textContent = e.message; go2.disabled = false; });
-    });
-    box.appendChild(h("div", { class: "auth-box" }, [
-      h("div", { class: "brand" }, [h("span", { class: "logo", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M3 12h3"/><path pathLength="1" d="M6 12 8.5 5"/><path pathLength="1" d="M8.5 5 12.5 19"/><path pathLength="1" d="M12.5 19 15 10"/><path pathLength="1" d="M15 10l1.8 4"/><path pathLength="1" d="M16.8 14H21"/></svg>' }), h("span", {}, [h("b", {}, ["Таймкод"])])]),
-      h("h1", {}, ["Восстановление доступа"]),
-      h("p", { class: "sub" }, ["Введите почту, сохранённый код восстановления и новый пароль."]),
-      err, h("div", { class: "fields" }, [email, code, pass]), go2,
-      h("div", { class: "switch" }, [h("button", { type: "button", onclick: showRecover }, ["← Восстановить по ссылке на почту"])]),
       h("div", { class: "switch" }, [h("button", { type: "button", onclick: function () { showAuth("login"); } }, ["← Назад ко входу"])])
     ]));
     email.focus();

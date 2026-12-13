@@ -407,17 +407,16 @@ describe("сотрудники и восстановление", () => {
     expect(await s.login("m@staff.ru", "password123")).toBeNull();
     await s.addUser(o.company_id, "Мик снова", "m@staff.ru", "mgr", "password123"); // почта свободна
   });
-  it("код восстановления работает один раз и сбрасывает сессии", async () => {
-    const u = await s.registerCompany("Код", "Кира", "k@code.ru", "password123");
+  it("ссылка сброса пароля работает один раз и сбрасывает сессии", async () => {
+    const u = await s.registerCompany("Сброс", "Кира", "k@reset.ru", "password123");
     const tok = s.startSession(u.id);
-    const code = await s.createRecoveryCode(u.id);
-    expect(code).toMatch(/^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
-    expect(await s.recoverPassword("k@code.ru", "WRONG-CODE-0000-1111", "newpassword1")).toBe(false);
-    expect(await s.recoverPassword("K@code.ru", code.toLowerCase(), "newpassword1")).toBe(true);
-    expect((await s.login("k@code.ru", "newpassword1"))?.id).toBe(u.id);
+    const reset = s.createPasswordResetToken("K@reset.ru");
+    expect(reset).not.toBeNull();
+    expect(await s.consumePasswordResetToken(reset!.token, "newpassword1")).toBe(true);
+    expect((await s.login("k@reset.ru", "newpassword1"))?.id).toBe(u.id);
     expect(s.userBySession(tok)).toBeNull();
-    expect(await s.recoverPassword("k@code.ru", code, "another-pass1")).toBe(false); // код одноразовый
-    expect(await s.recoverPassword("nobody@code.ru", code, "another-pass1")).toBe(false);
+    expect(await s.consumePasswordResetToken(reset!.token, "another-pass1")).toBe(false); // ссылка одноразовая
+    expect(s.createPasswordResetToken("nobody@reset.ru")).toBeNull();
   });
   it("«не дозвонился» не попадает в рейтинг и аналитику, но считается в попытках", async () => {
     const o = await s.registerCompany("Секретарь", "Сеня", "s@sec.ru", "password123");
