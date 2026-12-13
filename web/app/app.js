@@ -15,6 +15,20 @@
     return e;
   }
   function mmss(s) { s = Math.round(s || 0); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+  function dativeFirstName(value) {
+    var name = String(value || "").trim().split(/\s+/)[0] || "";
+    var lower = name.toLocaleLowerCase("ru-RU");
+    if (lower === "павел") return name.slice(0, -2) + "лу";
+    if (lower === "лев") return name.slice(0, -2) + "ьву";
+    if (lower === "любовь") return name.slice(0, -1) + "и";
+    if (/ия$/i.test(name)) return name.slice(0, -2) + "ии";
+    if (/ий$/i.test(name)) return name.slice(0, -2) + "ию";
+    if (/й$/i.test(name)) return name.slice(0, -1) + "ю";
+    if (/[ая]$/i.test(name)) return name.slice(0, -1) + "е";
+    if (/ь$/i.test(name)) return name.slice(0, -1) + "ю";
+    if (/[бвгджзклмнпрстфхцчшщ]$/i.test(name)) return name + "у";
+    return name;
+  }
   function when(ms) {
     return new Date(ms).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   }
@@ -1859,7 +1873,7 @@
         return;
       }
       if (!staffName || !staffEmail || !f.pass.value) return note(false, "Заполните имя, почту и пароль сотрудника");
-      askModal("Создать аккаунт и отправить вход?", "Сотруднику " + staffName + " («" + staffEmail + "») придёт одноразовая ссылка на вход, действующая 30 минут. Пароль останется тем, который вы задали, и в письме отправлен не будет.", "Создать и отправить", function () {
+      askModal("Создать аккаунт и отправить вход?", "Сотруднику " + dativeFirstName(staffName) + " («" + staffEmail + "») придёт одноразовая ссылка на вход, действующая 30 минут. Пароль останется тем, который вы задали, и в письме отправлен не будет.", "Создать и отправить", function () {
         add.disabled = true;
         jpost("/api/users", { name: staffName, email: staffEmail, role: staffRole, password: f.pass.value }).then(function (data) {
           if (data.mailed) note(true, "Аккаунт создан. Ссылка для входа отправлена на " + staffEmail + ". Пароль сообщите сотруднику отдельно.");
