@@ -1812,7 +1812,7 @@
         var crmEmployees=d.crmEmployees||[];
         if(crmEmployees.length) {
           var crmCards=crmEmployees.map(function(employee){
-            var select=h("select",{class:"inp",style:"min-width:190px"},[h("option",{value:""},["Связать с менеджером…"])].concat(d.users.filter(function(x){return x.role==="mgr"&&x.active}).map(function(x){return h("option",{value:String(x.id)},[x.name]);})));
+            var select=h("select",{class:"inp crm-employee-select"},[h("option",{value:""},["Связать с менеджером…"])].concat(d.users.filter(function(x){return x.role==="mgr"&&x.active}).map(function(x){return h("option",{value:String(x.id)},[x.name]);})));
             if(employee.managerId)select.value=String(employee.managerId);
             var linkButton=h("button",{class:"btn ghost sm",type:"button",onclick:function(){
               if(!select.value)return note(false,"Выберите менеджера Таймкода");
@@ -1824,9 +1824,9 @@
               nameWrap.scrollIntoView({behavior:"smooth",block:"center"});f.email.focus();
               note(true,"Укажите почту и временный пароль в форме ниже, затем свяжите созданный кабинет с CRM-ID.");
             }},["Создать кабинет"]);
-            return h("div",{class:"row-flex",style:"gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line,#e6ddd2)"},[
-              h("div",{style:"min-width:190px;flex:1"},[h("b",{},[employee.name]),h("div",{class:"sub2"},[employee.source+" · ID "+employee.employeeId+" · "+employee.calls+" звонков"])]),
-              employee.managerId?h("span",{class:"tag good"},["В команде: "+employee.managerName]):h("span",{class:"tag mute"},["Кабинет не создан"]),select,linkButton,createCabinet
+            return h("div",{class:"crm-employee-row"},[
+              h("div",{class:"crm-employee-info"},[h("b",{},[employee.name]),h("div",{class:"sub2"},[employee.source+" · ID "+employee.employeeId+" · "+employee.calls+" звонков"])]),
+              h("div",{class:"crm-employee-actions"},[employee.managerId?h("span",{class:"tag good"},["В команде: "+employee.managerName]):h("span",{class:"tag mute"},["Кабинет не создан"]),select,linkButton,createCabinet])
             ]);
           });
           box.appendChild(h("div",{class:"card p"},[
