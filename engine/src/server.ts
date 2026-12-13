@@ -58,18 +58,22 @@ function launchBitrixSync(companyId: number, actor: store.User, days: number) {
   void crmConnectors.syncBitrix(actor,days,importer,(progress)=>{
     const current=bitrixSyncJobs.get(companyId); if(current?.id===job.id) bitrixSyncJobs.set(companyId,{...current,progress,updated:Date.now()});
   }).then((result)=>{
+    console.info("Bitrix sync completed",result);
     const current=bitrixSyncJobs.get(companyId); if(current?.id===job.id) bitrixSyncJobs.set(companyId,{...current,status:"done",progress:result,result,updated:Date.now()});
   }).catch(()=>{
+    console.error("Bitrix sync failed");
     const current=bitrixSyncJobs.get(companyId); if(current?.id===job.id) bitrixSyncJobs.set(companyId,{...current,status:"error",error:"Не удалось синхронизировать звонки. Проверьте вебхук, права и почту владельца.",updated:Date.now()});
   });
   return job;
 }
 function pollConnectedBitrix(){
-  for(const companyId of crmConnectors.connectedBitrixCompanyIds()) {
+  const companies=crmConnectors.connectedBitrixCompanyIds();let started=0;
+  for(const companyId of companies) {
     if(bitrixSyncJobs.get(companyId)?.status==="running") continue;
     const actor=crmConnectors.syncActor(companyId);
-    if(actor) launchBitrixSync(companyId,actor,3);
+    if(actor){launchBitrixSync(companyId,actor,3);started++;}
   }
+  if(companies.length)console.info("Bitrix scheduled poll",{connections:companies.length,started});
 }
 const bitrixPollTimer=setInterval(pollConnectedBitrix,180000);
 bitrixPollTimer.unref();
