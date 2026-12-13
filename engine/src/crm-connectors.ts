@@ -35,10 +35,13 @@ export function connectionSummary(companyId: number, baseUrl = "") {
     const r = row(companyId, source);
     out[source] = r ? { connected: true, status: r.status, lastSync: r.last_sync, lastError: r.last_error } : { connected: false, status: "disconnected", lastSync: null, lastError: null };
   }
+  return { configured: !!process.env.INTEGRATION_ENCRYPTION_KEY && process.env.INTEGRATION_ENCRYPTION_KEY.length >= 32, connections: out,
+    bitrixEvent: bitrixEventInfo(companyId, baseUrl) };
+}
+export function bitrixEventInfo(companyId: number, baseUrl = "") {
   if(row(companyId,"bitrix24")) store.db.prepare("INSERT OR IGNORE INTO bitrix_event_endpoints(company_id,endpoint_id,created,updated) VALUES(?,?,?,?)").run(companyId,crypto.randomUUID(),now(),now());
   const event = store.db.prepare("SELECT endpoint_id,application_token_hash FROM bitrix_event_endpoints WHERE company_id=?").get(companyId) as {endpoint_id:string;application_token_hash:string|null}|undefined;
-  return { configured: !!process.env.INTEGRATION_ENCRYPTION_KEY && process.env.INTEGRATION_ENCRYPTION_KEY.length >= 32, connections: out,
-    bitrixEvent: event ? { url: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/events/" + event.endpoint_id, configured: !!event.application_token_hash } : null };
+  return event ? { url: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/events/" + event.endpoint_id, configured: !!event.application_token_hash } : null;
 }
 export async function saveBitrixWebhook(user: User, value: string) {
   if (user.role === "mgr") throw new UserError("Подключение настраивает владелец или РОП");

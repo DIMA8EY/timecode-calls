@@ -2138,23 +2138,25 @@
         if (!confirm("Отключить Битрикс24? Уже загруженные звонки останутся в Таймкоде.")) return;
         jdel("/api/integrations/bitrix24").then(function () { go("integr"); }).catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; });
       });
-      var eventInfo=(d.crmConnections&&d.crmConnections.bitrixEvent)||null;
       var bitrixEventPanel=null;
-      if(eventInfo&&bitrix.connected){
-        var eventState=h("span",{class:"tag "+(eventInfo.configured?"good":"mute")},[eventInfo.configured?"Событие подключено":"Только фоновая проверка"]);
-        var eventToken=h("input",{class:"inp",type:"password",autocomplete:"off",placeholder:"Application token исходящего вебхука Bitrix24",style:"flex:1;min-width:220px"});
-        var saveEvent=h("button",{class:"btn",type:"button"},[eventInfo.configured?"Обновить токен":"Сохранить токен"]);
-        saveEvent.addEventListener("click",function(){saveEvent.disabled=true;jpost("/api/integrations/bitrix24/event-token",{applicationToken:eventToken.value}).then(function(){eventToken.value="";eventState.className="tag good";eventState.textContent="Событие подключено";bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Событие Bitrix24 подключено. Новые звонки будут запускать синхронизацию сразу.";}).catch(function(e){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent=e.message;}).finally(function(){saveEvent.disabled=false;});});
-        var copyEvent=h("button",{class:"btn ghost sm",type:"button"},["Скопировать адрес"]);
-        copyEvent.addEventListener("click",function(){if(!navigator.clipboard)return; navigator.clipboard.writeText(eventInfo.url).then(function(){bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Адрес обработчика скопирован.";}).catch(function(){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent="Не удалось скопировать адрес. Выделите его и скопируйте вручную.";});});
-        bitrixEventPanel=h("div",{class:"crm-subsection"},[
-          h("b",{style:"font-size:15px"},["Быстрая загрузка по событию Bitrix24"]),
-          h("p",{class:"sub2"},["В настройках исходящего вебхука Bitrix24 укажите событие ONVOXIMPLANTCALLEND и адрес обработчика. Затем вставьте его Application token сюда. Событие запускает импорт сразу; проверка раз в три минуты подхватит запись, если аудио появится позже."]),
-          eventState,h("code",{class:"mono",style:"overflow-wrap:anywhere;display:block;padding:10px;border:1px solid var(--line,#e6ddd2);border-radius:10px"},[eventInfo.url]),
-          h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:8px"},[copyEvent]),
-          h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:8px"},[eventToken,saveEvent]),
-          h("p",{class:"sub2"},["Для ФИО сотрудника включите для входящего вебхука право чтения пользователей (user_brief). Без него звонки загрузятся, но сотрудник будет показан по ID."])
-        ]);
+      if(bitrix.connected){
+        bitrixEventPanel=h("div",{class:"crm-subsection"},[h("b",{style:"font-size:15px"},["Быстрая загрузка по событию Bitrix24"]),h("p",{class:"sub2"},["Загружаем адрес обработчика события…"])]);
+        api("/api/integrations/bitrix24/event").then(function(eventInfo){
+          var eventState=h("span",{class:"tag "+(eventInfo.configured?"good":"mute")},[eventInfo.configured?"Событие подключено":"Только фоновая проверка"]);
+          var eventToken=h("input",{class:"inp",type:"password",autocomplete:"off",placeholder:"Application token исходящего вебхука Bitrix24",style:"flex:1;min-width:220px"});
+          var saveEvent=h("button",{class:"btn",type:"button"},[eventInfo.configured?"Обновить токен":"Сохранить токен"]);
+          saveEvent.addEventListener("click",function(){saveEvent.disabled=true;jpost("/api/integrations/bitrix24/event-token",{applicationToken:eventToken.value}).then(function(){eventToken.value="";eventState.className="tag good";eventState.textContent="Событие подключено";bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Событие Bitrix24 подключено. Новые звонки будут запускать синхронизацию сразу.";}).catch(function(e){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent=e.message;}).finally(function(){saveEvent.disabled=false;});});
+          var copyEvent=h("button",{class:"btn ghost sm",type:"button"},["Скопировать адрес"]);
+          copyEvent.addEventListener("click",function(){if(!navigator.clipboard)return; navigator.clipboard.writeText(eventInfo.url).then(function(){bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Адрес обработчика скопирован.";}).catch(function(){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent="Не удалось скопировать адрес. Выделите его и скопируйте вручную.";});});
+          bitrixEventPanel.replaceChildren(
+            h("b",{style:"font-size:15px"},["Быстрая загрузка по событию Bitrix24"]),
+            h("p",{class:"sub2"},["В настройках исходящего вебхука Bitrix24 укажите событие ONVOXIMPLANTCALLEND и адрес обработчика. Затем вставьте его Application token сюда. Событие запускает импорт сразу; проверка раз в три минуты подхватит запись, если аудио появится позже."]),
+            eventState,h("code",{class:"mono",style:"overflow-wrap:anywhere;display:block;padding:10px;border:1px solid var(--line,#e6ddd2);border-radius:10px"},[eventInfo.url]),
+            h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:8px"},[copyEvent]),
+            h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:8px"},[eventToken,saveEvent]),
+            h("p",{class:"sub2"},["Для отображения ФИО сотрудника входящий вебхук Bitrix24 должен иметь право чтения пользователей (user_brief)."])
+          );
+        }).catch(function(e){bitrixEventPanel.appendChild(h("p",{class:"err"},["Не удалось загрузить настройку события: "+e.message]));});
       }
       crmPanelNodes.bitrix24 = h("div", { class: "card p crm-config" }, [
         h("b", { style: "font-size:16px" }, ["Подключение Битрикс24"]),

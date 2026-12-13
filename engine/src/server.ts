@@ -1375,6 +1375,9 @@ const server = http.createServer(async (req, res) => {
           webhook: w ? { url: w.url, enabled: !!w.enabled, secret: user.role === "owner" ? w.secret : null, last_status: w.last_status, last_at: w.last_at } : null });
       }
       try {
+        if (req.method === "GET" && url === "/api/integrations/bitrix24/event") {
+          return send(res, 200, crmConnectors.bitrixEventInfo(user.company_id, siteUrl(req)));
+        }
         if (req.method === "GET" && url === "/api/integrations/bitrix24/sync") {
           return send(res, 200, bitrixSyncJobs.get(user.company_id) || { status: "idle" });
         }
