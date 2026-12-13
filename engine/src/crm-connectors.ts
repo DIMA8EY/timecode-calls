@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import * as store from "./store.js";
 import { UserError } from "./errors.js";
-import { checkWebhookUrl } from "./integrations.js";
+import { checkWebhookUrl, managerByCrmId } from "./integrations.js";
 import type { User } from "./store.js";
 
 const now = () => Date.now();
@@ -177,7 +177,8 @@ export async function syncBitrix(user: User, days: number, importAudio: (stream:
         const stamp = String(call.CALL_START_DATE || "").replace(/[^0-9]/g, "").slice(0, 14);
         const filename = `bitrix24-${callId}-${stamp || Date.now()}${ext}`;
         const stream = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream) as unknown as IncomingMessage;
-        await importAudio(stream, user, filename, null, undefined, { source: "bitrix24", employeeId: String(call.PORTAL_USER_ID || ""), callId });
+        const managerId = managerByCrmId(user.company_id, "bitrix24", crmEmployeeId);
+        await importAudio(stream, user, filename, managerId, undefined, { source: "bitrix24", employeeId: crmEmployeeId, callId });
         imported++;
         progress({ scanned, imported, skipped, duplicates });
       }

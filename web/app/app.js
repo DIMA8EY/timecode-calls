@@ -2326,7 +2326,7 @@
     api("/api/billing/status").then(function (d) {
       box.innerHTML = "";
       var plan = d.plan || {}, plans = d.plans || [], configured = !!d.configured, checkoutEnabled = !!d.checkoutEnabled, legal = d.legal;
-      var q = plan, used = q.limit - q.left;
+      var q = plan;
 
       // текущий план
       var planName = q.id ? ("«" + (q.name || q.id) + "»") : "пробный";
@@ -2334,7 +2334,7 @@
         : ("Тариф " + planName + (q.until ? (", действует до " + when(q.until)) : "") + ". Лимит — " + q.limit + " минут распознавания в 30 дней.");
       box.appendChild(h("div", { class: "card p" }, [
         h("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap" }, [h("b", {}, ["Ваш тариф: " + planName]), h("span", { class: "mono" }, ["осталось " + q.left + " из " + q.limit + " мин"])]),
-        h("div", { class: "tbar", style: "margin-top:10px" }, [h("span", { class: "tm", style: "width:" + Math.min(100, Math.round(used / q.limit * 100)) + "%" }), h("span", { class: "tc", style: "opacity:.15" })]),
+        h("div", { class: "quota-track", style: "margin-top:10px", role: "meter", "aria-label": q.trial ? "Остаток пробных минут" : "Остаток минут тарифа", "aria-valuemin": "0", "aria-valuemax": String(q.limit), "aria-valuenow": String(q.left), "aria-valuetext": q.left + " из " + q.limit + " минут" }, [h("i", { style: "width:" + (q.limit > 0 ? Math.max(0, Math.min(100, q.left / q.limit * 100)) : 0) + "%" })]),
         h("p", { class: "sub2", style: "margin:10px 0 0" }, [hint])
       ]));
 
