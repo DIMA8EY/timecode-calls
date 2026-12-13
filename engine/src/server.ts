@@ -60,8 +60,9 @@ function launchBitrixSync(companyId: number, actor: store.User, days: number) {
   }).then((result)=>{
     console.info("Bitrix sync completed",result);
     const current=bitrixSyncJobs.get(companyId); if(current?.id===job.id) bitrixSyncJobs.set(companyId,{...current,status:"done",progress:result,result,updated:Date.now()});
-  }).catch(()=>{
-    console.error("Bitrix sync failed");
+  }).catch((error)=>{
+    const detail=(error instanceof Error?error.message:"Unknown sync error").replace(/https?:\/\/\S+/g,"[URL скрыта]").slice(0,240);
+    console.error("Bitrix sync failed",detail);
     const current=bitrixSyncJobs.get(companyId); if(current?.id===job.id) bitrixSyncJobs.set(companyId,{...current,status:"error",error:"Не удалось синхронизировать звонки. Проверьте вебхук, права и почту владельца.",updated:Date.now()});
   });
   return job;
