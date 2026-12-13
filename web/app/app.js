@@ -823,18 +823,18 @@
           h("td", { class: "mono" }, [c.duration != null ? mmss(c.duration) : "—"]),
           h("td", {}, [c.score!=null?scoreTag(c.score):"—"]),
           h("td", {class:"criteria-cell"}, crit.length?crit:"—"),
-          h("td", {}, [c.loss_at != null ? h("span", { class: "tag warn mono", title: "Следующий шаг не подтверждён; это сигнал риска, а не факт потери клиента" }, [mmss(c.loss_at)]) : h("span", { style: "color:var(--ink3)" }, ["—"])]),
+          h("td", {}, [c.loss_at != null ? h("span", { class: "tag warn mono", title: "Не подтверждены дата и время следующего контакта. Это может затруднить продолжение диалога, но не означает, что сделка сорвана." }, [mmss(c.loss_at)]) : h("span", { style: "color:var(--ink3)" }, ["—"])]),
           h("td", {}, [next?(next.verdict==="ok"?"Назначен следующий шаг":next.verdict==="warn"?"Частично":"Нет следующего шага"):"—"]),
           h("td", {}, [statusTag(c), c.status === "error" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-top:6px", onclick: function (e) { retryFromList(c, e); } }, ["Повторить"]) : null, me.role !== "mgr" ? h("button", { class: "delcall", type: "button", title: "Удалить запись", "aria-label": "Удалить запись", html: trashSvg, onclick: function (e) { deleteFromList(c, e); } }) : null])
         ]);
       });
       var mobileRows=list.map(function(c){return h("button",{class:"mobile-call",type:"button",onclick:function(){state.call=c.id;go("call");}},[
         h("b",{},[c.manager_name||"Менеджер не указан"]),h("span",{},[when(c.created)+" · "+(c.duration!=null?mmss(c.duration):"—")]),
-        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{},[c.loss_at!=null?"Риск без следующего шага · "+mmss(c.loss_at):"Риск не отмечен"]), c.status === "error" ? h("span", { class: "tag bad", onclick: function (e) { retryFromList(c, e); } }, ["Повторить обработку"]) : null, me.role !== "mgr" ? h("span", { class: "delcall mobile-del", title: "Удалить запись", onclick: function (e) { deleteFromList(c, e); } , html: trashSvg }) : null
+        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{title:"Этот индикатор проверяет только договорённость о следующем шаге. Остальные ошибки показаны в оценочной карте."},[c.loss_at!=null?"Риск потери контакта · "+mmss(c.loss_at):"Сигнал по следующему шагу не отмечен"]), c.status === "error" ? h("span", { class: "tag bad", onclick: function (e) { retryFromList(c, e); } }, ["Повторить обработку"]) : null, me.role !== "mgr" ? h("span", { class: "delcall mobile-del", title: "Удалить запись", onclick: function (e) { deleteFromList(c, e); } , html: trashSvg }) : null
       ]);});
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [
         h("table", { style: "min-width:1080px" }, [
-          h("thead", {}, [h("tr", {}, ["Когда", "Менеджер", "Исход звонка", "Длительность", "Оценка", "Этапы разговора", "Риск без шага", "Следующий шаг", "Статус разбора"].map(function (t) { return h("th", {}, [t]); }))]),
+          h("thead", {}, [h("tr", {}, ["Когда", "Менеджер", "Исход звонка", "Длительность", "Оценка", "Этапы разговора", "Риск потери контакта", "Следующий шаг", "Статус разбора"].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, rows)
         ])
       ]),h("div",{class:"mobile-calls"},mobileRows)]));
@@ -997,7 +997,7 @@
       }
       if (c.kind !== "no_contact") box.appendChild(h("div", { class: "card p", style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
         h("span", { class: "big-score" }, [c.score + " из 100"]),
-        c.loss_at != null ? h("span", { class: "tag warn mono" }, ["риск без следующего шага · " + mmss(c.loss_at)]) : null
+        c.loss_at != null ? h("span", { class: "tag warn mono", title: "Не подтверждены дата и время следующего контакта. Это сигнал о риске продолжения диалога, а не факт потери сделки." }, ["Риск потери контакта · " + mmss(c.loss_at)]) : null
       ]));
       if (c.kind !== "no_contact") {
         var evaluated = (c.findings || []).filter(function (f) { return f.verdict !== "na" && !f.demoted; });
@@ -1040,7 +1040,7 @@
         h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Аудиофайл сейчас недоступен. Расшифровка и оценка сохранены. Если исходный файл остался у вас, обратитесь в поддержку."])
       ]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Проверка по оценочной карте"])]), findingsList(c.findings, c.manager_id ? c.manager_name : "")]));
-      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), h("span", { class: "hint" }, ["отметка в конце: следующий шаг не подтверждён; это сигнал риска"])]), transcriptBox(c.transcript, c.loss_at)]));
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), h("span", { class: "hint" }, ["Янтарная отметка показывает конец разговора без подтверждённых даты и времени следующего контакта."])]), transcriptBox(c.transcript, c.loss_at)]));
     }).catch(function (e) { fail(box, e); });
   }
 

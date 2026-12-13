@@ -250,7 +250,7 @@ tbody tr:hover { background: var(--sunk); }
 .ln { display: grid; grid-template-columns: 46px 68px minmax(0,1fr); gap: 11px; padding: 8px 17px; font-size: 13.5px; }
 .ln:hover { background: var(--sunk); }
 .ln.cur { background: var(--acc-soft); }
-.ln.lossline { box-shadow: inset 3px 0 0 var(--bad); }
+.ln.lossline { background:var(--warn-soft); box-shadow: inset 3px 0 0 var(--warn); }
 .ln .t { font-family: var(--m); font-size: 12px; color: var(--ink3); }
 .ln .w { font-size: 12.5px; color: var(--ink3); }
 .ln.mgr .w { color: var(--acc); font-weight: 600; }

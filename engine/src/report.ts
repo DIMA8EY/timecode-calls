@@ -75,7 +75,7 @@ tr:last-child td{border-bottom:0}
 
 <div class="card"><div class="pad">
   <div class="big">${s.score}<span> из 100</span></div>
-  ${a.lossAt != null ? `<p style="margin:10px 0 0;color:#b54708">Риск-сигнал: следующий шаг не подтверждён к завершению разговора (${mmss(a.lossAt)}). Это не доказывает, что клиент потерян.</p>` : ""}
+  ${a.lossAt != null ? `<p style="margin:10px 0 0;color:#b54708">Риск потери контакта: к концу разговора не подтверждены дата и время следующего шага (${mmss(a.lossAt)}). Это сигнал для внимания, а не факт срыва сделки.</p>` : ""}
   <p style="margin:4px 0 0;color:#6b7280">Оценено ${s.evaluated} из ${s.totalCriteria} пунктов карты · учтено ${Math.round(s.evidenceCoverage * 100)}% её веса. «Нет данных» не входит в балл.</p>
   <ul>${blocks}</ul>
 </div></div>
