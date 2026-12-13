@@ -29,13 +29,16 @@ function row(companyId: number, source: string) {
   return store.db.prepare("SELECT config,status,last_sync,last_error FROM crm_connections WHERE company_id=? AND source=?")
     .get(companyId, source) as { config: string; status: string; last_sync: number | null; last_error: string | null } | undefined;
 }
-export function connectionSummary(companyId: number) {
+export function connectionSummary(companyId: number, baseUrl = "") {
   const out: Record<string, unknown> = {};
   for (const source of ["bitrix24", "amocrm"]) {
     const r = row(companyId, source);
     out[source] = r ? { connected: true, status: r.status, lastSync: r.last_sync, lastError: r.last_error } : { connected: false, status: "disconnected", lastSync: null, lastError: null };
   }
-  return { configured: !!process.env.INTEGRATION_ENCRYPTION_KEY && process.env.INTEGRATION_ENCRYPTION_KEY.length >= 32, connections: out };
+  if(row(companyId,"bitrix24")) store.db.prepare("INSERT OR IGNORE INTO bitrix_event_endpoints(company_id,endpoint_id,created,updated) VALUES(?,?,?,?)").run(companyId,crypto.randomUUID(),now(),now());
+  const event = store.db.prepare("SELECT endpoint_id,application_token_hash FROM bitrix_event_endpoints WHERE company_id=?").get(companyId) as {endpoint_id:string;application_token_hash:string|null}|undefined;
+  return { configured: !!process.env.INTEGRATION_ENCRYPTION_KEY && process.env.INTEGRATION_ENCRYPTION_KEY.length >= 32, connections: out,
+    bitrixEvent: event ? { url: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/events/" + event.endpoint_id, configured: !!event.application_token_hash } : null };
 }
 export async function saveBitrixWebhook(user: User, value: string) {
   if (user.role === "mgr") throw new UserError("Подключение настраивает владелец или РОП");
@@ -52,7 +55,53 @@ export async function saveBitrixWebhook(user: User, value: string) {
   store.db.prepare(`INSERT INTO crm_connections(company_id,source,config,status,created,updated)
     VALUES(?,'bitrix24',?,'connected',?,?) ON CONFLICT(company_id,source) DO UPDATE SET config=excluded.config,status='connected',last_error=NULL,updated=excluded.updated`)
     .run(user.company_id, seal(url.toString()), t, t);
+  store.db.prepare(`INSERT OR IGNORE INTO bitrix_event_endpoints(company_id,endpoint_id,created,updated) VALUES(?,?,?,?)`)
+    .run(user.company_id, crypto.randomUUID(), t, t);
   return { connected: true };
+}
+export function setBitrixEventToken(user: User, token: string) {
+  if (user.role === "mgr") throw new UserError("Настройку выполняет владелец или РОП");
+  const value = token.trim();
+  if (value.length < 16 || value.length > 200) throw new UserError("Вставьте Application token из настроек исходящего вебхука Bitrix24");
+  const changed = store.db.prepare("UPDATE bitrix_event_endpoints SET application_token_hash=?,updated=? WHERE company_id=?")
+    .run(crypto.createHash("sha256").update(value).digest("hex"), now(), user.company_id).changes;
+  if (!changed) throw new UserError("Сначала подключите Битрикс24");
+  return { configured: true };
+}
+export function verifyBitrixEvent(endpointId: string, token: string) {
+  const row = store.db.prepare(`SELECT e.company_id,e.application_token_hash FROM bitrix_event_endpoints e
+    JOIN crm_connections c ON c.company_id=e.company_id AND c.source='bitrix24' AND c.status='connected'
+    WHERE e.endpoint_id=?`).get(endpointId) as {company_id:number;application_token_hash:string|null}|undefined;
+  if (!row?.application_token_hash || token.length < 16 || token.length > 200) return null;
+  const expected=Buffer.from(row.application_token_hash,"hex"), actual=Buffer.from(crypto.createHash("sha256").update(token).digest("hex"),"hex");
+  return expected.length===actual.length && crypto.timingSafeEqual(expected,actual) ? row.company_id : null;
+}
+export function connectedBitrixCompanyIds() {
+  return (store.db.prepare("SELECT company_id FROM crm_connections WHERE source='bitrix24' AND status='connected' ORDER BY company_id").all() as {company_id:number}[]).map(x=>x.company_id);
+}
+export function syncActor(companyId: number): User | null {
+  if (store.companyIsBlocked(companyId) || !store.hasDataBasisAcknowledgement(companyId)) return null;
+  if(store.companyAccess(companyId).state==="expired" || store.quota(companyId).left<=0) return null;
+  const users=store.listUsers(companyId) as Array<User & {active:number}>;
+  const actor=users.filter(u=>(u.role==="owner"||u.role==="rop")&&u.active&&store.isEmailVerified(u.id)).sort((a,b)=>(a.role==="owner"?-1:1)-(b.role==="owner"?-1:1))[0];
+  return actor ? {id:actor.id,company_id:actor.company_id,email:actor.email,name:actor.name,role:actor.role} : null;
+}
+function saveCrmEmployee(companyId:number, employeeId:string, displayName:string) {
+  if (!employeeId) return;
+  const name=displayName.trim().replace(/\s+/g," ").slice(0,120) || "";
+  store.db.prepare(`INSERT INTO crm_employees(company_id,source,employee_id,display_name,updated) VALUES(?,'bitrix24',?,?,?)
+    ON CONFLICT(company_id,source,employee_id) DO UPDATE SET display_name=CASE WHEN excluded.display_name!='' THEN excluded.display_name ELSE crm_employees.display_name END,updated=excluded.updated`)
+    .run(companyId,employeeId,name,now());
+}
+export function listCrmEmployees(companyId:number) {
+  return store.db.prepare(`SELECT c.crm_source source,c.crm_manager_id employeeId,
+      COALESCE(NULLIF(e.display_name,''),c.crm_manager_id) name,COUNT(*) calls,
+      l.manager_id managerId,u.name managerName
+    FROM calls c LEFT JOIN crm_employees e ON e.company_id=c.company_id AND e.source=c.crm_source AND e.employee_id=c.crm_manager_id
+    LEFT JOIN crm_manager_links l ON l.company_id=c.company_id AND l.crm_source=c.crm_source AND l.crm_manager_id=c.crm_manager_id
+    LEFT JOIN users u ON u.id=l.manager_id AND u.company_id=c.company_id
+    WHERE c.company_id=? AND c.crm_source IS NOT NULL AND c.crm_manager_id IS NOT NULL
+    GROUP BY c.crm_source,c.crm_manager_id ORDER BY calls DESC LIMIT 200`).all(companyId);
 }
 export function disconnect(user: User, source: "bitrix24" | "amocrm") {
   if (user.role === "mgr") throw new UserError("Отключить интеграцию может владелец или РОП");
@@ -100,6 +149,14 @@ export async function syncBitrix(user: User, days: number, importAudio: (stream:
       scanned += calls.length;
       progress({ scanned, imported, skipped, duplicates });
       for (const call of calls) {
+        const crmEmployeeId=String(call.PORTAL_USER_ID || "");
+        if (crmEmployeeId && !store.db.prepare("SELECT 1 FROM crm_employees WHERE company_id=? AND source='bitrix24' AND employee_id=? AND display_name!=''").get(user.company_id,crmEmployeeId)) {
+          try {
+            const users=await bitrixRequest(endpoint,"user.get",{FILTER:{ID:crmEmployeeId},SELECT:["ID","NAME","LAST_NAME","SECOND_NAME"]});
+            const employee=Array.isArray(users.result)?(users.result as Array<{ID?:string;NAME?:string;LAST_NAME?:string;SECOND_NAME?:string}>)[0]:undefined;
+            if(employee) saveCrmEmployee(user.company_id,crmEmployeeId,[employee.NAME,employee.LAST_NAME].filter(Boolean).join(" ") || [employee.LAST_NAME,employee.NAME,employee.SECOND_NAME].filter(Boolean).join(" "));
+          } catch { /* scope user_brief может быть не выдан: звонок всё равно импортируем, покажем ID */ }
+        }
         const callId = String(call.ID || call.CALL_ID || call.EXTERNAL_CALL_ID || "");
         if (!callId || !call.CALL_RECORD_URL || call.CALL_FAILED_CODE && call.CALL_FAILED_CODE !== "200") { skipped++; progress({ scanned, imported, skipped, duplicates }); continue; }
         if (store.db.prepare("SELECT 1 FROM calls WHERE company_id=? AND crm_source='bitrix24' AND external_id=?").get(user.company_id, callId)) { duplicates++; progress({ scanned, imported, skipped, duplicates }); continue; }

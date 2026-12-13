@@ -49,6 +49,42 @@ const retentionTimer = setInterval(runDailyMaintenance, 24 * 60 * 60 * 1000);
 retentionTimer.unref();
 const MAX = 500 * 1048576;
 const bitrixSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: crmConnectors.BitrixSyncProgress; result?: crmConnectors.BitrixSyncProgress; error?: string; updated: number }>();
+function launchBitrixSync(companyId: number, actor: store.User, days: number) {
+  const running=bitrixSyncJobs.get(companyId);
+  if(running?.status==="running") return running;
+  const job={id:crypto.randomUUID(),status:"running" as const,progress:{scanned:0,imported:0,skipped:0,duplicates:0},updated:Date.now()};
+  bitrixSyncJobs.set(companyId,job);
+  const importer=(stream:http.IncomingMessage, owner:store.User, filename:string, managerId:number|null, externalId:string|undefined, crm:{source:string;employeeId:string;callId:string})=>acceptUpload(stream,owner,filename,managerId,externalId,crm,true);
+  void crmConnectors.syncBitrix(actor,days,importer,(progress)=>{
+    const current=bitrixSyncJobs.get(companyId); if(current?.id===job.id) bitrixSyncJobs.set(companyId,{...current,progress,updated:Date.now()});
+  }).then((result)=>{
+    const current=bitrixSyncJobs.get(companyId); if(current?.id===job.id) bitrixSyncJobs.set(companyId,{...current,status:"done",progress:result,result,updated:Date.now()});
+  }).catch(()=>{
+    const current=bitrixSyncJobs.get(companyId); if(current?.id===job.id) bitrixSyncJobs.set(companyId,{...current,status:"error",error:"Не удалось синхронизировать звонки. Проверьте вебхук, права и почту владельца.",updated:Date.now()});
+  });
+  return job;
+}
+const bitrixPollTimer=setInterval(()=>{
+  for(const companyId of crmConnectors.connectedBitrixCompanyIds()) {
+    if(bitrixSyncJobs.get(companyId)?.status==="running") continue;
+    const actor=crmConnectors.syncActor(companyId);
+    if(actor) launchBitrixSync(companyId,actor,3);
+  }
+},180000);
+bitrixPollTimer.unref();
+
+async function bitrixEventPayload(req:http.IncomingMessage) {
+  const raw=(await body(req,65536)).toString("utf8");
+  if((req.headers["content-type"]||"").includes("application/json")) {
+    try { return JSON.parse(raw) as Record<string,any>; } catch { throw new HttpError(400,"Некорректное событие Bitrix24"); }
+  }
+  const form=new URLSearchParams(raw), auth:Record<string,string>={}, data:Record<string,string>={};
+  for(const [key,value] of form) {
+    const a=key.match(/^auth\[([^\]]+)\]$/), d=key.match(/^data\[([^\]]+)\]$/);
+    if(a) auth[a[1]!]=value; else if(d) data[d[1]!]=value;
+  }
+  return {event:form.get("event")||"",auth,data};
+}
 
 function loadEnv() {
   if (process.env.SKIP_DOTENV) return; // тесты не должны подхватывать боевые ключи из .env
@@ -618,6 +654,21 @@ const server = http.createServer(async (req, res) => {
       const b = await json(req, 65536);
       try { await handleWebhook(b); } catch (e) { console.error("yookassa webhook", e); throw new HttpError(500, "Повторите позже"); }
       return send(res, 200, { ok: true });
+    }
+
+    /* Bitrix24 исходящий вебхук: проверяем Application token до постановки синхронизации. */
+    const bitrixEventRoute=url.match(/^\/api\/integrations\/bitrix24\/events\/([0-9a-f-]{36})$/i);
+    if(req.method==="POST"&&bitrixEventRoute) {
+      throttle("bitrix-event:"+ip,300);
+      const payload=await bitrixEventPayload(req), auth=payload.auth||{};
+      const token=String(auth.application_token||auth["application_token"]||"");
+      const companyId=crmConnectors.verifyBitrixEvent(bitrixEventRoute[1]!,token);
+      if(!companyId) throw new HttpError(401,"Событие Bitrix24 не прошло проверку");
+      if(payload.event==="ONVOXIMPLANTCALLEND") {
+        const actor=crmConnectors.syncActor(companyId);
+        if(actor) launchBitrixSync(companyId,actor,1);
+      }
+      return send(res,200,{ok:true});
     }
 
     // Защита от подделки запросов с чужих сайтов: все изменяющие запросы несут свой заголовок.
@@ -1311,7 +1362,8 @@ const server = http.createServer(async (req, res) => {
         const w = integ.getWebhook(user.company_id);
         return send(res, 200, { keys: integ.listKeys(user.company_id), base: siteUrl(req),
           crm: integ.crmLinks(user.company_id), managers: store.listUsers(user.company_id).filter((u: any) => u.role === "mgr" && u.active),
-          crmConnections: crmConnectors.connectionSummary(user.company_id),
+          crmEmployees: crmConnectors.listCrmEmployees(user.company_id),
+          crmConnections: crmConnectors.connectionSummary(user.company_id,siteUrl(req)),
           webhook: w ? { url: w.url, enabled: !!w.enabled, secret: user.role === "owner" ? w.secret : null, last_status: w.last_status, last_at: w.last_at } : null });
       }
       try {
@@ -1322,27 +1374,17 @@ const server = http.createServer(async (req, res) => {
           const b = await json<{ webhookUrl?: unknown }>(req);
           return send(res, 200, await crmConnectors.saveBitrixWebhook(user, String(b.webhookUrl || "")));
         }
+        if (req.method === "POST" && url === "/api/integrations/bitrix24/event-token") {
+          const b=await json<{applicationToken?:unknown}>(req);
+          return send(res,200,crmConnectors.setBitrixEventToken(user,String(b.applicationToken||"")));
+        }
         if (req.method === "DELETE" && url === "/api/integrations/bitrix24") {
           crmConnectors.disconnect(user, "bitrix24"); return send(res, 200, { ok: true });
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/sync") {
           throttle("bitrix-sync:" + user.id, 5);
           const b = await json<{ days?: unknown }>(req, 65536);
-          const running = bitrixSyncJobs.get(user.company_id);
-          if (running?.status === "running") return send(res, 202, running);
-          const job = { id: crypto.randomUUID(), status: "running" as const, progress: { scanned: 0, imported: 0, skipped: 0, duplicates: 0 }, updated: Date.now() };
-          bitrixSyncJobs.set(user.company_id, job);
-          const importBitrixAudio = (stream: http.IncomingMessage, actor: store.User, filename: string, managerId: number | null, externalId: string | undefined, crm: { source: string; employeeId: string; callId: string }) => acceptUpload(stream, actor, filename, managerId, externalId, crm, true);
-          void crmConnectors.syncBitrix(user, Number(b.days || 7), importBitrixAudio, (progress) => {
-            const current = bitrixSyncJobs.get(user.company_id);
-            if (current?.id === job.id) bitrixSyncJobs.set(user.company_id, { ...current, progress, updated: Date.now() });
-          }).then((result) => {
-            const current = bitrixSyncJobs.get(user.company_id);
-            if (current?.id === job.id) bitrixSyncJobs.set(user.company_id, { ...current, status: "done", progress: result, result, updated: Date.now() });
-          }).catch(() => {
-            const current = bitrixSyncJobs.get(user.company_id);
-            if (current?.id === job.id) bitrixSyncJobs.set(user.company_id, { ...current, status: "error", error: "Не удалось синхронизировать звонки. Проверьте вебхук и право просмотра статистики телефонии.", updated: Date.now() });
-          });
+          const job=launchBitrixSync(user.company_id,user,Number(b.days||7));
           return send(res, 202, job);
         }
         if (req.method === "POST" && url === "/api/integrations/crm-managers") {
@@ -1437,7 +1479,7 @@ const server = http.createServer(async (req, res) => {
     /* Команда */
     if (req.method === "GET" && url === "/api/users") {
       if (!canManage) throw new HttpError(403, "Недостаточно прав");
-      return send(res, 200, { users: store.listUsers(user.company_id), founderInvites: user.role === "rop" ? store.listFounderInvites(user.company_id) : [] });
+      return send(res, 200, { users: store.listUsers(user.company_id), crmEmployees: crmConnectors.listCrmEmployees(user.company_id), founderInvites: user.role === "rop" ? store.listFounderInvites(user.company_id) : [] });
     }
     const renameMember = url.match(/^\/api\/users\/(\d+)\/name$/);
     if (renameMember && req.method === "POST") {

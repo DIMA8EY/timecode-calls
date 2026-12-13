@@ -440,48 +440,12 @@
   function kpi(k, v, d) {
     return h("div", { class: "kpi" }, [h("div", { class: "k" }, [k]), h("div", { class: "v" }, [v]), d ? h("div", { class: "d" }, [d]) : null]);
   }
-  /* These are original daily prompts, not imported or attributed quotations. */
-  var THOUGHTS_BY_ROLE = {
-    mgr: [
-      "Перед звонком сформулируйте одну цель и один вопрос, который поможет её уточнить.",
-      "Сначала разберитесь, что хочет изменить клиент. Потом связывайте с этим продукт.",
-      "После возражения уточните причину, прежде чем подбирать аргумент.",
-      "Не торопитесь заполнять паузу: клиенту может понадобиться время подумать.",
-      "В конце разговора назовите следующий шаг, срок и ответственного.",
-      "Говорите о пользе на примере задачи клиента, а не списком функций.",
-      "Если ответа пока нет, зафиксируйте вопрос и договоритесь, когда вернётесь с ним.",
-      "Хороший отказ оставляет ясность: что не подошло и можно ли вернуться позже.",
-      "После звонка запишите договорённость, пока детали разговора свежи.",
-      "Сильный разговор — тот, после которого обе стороны понимают, что делать дальше."
-    ],
-    rop: [
-      "Разбирайте конкретный фрагмент звонка и договаривайтесь об одном изменении в работе.",
-      "Единый критерий оценки помогает обсуждать поведение, а не спорить о впечатлениях.",
-      "Если одна ошибка повторяется у команды, проверьте процесс и обучение, а не только отдельный звонок.",
-      "Дайте менеджеру самому предложить, как он попробует изменить следующий разговор.",
-      "Короткая регулярная обратная связь полезнее редкого разбора всей работы сразу.",
-      "Сравнивайте звонки по одним критериям и учитывайте контекст сделки.",
-      "Передавайте команде удачные формулировки вместе с ситуацией, где они сработали.",
-      "Планёрка полезна, когда у каждого разбора есть действие и срок проверки.",
-      "Смотрите не только на итог звонка, но и на шаги, которые к нему привели.",
-      "Уточните, что мешает менеджеру выполнить стандарт, прежде чем менять стандарт."
-    ],
-    owner: [
-      "Сначала определите, какое решение должен поддержать каждый показатель в кабинете.",
-      "Рост команды начинается с процесса, который можно объяснить и повторить.",
-      "Проверяйте клиентский опыт по реальным разговорам, а не только по итоговым цифрам.",
-      "Перед новым правилом спросите, какую конкретную проблему оно решает.",
-      "Устойчивые продажи строятся на понятных ожиданиях клиента и команды.",
-      "Если результат зависит от одного человека, зафиксируйте процесс и передайте знания.",
-      "Выбирайте одно узкое место для улучшения и измеряйте его до следующего изменения.",
-      "План продаж реалистичен, когда в нём видны действия, ответственные и сроки.",
-      "Сверяйте обещания клиентам с тем, что команда действительно может выполнить.",
-      "Хорошее управленческое решение упрощает работу команды и остаётся проверяемым."
-    ]
-  };
   function thoughtOfDay() {
-    var thoughts = THOUGHTS_BY_ROLE[me.role] || THOUGHTS_BY_ROLE.mgr;
-    return thoughts[Math.floor(Date.now() / 86400000) % thoughts.length];
+    var thoughts = (window.TIMECODE_THOUGHTS || {})[me.role] || (window.TIMECODE_THOUGHTS || {}).mgr || [];
+    var item = thoughts[Math.floor(Date.now() / 86400000) % thoughts.length];
+    if (!item) return "Каждый день — возможность сделать следующий разговор лучше.";
+    if (typeof item === "string") return item;
+    return h("span", {}, [item.text, item.url ? h("a", { href:item.url, target:"_blank", rel:"noopener noreferrer", class:"sub2", style:"display:block;margin-top:4px" }, ["Источник: " + item.source]) : null]);
   }
   function crmLogo(id) {
     var logos = { bitrix24: "bitrix24.svg", amocrm: "amocrm.svg", onecrm: "1c-crm.png" };
@@ -1831,6 +1795,31 @@
           h("thead", {}, [h("tr", {}, ["Имя", "Почта", "Роль", "Доступ", ""].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, rows)
         ])])]));
+        var crmEmployees=d.crmEmployees||[];
+        if(crmEmployees.length) {
+          var crmCards=crmEmployees.map(function(employee){
+            var select=h("select",{class:"inp",style:"min-width:190px"},[h("option",{value:""},["Связать с менеджером…"])].concat(d.users.filter(function(x){return x.role==="mgr"&&x.active}).map(function(x){return h("option",{value:String(x.id)},[x.name]);})));
+            if(employee.managerId)select.value=String(employee.managerId);
+            var linkButton=h("button",{class:"btn ghost sm",type:"button",onclick:function(){
+              if(!select.value)return note(false,"Выберите менеджера Таймкода");
+              linkButton.disabled=true;
+              jpost("/api/integrations/crm-managers",{source:employee.source,employeeId:employee.employeeId,managerId:Number(select.value)}).then(function(){note(true,"Сотрудник CRM связан с менеджером");load();}).catch(function(e){note(false,e.message);linkButton.disabled=false;});
+            }},[employee.managerId?"Изменить связь":"Связать"]);
+            var createCabinet=h("button",{class:"btn ghost sm",type:"button",onclick:function(){
+              f.name.value=employee.name===employee.employeeId?"":employee.name;f.role.value="mgr";updateAddForm();
+              nameWrap.scrollIntoView({behavior:"smooth",block:"center"});f.email.focus();
+              note(true,"Укажите почту и временный пароль в форме ниже, затем свяжите созданный кабинет с CRM-ID.");
+            }},["Создать кабинет"]);
+            return h("div",{class:"row-flex",style:"gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line,#e6ddd2)"},[
+              h("div",{style:"min-width:190px;flex:1"},[h("b",{},[employee.name]),h("div",{class:"sub2"},[employee.source+" · ID "+employee.employeeId+" · "+employee.calls+" звонков"])]),
+              employee.managerId?h("span",{class:"tag good"},["В команде: "+employee.managerName]):h("span",{class:"tag mute"},["Кабинет не создан"]),select,linkButton,createCabinet
+            ]);
+          });
+          box.appendChild(h("div",{class:"card p"},[
+            h("b",{style:"font-size:16px"},["Сотрудники из CRM"]),
+            h("p",{class:"sub2",style:"margin:6px 0 10px"},["Для импорта и разбора звонков кабинет Таймкода не обязателен. Свяжите CRM-ID с аккаунтом менеджера, чтобы звонки и личная статистика попали в его профиль. Если сотруднику нужен собственный вход, создайте кабинет и затем свяжите его здесь."]),crmCards
+          ]));
+        }
         if (me.role === "rop" && d.founderInvites && d.founderInvites.length) {
           box.appendChild(h("div", { class: "card p" }, [
             h("b", { style: "font-size:15px" }, ["Ожидает подтверждения основателя"]),
@@ -2119,7 +2108,7 @@
       bitrixConnect.disabled = !d.crmConnections || !d.crmConnections.configured;
       bitrixConnect.addEventListener("click", function () {
         bitrixConnect.disabled = true; bitrixMsg.hidden = true;
-        jpost("/api/integrations/bitrix24/connect", { webhookUrl: bitrixWebhook.value }).then(function () { bitrixMsg.hidden = false; bitrixMsg.className = "ok-msg"; bitrixMsg.textContent = "Доступ к статистике телефонии подтверждён. Можно запускать импорт звонков."; bitrixSync.disabled = false; bitrixStatus.textContent = "Подключён · обновите экран, чтобы увидеть время синхронизации."; })
+        jpost("/api/integrations/bitrix24/connect", { webhookUrl: bitrixWebhook.value }).then(function () { bitrixMsg.hidden = false; bitrixMsg.className = "ok-msg"; bitrixMsg.textContent = "Доступ подтверждён. Новые звонки проверяются автоматически каждые три минуты."; bitrixSync.disabled = false; bitrixStatus.textContent = "Подключён · фоновая проверка каждые 3 минуты."; setTimeout(function(){go("integr");},250); })
           .catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; }).then(function () { bitrixConnect.disabled = !d.crmConnections.configured; });
       });
       bitrixSync.addEventListener("click", function () {
@@ -2149,11 +2138,30 @@
         if (!confirm("Отключить Битрикс24? Уже загруженные звонки останутся в Таймкоде.")) return;
         jdel("/api/integrations/bitrix24").then(function () { go("integr"); }).catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; });
       });
+      var eventInfo=(d.crmConnections&&d.crmConnections.bitrixEvent)||null;
+      var bitrixEventPanel=null;
+      if(eventInfo&&bitrix.connected){
+        var eventState=h("span",{class:"tag "+(eventInfo.configured?"good":"mute")},[eventInfo.configured?"Событие подключено":"Только фоновая проверка"]);
+        var eventToken=h("input",{class:"inp",type:"password",autocomplete:"off",placeholder:"Application token исходящего вебхука Bitrix24",style:"flex:1;min-width:220px"});
+        var saveEvent=h("button",{class:"btn",type:"button"},[eventInfo.configured?"Обновить токен":"Сохранить токен"]);
+        saveEvent.addEventListener("click",function(){saveEvent.disabled=true;jpost("/api/integrations/bitrix24/event-token",{applicationToken:eventToken.value}).then(function(){eventToken.value="";eventState.className="tag good";eventState.textContent="Событие подключено";bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Событие Bitrix24 подключено. Новые звонки будут запускать синхронизацию сразу.";}).catch(function(e){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent=e.message;}).finally(function(){saveEvent.disabled=false;});});
+        var copyEvent=h("button",{class:"btn ghost sm",type:"button"},["Скопировать адрес"]);
+        copyEvent.addEventListener("click",function(){if(!navigator.clipboard)return; navigator.clipboard.writeText(eventInfo.url).then(function(){bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Адрес обработчика скопирован.";}).catch(function(){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent="Не удалось скопировать адрес. Выделите его и скопируйте вручную.";});});
+        bitrixEventPanel=h("div",{class:"crm-subsection"},[
+          h("b",{style:"font-size:15px"},["Быстрая загрузка по событию Bitrix24"]),
+          h("p",{class:"sub2"},["В настройках исходящего вебхука Bitrix24 укажите событие ONVOXIMPLANTCALLEND и адрес обработчика. Затем вставьте его Application token сюда. Событие запускает импорт сразу; проверка раз в три минуты подхватит запись, если аудио появится позже."]),
+          eventState,h("code",{class:"mono",style:"overflow-wrap:anywhere;display:block;padding:10px;border:1px solid var(--line,#e6ddd2);border-radius:10px"},[eventInfo.url]),
+          h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:8px"},[copyEvent]),
+          h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:8px"},[eventToken,saveEvent]),
+          h("p",{class:"sub2"},["Для ФИО сотрудника включите для входящего вебхука право чтения пользователей (user_brief). Без него звонки загрузятся, но сотрудник будет показан по ID."])
+        ]);
+      }
       crmPanelNodes.bitrix24 = h("div", { class: "card p crm-config" }, [
         h("b", { style: "font-size:16px" }, ["Подключение Битрикс24"]),
-        h("p", { class: "sub2", style: "margin:6px 0 12px" }, ["Создайте входящий вебхук в Битрикс24 с правом просмотра статистики телефонии. Таймкод импортирует записи звонков и ID сотрудников; повторная синхронизация не создаёт дубликаты."]),
+        h("p", { class: "sub2", style: "margin:6px 0 12px" }, ["Создайте входящий вебхук с правом просмотра статистики телефонии. Таймкод автоматически проверяет новые записи каждые три минуты; повторная проверка не создаёт дубликаты."]),
         bitrixStatus, bitrixMsg, bitrixWebhook,
-        h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap" }, [bitrixConnect, bitrixDisconnect, bitrixDays, bitrixSync])
+        h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap" }, [bitrixConnect, bitrixDisconnect, bitrixDays, bitrixSync]),
+        bitrixEventPanel
       ]);
       crmPanel.appendChild(crmPanelNodes.bitrix24);
       crmPanelNodes.bitrix24.hidden = activeCrm !== "bitrix24";

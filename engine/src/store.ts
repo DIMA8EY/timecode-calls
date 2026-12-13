@@ -890,6 +890,17 @@ export const MIGRATIONS: string[][] = [
     "CREATE UNIQUE INDEX IF NOT EXISTS refund_requests_one_open_payment ON refund_requests(payment_id) WHERE status='pending'",
     "CREATE INDEX IF NOT EXISTS refund_requests_created ON refund_requests(status,created)",
   ],
+  [ // 27: имена сотрудников CRM и защищённая привязка callback Bitrix24
+    `CREATE TABLE IF NOT EXISTS crm_employees (
+      company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      source TEXT NOT NULL, employee_id TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL,
+      PRIMARY KEY(company_id,source,employee_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS bitrix_event_endpoints (
+      company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+      endpoint_id TEXT NOT NULL UNIQUE, application_token_hash TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL
+    )`,
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
