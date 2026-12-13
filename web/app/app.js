@@ -445,7 +445,7 @@
     var item = thoughts[Math.floor(Date.now() / 86400000) % thoughts.length];
     if (!item) return "Каждый день — возможность сделать следующий разговор лучше.";
     if (typeof item === "string") return item;
-    return h("span", {}, [item.text, item.url ? h("a", { href:item.url, target:"_blank", rel:"noopener noreferrer", class:"sub2", style:"display:block;margin-top:4px" }, ["Источник: " + item.source]) : null]);
+    return h("span", {}, [item.text]);
   }
   function crmLogo(id) {
     var logos = { bitrix24: "bitrix24.svg", amocrm: "amocrm.svg", onecrm: "1c-crm.png" };
