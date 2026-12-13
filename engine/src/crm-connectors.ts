@@ -84,7 +84,7 @@ export function syncActor(companyId: number): User | null {
   if(store.companyAccess(companyId).state==="expired" || store.quota(companyId).left<=0) return null;
   const users=store.listUsers(companyId) as Array<User & {active:number}>;
   const actor=users.filter(u=>(u.role==="owner"||u.role==="rop")&&u.active&&store.isEmailVerified(u.id)).sort((a,b)=>(a.role==="owner"?-1:1)-(b.role==="owner"?-1:1))[0];
-  return actor ? {id:actor.id,company_id:actor.company_id,email:actor.email,name:actor.name,role:actor.role} : null;
+  return actor ? {id:actor.id,company_id:companyId,email:actor.email,name:actor.name,role:actor.role} : null;
 }
 function saveCrmEmployee(companyId:number, employeeId:string, displayName:string) {
   if (!employeeId) return;
