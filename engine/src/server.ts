@@ -719,11 +719,42 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(302, { Location: "/app/?verified=" + (ok ? "1" : "0") });
       return void res.end();
     }
-    if (req.method === "GET" && url === "/api/ownership/accept") {
+    if (req.method === "GET" && (url === "/api/ownership/setup" || url === "/api/ownership/accept")) {
       throttle("ownership-accept:" + ip, 20);
-      const ok = store.acceptOwnership(new URL(req.url || "", "http://x").searchParams.get("token") || "");
-      res.writeHead(302, { Location: "/app/?ownership=" + (ok ? "1" : "0") });
-      return void res.end();
+      const requestUrl = new URL(req.url || "", "http://x");
+      const token = requestUrl.searchParams.get("token") || "";
+      const invite = store.describeOwnershipInvite(token);
+      if (!invite) throw new HttpError(400, "Ссылка недействительна или устарела. Попросите владельца отправить новое приглашение.");
+      const isExisting = invite.kind === "existing";
+      const nameField = isExisting ? "" : `<label style="display:block;margin:16px 0 6px" for="name">Ваше имя</label><input id="name" autocomplete="name" required maxlength="80" style="box-sizing:border-box;width:100%;padding:13px;border:1px solid #ded5cb;border-radius:10px;font:inherit">`;
+      const consentField = isExisting ? "" : `<label style="display:flex;gap:10px;align-items:flex-start;margin:18px 0"><input id="consent" type="checkbox" required style="margin-top:5px"><span>Принимаю <a href="/consent" target="_blank" rel="noopener">согласие на обработку персональных данных</a> и ознакомлен с <a href="/privacy" target="_blank" rel="noopener">политикой обработки данных</a>.</span></label>`;
+      const heading = isExisting ? "Подтвердите приглашение совладельца" : "Создайте кабинет совладельца";
+      const intro = isExisting ? "Введите пароль от своего кабинета, чтобы подтвердить приглашение." : "Укажите имя и придумайте пароль. После создания вы войдёте в кабинет компании как совладелец.";
+      const buttonText = isExisting ? "Подтвердить и открыть кабинет" : "Создать кабинет";
+      const apiPath = isExisting ? "/api/ownership/accept" : "/api/ownership/complete";
+      const passwordAuto = isExisting ? "current-password" : "new-password";
+      const consentData = isExisting ? "" : ",consent:document.getElementById('consent').checked,consentVersion:'3.0'";
+      const nameData = isExisting ? "" : ",name:document.getElementById('name').value";
+      const page = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>${heading} — Таймкод</title><body style="font:16px system-ui;max-width:560px;margin:8vh auto;padding:24px;color:#201b18;background:#f6f2ed"><main style="background:#fffdfa;border:1px solid #e6ddd2;border-radius:20px;padding:28px"><p style="color:#c83c0b;font-size:12px;font-weight:700;letter-spacing:.14em">ТАЙМКОД · ПРИГЛАШЕНИЕ</p><h1>${heading}</h1><p>${intro}</p><form id="form">${nameField}<label style="display:block;margin:16px 0 6px" for="password">${isExisting ? "Пароль от кабинета" : "Пароль"}</label><input id="password" type="password" autocomplete="${passwordAuto}" minlength="8" maxlength="200" required style="box-sizing:border-box;width:100%;padding:13px;border:1px solid #ded5cb;border-radius:10px;font:inherit">${consentField}<button id="submit" style="width:100%;padding:14px;border:0;border-radius:11px;background:#c83c0b;color:white;font:inherit;font-weight:700;cursor:pointer">${buttonText}</button></form><p id="status" role="alert" style="color:#b42318"></p><p style="color:#766d64;font-size:14px">Ссылка действует 48 часов и используется один раз.</p></main><script>document.getElementById('form').onsubmit=async function(e){e.preventDefault();const button=document.getElementById('submit'),status=document.getElementById('status');button.disabled=true;status.textContent='';try{const payload={token:'${token}',password:document.getElementById('password').value${nameData}${consentData}};const r=await fetch('${apiPath}',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'moment'},body:JSON.stringify(payload)});const data=await r.json();if(!r.ok)throw Error(data.error||'Не удалось принять приглашение. Попросите владельца отправить новое.');location.replace('/app/')}catch(error){status.textContent=error.message;button.disabled=false}}</script></body></html>`;
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" });
+      return void res.end(page);
+    }
+    if (req.method === "POST" && url === "/api/ownership/accept") {
+      throttle("ownership-accept:" + ip, 10);
+      const b = await json<{ token?: unknown; password?: unknown }>(req);
+      const accepted = await store.acceptOwnershipWithPassword(String(b.token || ""), String(b.password || ""));
+      if (!accepted) throw new HttpError(400, "Пароль неверный или приглашение устарело. Попросите владельца отправить новое.");
+      return send(res, 200, { user: accepted.user }, { "Set-Cookie": sessionCookie(accepted.session) });
+    }
+    if (req.method === "POST" && url === "/api/ownership/complete") {
+      throttle("ownership-complete:" + ip, 10);
+      const b = await json<{ token?: unknown; name?: unknown; password?: unknown; consent?: unknown; consentVersion?: unknown }>(req);
+      if (b.consent !== true || b.consentVersion !== "3.0") throw new HttpError(400, "Примите согласие на обработку персональных данных");
+      try {
+        const owner = await store.acceptCoownerInvite(String(b.token || ""), String(b.name || ""), String(b.password || ""), String(b.consentVersion || ""));
+        if (!owner) throw new HttpError(400, "Ссылка истекла, уже использована или приглашение отменено. Попросите владельца отправить новое.");
+        return send(res, 200, { user: owner }, { "Set-Cookie": sessionCookie(store.startSession(owner.id)) });
+      } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, userMsg(e, "Не удалось создать кабинет совладельца")); }
     }
     if (req.method === "GET" && url === "/api/staff/verify") {
       const token = new URL(req.url || "", "http://x").searchParams.get("token") || "";
@@ -1553,12 +1584,15 @@ const server = http.createServer(async (req, res) => {
       const b = await json<{ email?: unknown }>(req);
       try {
         if (!smtpConfigured()) throw new HttpError(503, "Отправка писем не настроена. Обратитесь в поддержку.");
-        const invite = store.requestOwnership(user, String(b.email || ""));
+        const invite = store.createCoownerInvite(user, String(b.email || ""));
         try {
-          await sendMail(invite.email, "Приглашение стать совладельцем Таймкода",
-            `Здравствуйте, ${invite.name}!\n\nВас приглашают стать совладельцем кабинета компании. Текущий владелец сохранит доступ. Подтвердите приглашение в течение 48 часов:\n${siteUrl(req)}/api/ownership/accept?token=${invite.token}\n\nЕсли вы не ожидали приглашение, просто проигнорируйте письмо.`);
-        } catch (e) { store.cancelOwnership(invite.token); throw e; }
-        return send(res, 200, { pending: true });
+          const text = invite.kind === "existing"
+            ? `Здравствуйте, ${invite.name}!\n\nВас приглашают стать совладельцем кабинета компании. Текущий владелец сохранит доступ. Откройте ссылку и введите пароль от своего кабинета, чтобы подтвердить приглашение в течение 48 часов:\n${siteUrl(req)}/api/ownership/setup?token=${encodeURIComponent(invite.token)}\n\nЕсли вы не ожидали приглашение, просто проигнорируйте это письмо.`
+            : `Здравствуйте!\n\nВас приглашают стать совладельцем кабинета компании «${invite.company}». Текущий владелец сохранит доступ. Откройте ссылку в течение 48 часов, укажите имя и придумайте пароль для своего кабинета:\n${siteUrl(req)}/api/ownership/setup?token=${encodeURIComponent(invite.token)}\n\nСсылка одноразовая. Если вы не ожидали приглашение, просто проигнорируйте это письмо.`;
+          const sent = await sendMail(invite.email, "Приглашение стать совладельцем Таймкода", text);
+          if (!sent) throw new Error("mail send failed");
+        } catch (e) { invite.kind === "existing" ? store.cancelOwnership(invite.token) : store.cancelCoownerInvite(invite.token); throw e; }
+        return send(res, 200, { pending: true, mode: invite.kind });
       }
       catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, userMsg(e, "Не удалось отправить приглашение. Попробуйте позже.")); }
     }

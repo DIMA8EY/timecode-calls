@@ -1242,6 +1242,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS founder_invites (
 CREATE UNIQUE INDEX IF NOT EXISTS founder_invites_email ON founder_invites(company_id,email);
 `);
 
+db.exec(`CREATE TABLE IF NOT EXISTS coowner_invites (
+ token_hash TEXT PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+ actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL,
+ expires INTEGER NOT NULL, created INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS coowner_invites_email ON coowner_invites(company_id,email);
+`);
+
 /** РОП приглашает основателя в новую компанию; тот сам создаёт владельческую учётку. */
 export function createFounderInvite(actor: User, email: string): { token: string; email: string; company: string; inviter: string } {
   if (actor.role !== "rop") throw new UserError("Пригласить основателя может руководитель компании");
@@ -1305,6 +1313,67 @@ export function requestOwnership(actor: User, email: string): { token: string; e
 export function cancelOwnership(token: string) {
   db.prepare("DELETE FROM ownership_invites WHERE token_hash=?").run(sha(token));
 }
+export function createCoownerInvite(actor: User, email: string): { kind: "new"; token: string; email: string; company: string } | { kind: "existing"; token: string; email: string; name: string } {
+  if (actor.role !== "owner") throw new UserError("Пригласить совладельца может только владелец");
+  const em = email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) throw new UserError("Укажите корректную почту совладельца");
+  const target = db.prepare("SELECT id,company_id,role,active,name FROM users WHERE lower(email)=?").get(em) as
+    {id:number;company_id:number;role:Role;active:number;name:string}|undefined;
+  if (target) {
+    if (target.company_id !== actor.company_id) throw new UserError("Эта почта уже привязана к другому кабинету");
+    if (target.id === actor.id || target.role === "owner" || target.active === 0) throw new UserError("Нельзя пригласить этого пользователя совладельцем");
+    const invite = requestOwnership(actor, em);
+    return { kind: "existing", token: invite.token, email: em, name: target.name };
+  }
+  const token = crypto.randomBytes(32).toString("hex");
+  db.prepare("DELETE FROM coowner_invites WHERE company_id=? AND email=?").run(actor.company_id, em);
+  db.prepare("INSERT INTO coowner_invites(token_hash,company_id,actor_id,email,expires,created) VALUES(?,?,?,?,?,?)")
+    .run(sha(token), actor.company_id, actor.id, em, now() + VERIFY_TTL_MS, now());
+  return { kind: "new", token, email: em, company: companyName(actor.company_id) };
+}
+export function describeOwnershipInvite(token: string): { kind: "new" | "existing"; email: string; name?: string } | null {
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
+  const hash = sha(token);
+  const existing = db.prepare(`SELECT u.email,u.name FROM ownership_invites i
+    JOIN users u ON u.id=i.target_id AND u.company_id=i.company_id AND u.active=1
+    JOIN users a ON a.id=i.actor_id AND a.company_id=i.company_id AND a.active=1 AND a.role='owner'
+    JOIN companies c ON c.id=i.company_id AND c.blocked=0
+    WHERE i.token_hash=? AND i.expires>=? AND u.role<>'owner'`).get(hash, now()) as {email:string;name:string}|undefined;
+  if (existing) return { kind: "existing", email: existing.email, name: existing.name };
+  const fresh = db.prepare(`SELECT i.email FROM coowner_invites i
+    JOIN users a ON a.id=i.actor_id AND a.company_id=i.company_id AND a.active=1 AND a.role='owner'
+    JOIN companies c ON c.id=i.company_id AND c.blocked=0
+    WHERE i.token_hash=? AND i.expires>=?`).get(hash, now()) as {email:string}|undefined;
+  return fresh ? { kind: "new", email: fresh.email } : null;
+}
+export async function acceptOwnershipWithPassword(token: string, password: string): Promise<{ user: User; session: string } | null> {
+  if (!/^[a-f0-9]{64}$/.test(token) || !password || password.length > 200) return null;
+  const hash = sha(token);
+  const candidate = db.prepare(`SELECT i.token_hash,i.company_id,i.actor_id,i.target_id,i.expires,u.pass_hash
+    FROM ownership_invites i JOIN users u ON u.id=i.target_id AND u.company_id=i.company_id AND u.active=1 AND u.role<>'owner'
+    JOIN users a ON a.id=i.actor_id AND a.company_id=i.company_id AND a.active=1 AND a.role='owner'
+    JOIN companies c ON c.id=i.company_id AND c.blocked=0 WHERE i.token_hash=? AND i.expires>=?`).get(hash, now()) as
+    {token_hash:string;company_id:number;actor_id:number;target_id:number;expires:number;pass_hash:string}|undefined;
+  if (!candidate || !(await checkPassword(password.slice(0, 200), candidate.pass_hash))) return null;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const invite = db.prepare(`SELECT i.token_hash,i.company_id,i.actor_id,i.target_id,i.expires,
+      u.id,u.email,u.name,u.role,u.active
+      FROM ownership_invites i JOIN users u ON u.id=i.target_id AND u.company_id=i.company_id
+      JOIN users a ON a.id=i.actor_id AND a.company_id=i.company_id AND a.active=1 AND a.role='owner'
+      JOIN companies c ON c.id=i.company_id AND c.blocked=0
+      WHERE i.token_hash=? AND i.expires>=?`).get(hash, now()) as
+      ({token_hash:string;company_id:number;actor_id:number;target_id:number;expires:number}&User&{active:number})|undefined;
+    if (!invite || invite.id !== candidate.target_id || invite.active === 0 || invite.role === "owner") { db.exec("ROLLBACK"); return null; }
+    db.prepare("UPDATE users SET role='owner',email_verified=1 WHERE id=?").run(invite.target_id);
+    db.prepare("DELETE FROM ownership_invites WHERE token_hash=?").run(invite.token_hash);
+    const session = crypto.randomBytes(32).toString("hex");
+    db.prepare("INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)").run(session, invite.id, now() + SESSION_TTL_MS);
+    db.exec("COMMIT");
+    return { user: { id:invite.id, company_id:invite.company_id, email:invite.email, name:invite.name, role:"owner" }, session };
+  } catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
+}
+/** Compatibility helper for internal callers; public invite acceptance uses acceptOwnershipWithPassword. */
 export function acceptOwnership(token: string): boolean {
   const invite = db.prepare("SELECT * FROM ownership_invites WHERE token_hash=?").get(sha(token)) as {token_hash:string;company_id:number;actor_id:number;target_id:number;expires:number}|undefined;
   if (!invite || invite.expires < now()) return false;
@@ -1312,14 +1381,44 @@ export function acceptOwnership(token: string): boolean {
   try {
     const actor = db.prepare("SELECT role,active FROM users WHERE id=? AND company_id=?").get(invite.actor_id,invite.company_id) as {role:Role;active:number}|undefined;
     const target = db.prepare("SELECT role,active FROM users WHERE id=? AND company_id=?").get(invite.target_id,invite.company_id) as {role:Role;active:number}|undefined;
-    if (!actor?.active || !target?.active || actor.role !== "owner" || target.role === "owner") {
-      db.exec("ROLLBACK"); return false;
-    }
+    if (!actor?.active || !target?.active || actor.role !== "owner" || target.role === "owner") { db.exec("ROLLBACK"); return false; }
     db.prepare("UPDATE users SET role='owner',email_verified=1 WHERE id=?").run(invite.target_id);
     db.prepare("DELETE FROM ownership_invites WHERE token_hash=?").run(invite.token_hash);
     db.exec("COMMIT");
+    return true;
   } catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
-  return true;
+}
+export function cancelCoownerInvite(token: string) {
+  db.prepare("DELETE FROM coowner_invites WHERE token_hash=?").run(sha(token));
+}
+export async function acceptCoownerInvite(token: string, name: string, password: string, consentVersion: string): Promise<User | null> {
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
+  const cleanName = name.trim().slice(0, 80);
+  if (!cleanName) throw new UserError("Укажите ваше имя");
+  if (password.length < 8) throw new UserError("Пароль должен содержать не менее 8 символов");
+  if (password.length > 200) throw new UserError("Пароль слишком длинный");
+  if (consentVersion !== "3.0") throw new UserError("Примите согласие на обработку персональных данных");
+  const passHash = await hashPassword(password);
+  const hash = sha(token);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const invite = db.prepare(`SELECT i.company_id,i.actor_id,i.email,i.expires,c.blocked
+      FROM coowner_invites i JOIN companies c ON c.id=i.company_id WHERE i.token_hash=?`).get(hash) as
+      {company_id:number;actor_id:number;email:string;expires:number;blocked:number}|undefined;
+    if (!invite || invite.expires < now() || invite.blocked) { db.exec("ROLLBACK"); return null; }
+    const actor = db.prepare("SELECT role,active FROM users WHERE id=? AND company_id=?").get(invite.actor_id,invite.company_id) as {role:Role;active:number}|undefined;
+    if (!actor?.active || actor.role !== "owner" || db.prepare("SELECT 1 FROM users WHERE lower(email)=?").get(invite.email)) {
+      db.prepare("DELETE FROM coowner_invites WHERE token_hash=?").run(hash);
+      db.exec("COMMIT");
+      return null;
+    }
+    const created = now();
+    const row = db.prepare(`INSERT INTO users(company_id,email,name,role,pass_hash,consent_at,consent_version,created,email_verified)
+      VALUES(?,?,?,'owner',?,?,?,?,1)`).run(invite.company_id,invite.email,cleanName,passHash,created,consentVersion,created);
+    db.prepare("DELETE FROM coowner_invites WHERE token_hash=?").run(hash);
+    db.exec("COMMIT");
+    return { id:Number(row.lastInsertRowid), company_id:invite.company_id, email:invite.email, name:cleanName, role:"owner" };
+  } catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
 }
 
 /* ---------- команда ---------- */

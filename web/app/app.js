@@ -1885,24 +1885,21 @@
     r.appendChild(msg);
     r.appendChild(box);
     if (me.role === "owner") {
-      r.appendChild(h("div", { class: "card p" }, [
-        h("b", { style: "font-size:15px" }, ["Как добавить совладельца"]),
-        h("ol", { class: "sub2", style: "margin:8px 0 0 18px;line-height:1.7" }, [
-          h("li", {}, ["Добавьте будущего совладельца в команду как руководителя или менеджера."]),
-          h("li", {}, ["Укажите его почту и отправьте приглашение из этого раздела."]),
-          h("li", {}, ["После подтверждения у вас обоих останется доступ владельца."])
-        ])
-      ]));
       var ownerEmail = h("input", { class: "inp", type: "email", placeholder: "Почта будущего совладельца" });
       var transfer = h("button", { class: "btn", type: "button" }, ["Пригласить совладельца"]);
       transfer.addEventListener("click", function () {
-        if (!ownerEmail.value.trim()) return note(false, "Укажите почту сотрудника из этой компании");
-        askModal("Пригласить совладельца?", "Сотрудник получит письмо. После подтверждения он получит полный доступ владельца. Ваш доступ сохранится.", "Отправить", function () {
+        var email = ownerEmail.value.trim();
+        if (!email) return note(false, "Укажите почту будущего совладельца");
+        askModal("Пригласить совладельца?", "На эту почту придёт ссылка на 48 часов. Если у человека ещё нет кабинета, он укажет имя и задаст пароль сам. Если его аккаунт уже есть в вашей компании, он введёт свой пароль. После подтверждения у вас обоих останется доступ владельца.", "Отправить приглашение", function () {
           transfer.disabled = true;
-          jpost("/api/ownership/transfer", { email: ownerEmail.value }).then(function () { note(true, "Приглашение отправлено. После подтверждения сотрудник станет совладельцем."); transfer.disabled = false; }).catch(function (e) { transfer.disabled = false; note(false, e.message); });
+          jpost("/api/ownership/transfer", { email: email }).then(function (data) {
+            ownerEmail.value = "";
+            note(true, data.mode === "existing" ? "Приглашение отправлено. Адресат подтвердит его паролем от своего кабинета." : "Приглашение отправлено. Адресат создаст кабинет и задаст пароль по ссылке из письма.");
+            transfer.disabled = false;
+          }).catch(function (e) { transfer.disabled = false; note(false, e.message); });
         });
       });
-      r.appendChild(h("div", { class: "card p" }, [h("b", { style: "font-size:15px" }, ["Пригласить совладельца"]), h("p", { class: "sub2", style: "margin:6px 0 10px" }, ["Добавьте человека в команду как руководителя или менеджера, затем укажите его почту. После подтверждения письма у вас обоих будет доступ владельца."]), h("div", { class: "fields" }, [ownerEmail]), transfer]));
+      r.appendChild(h("div", { class: "card p" }, [h("b", { style: "font-size:15px" }, ["Пригласить совладельца"]), h("p", { class: "sub2", style: "margin:6px 0 10px" }, ["Укажите почту — приглашённый получит ссылку, создаст кабинет или подтвердит доступ к существующему и станет совладельцем. Ваш доступ владельца сохранится."]), h("div", { class: "fields" }, [ownerEmail]), transfer]));
     }
     r.appendChild(h("div", { class: "card p" }, [
       h("b", { style: "font-size:15px" }, ["Добавить сотрудника"]), h("div", { style: "height:10px" }),
