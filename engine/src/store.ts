@@ -947,6 +947,18 @@ export const MIGRATIONS: string[][] = [
       updated INTEGER NOT NULL
     )`,
   ],
+  [ // 32: одноразовое состояние OAuth-подключения CRM
+    `CREATE TABLE IF NOT EXISTS crm_oauth_states (
+      state_hash TEXT PRIMARY KEY,
+      source TEXT NOT NULL CHECK(source IN ('bitrix24','amocrm')),
+      company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      portal_domain TEXT NOT NULL,
+      created INTEGER NOT NULL,
+      expires INTEGER NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS crm_oauth_states_expiry ON crm_oauth_states(expires)",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -1665,19 +1677,22 @@ export function stats(user: User) {
 }
 
 /** Управленческий аудит строится только на завершённых реальных разговорах с подтверждённым разбором. */
-export function auditReport(user: User) {
+export function auditReport(user: User, from?: number, to?: number) {
   if (user.role === "mgr") throw new UserError("Нет доступа");
+  const explicitRange = from != null && to != null;
+  const dateFilter = explicitRange ? " AND created >= ? AND created < ?" : "";
+  const queryArgs: number[] = explicitRange ? [user.company_id, from!, to!] : [user.company_id];
   const candidates = db.prepare(`SELECT id, created, duration, score, loss_at, findings, transcript FROM calls
-    WHERE company_id = ? AND status='done' AND kind='talk' AND mock=0 AND duration > 0 AND score IS NOT NULL
-    ORDER BY created DESC LIMIT 5000`).all(user.company_id) as { id:number; created:number; duration:number|null; score:number; loss_at:number|null; findings:string|null; transcript:string|null }[];
-  // Берём новейшие звонки целиком, пока их суммарная длительность не превысит 100 минут.
+    WHERE company_id = ?${dateFilter} AND status='done' AND kind='talk' AND mock=0 AND duration > 0 AND score IS NOT NULL
+    ORDER BY created DESC LIMIT 5001`).all(...queryArgs) as { id:number; created:number; duration:number|null; score:number; loss_at:number|null; findings:string|null; transcript:string|null }[];
+  const truncated = candidates.length > 5000;
   const rows: typeof candidates = [];
   let selectedSeconds = 0;
-  for (const c of candidates) {
+  for (const c of candidates.slice(0, 5000)) {
     const seconds = c.duration ?? 0;
-    if (seconds > AUDIT_VOLUME_LIMIT_SECONDS) continue;
-    if (selectedSeconds + seconds > AUDIT_VOLUME_LIMIT_SECONDS) continue;
-    rows.push(c); selectedSeconds += seconds;
+    if (!explicitRange && (seconds > AUDIT_VOLUME_LIMIT_SECONDS || selectedSeconds + seconds > AUDIT_VOLUME_LIMIT_SECONDS)) continue;
+    rows.push(c);
+    selectedSeconds += seconds;
   }
   const counts = new Map<string, {title:string; bad:number; seen:number; cites:{callId:number; at:number|null; quote:string; created:number}[]}>();
   let withoutStep = 0, highRiskCalls = 0, duration = 0;
@@ -1706,10 +1721,10 @@ export function auditReport(user: User) {
     top[2] ? `Назначьте выборочную проверку критерия «${top[2].title}» по цитате и секунде в следующих звонках.` : `Повторите аудит на следующей неделе и сравните результат с текущей выборкой из ${rows.length} звонков.`
   ] : [];
   const avgCheck = getAvgCheck(user.company_id);
-  const selectedDates = rows.map(c=>c.created).sort((a,b)=>a-b);
   const lostCalls = rows.filter(c=>c.loss_at!==null).length;
-  return {ready, minimumCalls:3, calls:rows.length, duration, volumeLimitSeconds:AUDIT_VOLUME_LIMIT_SECONDS,
-    periodFrom:selectedDates[0] ?? null, periodTo:selectedDates[selectedDates.length-1] ?? null,
+  const selectedDates = rows.map(c=>c.created).sort((a,b)=>a-b);
+  return {ready, minimumCalls:3, calls:rows.length, duration, truncated, volumeLimitSeconds:AUDIT_VOLUME_LIMIT_SECONDS,
+    periodFrom:explicitRange?from:selectedDates[0]??null, periodTo:explicitRange?to!-1:selectedDates[selectedDates.length-1]??null,
     averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,
     topErrors:top, withoutNextStep:rows.length?Math.round(withoutStep/rows.length*100):null, withoutNextStepCalls:withoutStep,
     potentialLoss:avgCheck>0?highRiskCalls*avgCheck:null, lostCalls, highRiskCalls, avgCheck, recommendations};

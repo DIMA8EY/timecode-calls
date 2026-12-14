@@ -29,14 +29,124 @@ function row(companyId: number, source: string) {
   return store.db.prepare("SELECT config,status,last_sync,last_error FROM crm_connections WHERE company_id=? AND source=?")
     .get(companyId, source) as { config: string; status: string; last_sync: number | null; last_error: string | null } | undefined;
 }
+type BitrixOAuthConfig = {
+  kind: "oauth"; portalDomain: string; memberId: string; clientEndpoint: string;
+  accessToken: string; refreshToken: string; expiresAt: number; scope: string;
+};
+type BitrixWebhookConfig = { kind: "webhook"; url: string; portalDomain: string };
+type BitrixConnectionConfig = BitrixOAuthConfig | BitrixWebhookConfig;
+function parseBitrixConfig(raw: string): BitrixConnectionConfig {
+  try {
+    const parsed = JSON.parse(unseal(raw)) as { kind?: string; portalDomain?: string; accessToken?: string; url?: string };
+    if (parsed.kind === "oauth" && typeof parsed.portalDomain === "string" && typeof parsed.accessToken === "string") return parsed as BitrixOAuthConfig;
+    if (parsed.kind === "webhook" && typeof parsed.url === "string") return parsed as BitrixWebhookConfig;
+  } catch { /* старые подключения содержат зашифрованный URL без JSON-обёртки */ }
+  const url = unseal(raw);
+  let portalDomain = "";
+  try { portalDomain = new URL(url).hostname; } catch { /* старое повреждённое подключение покажем как отключённое */ }
+  return { kind: "webhook", url, portalDomain };
+}
+function bitrixOAuthCredentials() {
+  return { clientId: String(process.env.BITRIX24_CLIENT_ID || "").trim(), clientSecret: String(process.env.BITRIX24_CLIENT_SECRET || "").trim() };
+}
+function cleanBitrixPortal(input: string): string {
+  const value = input.trim();
+  if (!value || value.length > 255 || /[\r\n/@?#]/.test(value.replace(/^https:\/\//i, ""))) throw new UserError("Введите адрес портала Bitrix24, например company.bitrix24.ru");
+  let host = value;
+  if (/^https:\/\//i.test(value)) {
+    let parsed: URL;
+    try { parsed = new URL(value); } catch { throw new UserError("Проверьте адрес портала Bitrix24"); }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port || parsed.pathname !== "/" || parsed.search || parsed.hash) throw new UserError("Укажите только HTTPS-адрес портала Bitrix24 без дополнительных путей");
+    host = parsed.hostname;
+  }
+  host = host.toLowerCase().replace(/\.$/, "");
+  if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+bitrix24\.(?:ru|com|de|kz|by|ua|eu|fr|es|it|pl|in|br|jp|cn)$/i.test(host)) throw new UserError("Пока поддерживаются облачные порталы вида company.bitrix24.ru");
+  return host;
+}
+function oauthStateHash(state: string) { return crypto.createHash("sha256").update(state).digest("hex"); }
+function tokenEndpoint(query: Record<string, string>) {
+  const url = new URL("https://oauth.bitrix.info/oauth/token/");
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+  return url;
+}
+async function exchangeBitrixToken(query: Record<string, string>) {
+  const response = await fetch(tokenEndpoint(query), { method: "GET", headers: { accept: "application/json" }, signal: AbortSignal.timeout(20000) });
+  const data = await response.json().catch(() => null) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string; error_description?: string; scope?: string; client_endpoint?: string; member_id?: string } | null;
+  if (!response.ok || !data?.access_token || !data.refresh_token) throw new UserError("Bitrix24 не завершил авторизацию. Проверьте настройки приложения и попробуйте ещё раз.");
+  return data;
+}
+function saveBitrixOAuth(companyId: number, config: BitrixOAuthConfig) {
+  const stamp = now();
+  store.db.prepare(`INSERT INTO crm_connections(company_id,source,config,status,created,updated)
+    VALUES(?,'bitrix24',?,'connected',?,?) ON CONFLICT(company_id,source) DO UPDATE SET config=excluded.config,status='connected',last_error=NULL,updated=excluded.updated`)
+    .run(companyId, seal(JSON.stringify(config)), stamp, stamp);
+}
 export function connectionSummary(companyId: number, baseUrl = "") {
   const out: Record<string, unknown> = {};
   for (const source of ["bitrix24", "amocrm"]) {
     const r = row(companyId, source);
-    out[source] = r ? { connected: true, status: r.status, lastSync: r.last_sync, lastError: r.last_error } : { connected: false, status: "disconnected", lastSync: null, lastError: null };
+    const config = source === "bitrix24" && r ? parseBitrixConfig(r.config) : null;
+    out[source] = r ? { connected: true, status: r.status, lastSync: r.last_sync, lastError: r.last_error,
+      ...(config ? { authType: config.kind, portal: config.portalDomain } : {}) }
+      : { connected: false, status: "disconnected", lastSync: null, lastError: null };
   }
   return { configured: !!process.env.INTEGRATION_ENCRYPTION_KEY && process.env.INTEGRATION_ENCRYPTION_KEY.length >= 32, connections: out,
+    bitrixOAuth: { configured: !!bitrixOAuthCredentials().clientId && !!bitrixOAuthCredentials().clientSecret,
+      callbackUrl: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/oauth/callback", requiredScopes: ["telephony", "user_brief"] },
     bitrixEvent: bitrixEventInfo(companyId, baseUrl) };
+}
+export function createBitrixOAuthAuthorization(user: User, portalInput: string, baseUrl: string) {
+  if (user.role === "mgr") throw new UserError("Подключение настраивает владелец или РОП");
+  if (!store.isEmailVerified(user.id)) throw new UserError("Сначала подтвердите почту кабинета");
+  const { clientId, clientSecret } = bitrixOAuthCredentials();
+  if (!clientId || !clientSecret) throw new UserError("Приложение OAuth для Bitrix24 ещё не зарегистрировано на сервере");
+  const portalDomain = cleanBitrixPortal(portalInput);
+  const state = crypto.randomBytes(32).toString("base64url");
+  const stamp = now();
+  store.db.prepare("DELETE FROM crm_oauth_states WHERE expires<=?").run(stamp);
+  store.db.prepare("INSERT INTO crm_oauth_states(state_hash,source,company_id,user_id,portal_domain,created,expires) VALUES(?,'bitrix24',?,?,?,?,?)")
+    .run(oauthStateHash(state), user.company_id, user.id, portalDomain, stamp, stamp + 10 * 60 * 1000);
+  const authorize = new URL("/oauth/authorize/", "https://" + portalDomain);
+  authorize.searchParams.set("client_id", clientId);
+  authorize.searchParams.set("state", state);
+  // redirect_uri задаётся в карточке OAuth-приложения Bitrix24 и должен совпасть с callbackUrl.
+  return { authorizationUrl: authorize.toString(), callbackUrl: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/oauth/callback" };
+}
+export async function completeBitrixOAuth(codeRaw: string, stateRaw: string) {
+  const code = codeRaw.trim(), state = stateRaw.trim();
+  if (!code || code.length > 2048 || !/^[A-Za-z0-9_-]{32,100}$/.test(state)) throw new UserError("Ответ Bitrix24 неполный. Начните подключение ещё раз.");
+  const pending = store.db.prepare("SELECT company_id,user_id,portal_domain,expires FROM crm_oauth_states WHERE state_hash=? AND source='bitrix24'")
+    .get(oauthStateHash(state)) as { company_id: number; user_id: number; portal_domain: string; expires: number } | undefined;
+  if (!pending || pending.expires <= now()) throw new UserError("Ссылка авторизации устарела. Начните подключение ещё раз.");
+  store.db.prepare("DELETE FROM crm_oauth_states WHERE state_hash=?").run(oauthStateHash(state));
+  const actor = store.db.prepare(`SELECT u.id,u.company_id,u.email,u.name,u.role,u.active,c.blocked
+    FROM users u JOIN companies c ON c.id=u.company_id WHERE u.id=? AND u.company_id=?`).get(pending.user_id, pending.company_id) as (User & { active: number; blocked: number }) | undefined;
+  if (!actor || !actor.active || actor.blocked || actor.role === "mgr" || !store.isEmailVerified(actor.id)) throw new UserError("Кабинет изменился во время подключения. Войдите и начните ещё раз.");
+  const { clientId, clientSecret } = bitrixOAuthCredentials();
+  if (!clientId || !clientSecret) throw new UserError("Приложение OAuth для Bitrix24 ещё не настроено на сервере");
+  const exchanged = await exchangeBitrixToken({ grant_type: "authorization_code", client_id: clientId, client_secret: clientSecret, code });
+  let endpoint: URL;
+  try { endpoint = new URL(String(exchanged.client_endpoint || "")); }
+  catch { throw new UserError("Bitrix24 не вернул адрес REST API. Начните подключение ещё раз."); }
+  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.port || endpoint.pathname !== "/rest/" || endpoint.search || endpoint.hash) throw new UserError("Bitrix24 вернул некорректный адрес портала.");
+  const domain = cleanBitrixPortal(endpoint.hostname);
+  const memberId = String(exchanged.member_id || "").trim();
+  if (domain !== pending.portal_domain || !memberId || memberId.length > 200) throw new UserError("Bitrix24 вернул другой портал. Начните подключение ещё раз.");
+  const scope = String(exchanged.scope || "").toLowerCase().split(/[ ,]+/).filter(Boolean);
+  if (scope.length && !scope.includes("telephony")) throw new UserError("Bitrix24 не выдал право «Телефония». Проверьте разрешения приложения и подключите его заново.");
+  const config: BitrixOAuthConfig = {
+    kind: "oauth", portalDomain: domain, memberId, clientEndpoint: endpoint.toString(),
+    accessToken: exchanged.access_token!, refreshToken: exchanged.refresh_token!,
+    expiresAt: now() + Math.max(60, Number(exchanged.expires_in) || 3600) * 1000,
+    scope: scope.join(" ")
+  };
+  // Не сохраняем подключение, пока не убедились, что разрешение на статистику телефонии работает.
+  const probe = await bitrixRequest(config.clientEndpoint, "voximplant.statistic.get", { FILTER: { ">=CALL_START_DATE": new Date(now() - 86400000).toISOString() }, SORT: "ID", ORDER: "DESC", start: 0, auth: config.accessToken });
+  if (!probe || typeof probe !== "object") throw new UserError("Не удалось проверить доступ к статистике телефонии Bitrix24");
+  saveBitrixOAuth(actor.company_id, config);
+  store.db.prepare("INSERT OR IGNORE INTO bitrix_event_endpoints(company_id,endpoint_id,created,updated) VALUES(?,?,?,?)")
+    .run(actor.company_id, crypto.randomUUID(), now(), now());
+  return { connected: true, portalDomain: domain };
 }
 export function bitrixEventInfo(companyId: number, baseUrl = "") {
   if(row(companyId,"bitrix24")) store.db.prepare("INSERT OR IGNORE INTO bitrix_event_endpoints(company_id,endpoint_id,created,updated) VALUES(?,?,?,?)").run(companyId,crypto.randomUUID(),now(),now());
@@ -113,6 +223,7 @@ export function listCrmEmployees(companyId:number) {
 export function disconnect(user: User, source: "bitrix24" | "amocrm") {
   if (user.role === "mgr") throw new UserError("Отключить интеграцию может владелец или РОП");
   store.db.prepare("DELETE FROM crm_connections WHERE company_id=? AND source=?").run(user.company_id, source);
+  store.db.prepare("DELETE FROM crm_oauth_states WHERE company_id=? AND source=?").run(user.company_id, source);
 }
 
 type BitrixCall = {
@@ -126,6 +237,30 @@ async function bitrixRequest(endpoint: string, method: string, params: Record<st
   const data = await response.json().catch(() => null) as { result?: unknown; error?: string; error_description?: string; next?: number } | null;
   if (!response.ok || !data || data.error) throw new UserError(`Битрикс24: ${data?.error_description || data?.error || `ошибка ${response.status}`}`);
   return data;
+}
+async function activeBitrixConfig(companyId: number): Promise<BitrixConnectionConfig> {
+  const saved = row(companyId, "bitrix24");
+  if (!saved) throw new UserError("Сначала подключите Битрикс24");
+  const config = parseBitrixConfig(saved.config);
+  if (config.kind !== "oauth" || config.expiresAt > now() + 60_000) return config;
+  const { clientId, clientSecret } = bitrixOAuthCredentials();
+  if (!clientId || !clientSecret) throw new UserError("Не настроены параметры OAuth-приложения Bitrix24. Переподключите портал через администратора.");
+  try {
+    const renewed = await exchangeBitrixToken({ grant_type: "refresh_token", client_id: clientId, client_secret: clientSecret, refresh_token: config.refreshToken });
+    const next: BitrixOAuthConfig = { ...config, accessToken: renewed.access_token!, refreshToken: renewed.refresh_token!, expiresAt: now() + Math.max(60, Number(renewed.expires_in) || 3600) * 1000 };
+    saveBitrixOAuth(companyId, next);
+    return next;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Bitrix24 не обновил авторизацию";
+    store.db.prepare("UPDATE crm_connections SET status='error',last_error=?,updated=? WHERE company_id=? AND source='bitrix24'").run(message.slice(0, 250), now(), companyId);
+    throw new UserError("Авторизация Bitrix24 устарела. Нажмите «Переподключить через Bitrix24».");
+  }
+}
+async function bitrixApiRequest(companyId: number, config: BitrixConnectionConfig, method: string, params: Record<string, unknown>) {
+  if (config.kind === "webhook") return bitrixRequest(config.url, method, params);
+  const active = await activeBitrixConfig(companyId);
+  if (active.kind !== "oauth") throw new UserError("Способ подключения Bitrix24 изменился. Повторите синхронизацию.");
+  return bitrixRequest(active.clientEndpoint, method, { ...params, auth: active.accessToken });
 }
 function safeRecordingUrl(raw: string, portalHost: string) {
   let u: URL;
@@ -146,13 +281,13 @@ export async function syncBitrix(user: User, days: number, importAudio: (stream:
   if (user.role === "mgr") throw new UserError("Синхронизацию запускает владелец или РОП");
   const saved = row(user.company_id, "bitrix24");
   if (!saved) throw new UserError("Сначала подключите Битрикс24");
-  const endpoint = unseal(saved.config), portal = new URL(endpoint);
+  const config = parseBitrixConfig(saved.config), portalHost = config.portalDomain;
   const since = new Date(now() - Math.max(1, Math.min(30, Math.floor(days) || 7)) * 86400000).toISOString();
   let start = 0, scanned = 0, imported = 0, skipped = 0, duplicates = 0;
   const lookedUpEmployees=new Set<string>();
   try {
     while (start < 500) {
-      const data = await bitrixRequest(endpoint, "voximplant.statistic.get", { FILTER: { ">=CALL_START_DATE": since }, SORT: "ID", ORDER: "ASC", start });
+      const data = await bitrixApiRequest(user.company_id, config, "voximplant.statistic.get", { FILTER: { ">=CALL_START_DATE": since }, SORT: "ID", ORDER: "ASC", start });
       const calls = Array.isArray(data.result) ? data.result as BitrixCall[] : [];
       scanned += calls.length;
       progress({ scanned, imported, skipped, duplicates });
@@ -163,7 +298,7 @@ export async function syncBitrix(user: User, days: number, importAudio: (stream:
           const known=store.db.prepare("SELECT display_name,updated FROM crm_employees WHERE company_id=? AND source='bitrix24' AND employee_id=?").get(user.company_id,crmEmployeeId) as {display_name:string;updated:number}|undefined;
           if(!known || !known.display_name && known.updated<now()-86400000) {
             try {
-              const users=await bitrixRequest(endpoint,"user.get",{FILTER:{ID:crmEmployeeId},SELECT:["ID","NAME","LAST_NAME","SECOND_NAME"]});
+              const users=await bitrixApiRequest(user.company_id,config,"user.get",{FILTER:{ID:crmEmployeeId},SELECT:["ID","NAME","LAST_NAME","SECOND_NAME"]});
               const employee=Array.isArray(users.result)?(users.result as Array<{ID?:string;NAME?:string;LAST_NAME?:string;SECOND_NAME?:string}>)[0]:undefined;
               saveCrmEmployee(user.company_id,crmEmployeeId,employee?([employee.NAME,employee.LAST_NAME].filter(Boolean).join(" ") || [employee.LAST_NAME,employee.NAME,employee.SECOND_NAME].filter(Boolean).join(" ")):"");
             } catch { saveCrmEmployee(user.company_id,crmEmployeeId,""); /* ретраим user_brief не чаще раза в сутки */ }
@@ -172,8 +307,8 @@ export async function syncBitrix(user: User, days: number, importAudio: (stream:
         const callId = String(call.ID || call.CALL_ID || call.EXTERNAL_CALL_ID || "");
         if (!callId || !call.CALL_RECORD_URL || call.CALL_FAILED_CODE && call.CALL_FAILED_CODE !== "200") { skipped++; progress({ scanned, imported, skipped, duplicates }); continue; }
         if (store.db.prepare("SELECT 1 FROM calls WHERE company_id=? AND crm_source='bitrix24' AND external_id=?").get(user.company_id, callId)) { duplicates++; progress({ scanned, imported, skipped, duplicates }); continue; }
-        const recording = safeRecordingUrl(call.CALL_RECORD_URL, portal.hostname);
-        const response = await fetch(recording, { headers: { "user-agent": "TimecodeCalls/1.0", accept: "*/*", "accept-language": "ru-RU,ru;q=0.9,en;q=0.8", referer: portal.origin + "/" }, redirect: "manual", signal: AbortSignal.timeout(120000) });
+        const recording = safeRecordingUrl(call.CALL_RECORD_URL, portalHost);
+        const response = await fetch(recording, { headers: { "user-agent": "TimecodeCalls/1.0", accept: "*/*", "accept-language": "ru-RU,ru;q=0.9,en;q=0.8", referer: "https://" + portalHost + "/" }, redirect: "manual", signal: AbortSignal.timeout(120000) });
         if (!response.ok || !response.body) { skipped++; progress({ scanned, imported, skipped, duplicates }); continue; }
         const length = Number(response.headers.get("content-length") || 0);
         if (length > 500 * 1048576) { skipped++; progress({ scanned, imported, skipped, duplicates }); continue; }
@@ -193,7 +328,7 @@ export async function syncBitrix(user: User, days: number, importAudio: (stream:
     store.db.prepare("UPDATE crm_connections SET last_sync=?,last_error=NULL,status='connected',updated=? WHERE company_id=? AND source='bitrix24'").run(now(), now(), user.company_id);
     return { scanned, imported, skipped, duplicates, ...(truncated ? { truncated: true } : {}) };
   } catch (e) {
-    const message = (e instanceof Error ? e.message : "Ошибка синхронизации").replaceAll(endpoint, "[адрес Битрикс24 скрыт]").replace(/https?:\/\/\S+/g, "[ссылка скрыта]").slice(0, 300);
+    const message = (e instanceof Error ? e.message : "Ошибка синхронизации").replace(/https?:\/\/\S+/g, "[ссылка скрыта]").slice(0, 300);
     store.db.prepare("UPDATE crm_connections SET last_error=?,status='error',updated=? WHERE company_id=? AND source='bitrix24'").run(message, now(), user.company_id);
     throw new UserError(message);
   }

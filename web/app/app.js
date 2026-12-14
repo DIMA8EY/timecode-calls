@@ -58,7 +58,7 @@
     return api(path, { method: "DELETE", headers: { "Content-Type": "application/json" } });
   }
 
-  var me = null, info = null, RUBRIC = null, state = { screen: "dash", call: null };
+  var me = null, info = null, RUBRIC = null, crmOAuthReturn = null, state = { screen: "dash", call: null };
   utmData();
 
   function utmData() {
@@ -171,6 +171,8 @@
   /* ===================== запуск ===================== */
   function boot() {
     var paidReturn = new URLSearchParams(location.search).get("paid") === "1";
+    crmOAuthReturn = new URLSearchParams(location.search).get("crm_oauth");
+    if (crmOAuthReturn !== "connected" && crmOAuthReturn !== "failed") crmOAuthReturn = null;
     var returnedPaymentId = null;
     if (paidReturn) {
       try { returnedPaymentId = localStorage.getItem("timecode_checkout_payment"); } catch (e) {}
@@ -180,11 +182,12 @@
       return api("/api/rubric");
     }).then(function (r) {
       RUBRIC = r.rubric;
-      if (paidReturn) history.replaceState(null, "", location.pathname);
+      if (paidReturn || crmOAuthReturn) history.replaceState(null, "", location.pathname + location.hash);
       $("#auth").hidden = true; $("#app").classList.add("on");
       $("#acctName").textContent = me.name;
       $("#acctRole").textContent = ROLE_NAME[me.role] + " · " + info.company;
       if (paidReturn && (me.role === "owner" || me.role === "rop")) showPaymentResult(returnedPaymentId);
+      else if (crmOAuthReturn) go("integr");
       else go("dash");
       if (window.TimecodeHello) window.TimecodeHello.play();
       if (!paidReturn && sessionStorage.getItem("timecode_start_tour") === "1") {
@@ -614,13 +617,30 @@
     }).catch(function (e) { fail(box, e); });
   }
   function scrAudit(r) {
-    var box=h("div",{class:"audit-report-loading"},[loading()]); r.appendChild(box);
-    api("/api/audit").then(function(a){
+    var today=new Date(),startDate=new Date(today); startDate.setDate(startDate.getDate()-29);
+    function dateValue(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+    var fromInput=h("input",{class:"inp",type:"date",value:dateValue(startDate),"aria-label":"Дата начала периода"});
+    var toInput=h("input",{class:"inp",type:"date",value:dateValue(today),"aria-label":"Дата конца периода"});
+    var rangeMessage=h("span",{class:"sub2",hidden:true});
+    var applyPeriod=h("button",{class:"btn",type:"button"},["Показать отчёт"]);
+    var periodControls=h("div",{class:"card audit-range"},[
+      h("span",{class:"audit-range-label"},["Период отчёта"]),
+      h("label",{},[h("span",{class:"sub2"},["С"]),fromInput]),
+      h("label",{},[h("span",{class:"sub2"},["По"]),toInput]),
+      applyPeriod,rangeMessage
+    ]);
+    var box=h("div",{class:"audit-report-loading"},[loading()]);
+    r.appendChild(periodControls); r.appendChild(box);
+    function loadAudit(){
+      var from=fromInput.value,to=toInput.value;
+      if(!from||!to||from>to){rangeMessage.hidden=false;rangeMessage.className="err";rangeMessage.textContent="Укажите обе даты; начало периода должно быть не позже конца.";return;}
+      rangeMessage.hidden=true; applyPeriod.disabled=true; box.className="audit-report-loading"; box.replaceChildren(loading());
+      api("/api/audit?from="+encodeURIComponent(from)+"&to="+encodeURIComponent(to)).then(function(a){
       box.innerHTML=""; box.className="audit-report";
       var period = a.periodFrom!=null&&a.periodTo!=null
-        ? new Date(a.periodFrom).toLocaleDateString("ru-RU")+" — "+new Date(a.periodTo).toLocaleDateString("ru-RU")
+        ? new Date(a.periodFrom).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})+" — "+new Date(a.periodTo).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})
         : "Последние завершённые звонки";
-      var volume = auditDuration(a.duration)+" из "+Math.floor((a.volumeLimitSeconds||0)/60)+" минут";
+      var volume = auditDuration(a.duration);
       var head = h("header",{class:"audit-head"},[
         h("div",{class:"audit-heading"},[
           h("span",{class:"audit-eyebrow"},["Управленческий отчёт"]),
@@ -631,7 +651,7 @@
           h("div",{class:"audit-period"},[
             h("span",{class:"audit-period-label"},["Период"]),
             h("strong",{},[period]),
-            h("span",{class:"audit-volume"},["Объём выборки: "+volume])
+            h("span",{class:"audit-volume"},["Суммарная длительность звонков: "+volume])
           ]),
           h("button",{class:"btn ghost sm audit-print",type:"button",onclick:function(){window.print();}},["Сохранить PDF"])
         ])
@@ -749,10 +769,15 @@
           ]);} ))
         ]));
       }
+      if(a.truncated) box.appendChild(h("p",{class:"audit-period-warning"},["В выбранном диапазоне больше 5 000 звонков. В отчёт вошли последние 5 000; сузьте даты, чтобы увидеть остальные отдельно."]));
       box.appendChild(h("p",{class:"audit-disclaimer"},[
         "В отчёт входят завершённые реальные разговоры с разбором; тренировки, демо, ошибки и недозвоны исключены. Денежная оценка, если она рассчитана, — условный ориентир, а не подтверждение потерянных сделок."
       ]));
-    }).catch(function(e){fail(box,e);});
+      }).catch(function(e){fail(box,e);}).finally(function(){applyPeriod.disabled=false;});
+    }
+    applyPeriod.addEventListener("click",loadAudit);
+    [fromInput,toInput].forEach(function(input){input.addEventListener("keydown",function(e){if(e.key==="Enter")loadAudit();});});
+    loadAudit();
   }
   function auditStat(label,value,note,kind){
     return h("article",{class:"audit-stat"+(kind?" audit-stat-"+kind:"")},[
@@ -2152,6 +2177,7 @@
       box.innerHTML = "";
       var crmConnections = (d.crmConnections && d.crmConnections.connections) || {};
       var bitrix = crmConnections.bitrix24 || { connected: false };
+      var bitrixOAuth = (d.crmConnections && d.crmConnections.bitrixOAuth) || { configured: false, callbackUrl: "" };
       var mango = crmConnections.mango || { connected: false, callbackUrl: "" };
       var sipuni = crmConnections.sipuni || { connected: false, lastSync: null, lastError: null };
       var uis = crmConnections.uis || { connected: false, lastSync: null, lastError: null, brand: "uis" };
@@ -2161,7 +2187,7 @@
       var crmPanel = h("div", { class: "crm-panel" });
       var crmChoiceGrid = h("div", { class: "crm-choice-grid" });
       var crmChoices = [
-        { id:"bitrix24", mark:"Б24", name:"Битрикс24", desc:"Загрузка записей телефонии", ready:!!bitrix.connected },
+        { id:"bitrix24", mark:"Б24", name:"Битрикс24", desc:"Вход через Bitrix24 · импорт звонков", ready:!!bitrix.connected },
         { id:"mango", mark:"MANGO", name:"Mango Office", desc:"IP-телефония · события о записи", ready:!!mango.connected },
         { id:"amocrm", mark:"amo", name:"amoCRM", desc:"Приём записей через API-коннектор", apiKey:true, ready:(d.keys || []).some(function (k) { return /amocrm/i.test(k.name); }) },
         { id:"onecrm", mark:"1C", name:"1С:CRM", desc:"Приём записей через API-коннектор", apiKey:true, ready:(d.keys || []).some(function (k) { return /1с:crm|1c:crm/i.test(k.name); }) },
@@ -2241,23 +2267,35 @@
         h("p", { class: "sub2", style: "margin:12px 0 0" }, ["Базовый URL: ", h("code", { class: "mono" }, [d.base])])
       ]));
 
-      /* --- Подключение Bitrix24: входящий вебхук + импорт записей --- */
+      /* --- Подключение Bitrix24 через OAuth + импорт записей --- */
       var bitrixMsg = h("div", { hidden: true });
-      var bitrixWebhook = h("input", { class: "inp", type: "url", placeholder: "https://ваш-портал.bitrix24.ru/rest/ID/КЛЮЧ/", style: "width:100%;margin:8px 0" });
-      if (bitrix.connected) bitrixWebhook.placeholder = "Вебхук уже сохранён. Вставьте новый адрес только если нужно заменить подключение.";
-      var bitrixConnect = h("button", { class: "btn", type: "button" }, [bitrix.connected ? "Обновить подключение" : "Подключить Битрикс24"]);
+      if (crmOAuthReturn) {
+        bitrixMsg.hidden = false;
+        bitrixMsg.className = crmOAuthReturn === "connected" ? "ok-msg" : "err";
+        bitrixMsg.textContent = crmOAuthReturn === "connected" ? "Bitrix24 подключён. Новые записи будут проверяться автоматически каждые три минуты." : "Не удалось завершить подключение Bitrix24. Проверьте права приложения и попробуйте ещё раз.";
+        crmOAuthReturn = null;
+      }
+      var bitrixPortal = h("input", { class: "inp", type: "text", value: bitrix.portal || "", placeholder: "Адрес портала, например company.bitrix24.ru", autocomplete: "url", style: "width:100%;margin:8px 0" });
+      var bitrixConnect = h("button", { class: "btn", type: "button" }, [bitrix.connected ? "Переподключить через Bitrix24" : "Подключить через Bitrix24"]);
       var bitrixDisconnect = h("button", { class: "btn-link danger", type: "button", style: "margin-left:10px" }, ["отключить"]);
       var bitrixDays = h("select", { class: "inp", style: "max-width:180px;margin-right:8px" }, [
         h("option", { value: "1" }, ["За 1 день"]), h("option", { value: "3" }, ["За 3 дня"]), h("option", { value: "7", selected: "" }, ["За 7 дней"]), h("option", { value: "30" }, ["За 30 дней"])
       ]);
       var bitrixSync = h("button", { class: "btn", type: "button", disabled: !bitrix.connected }, ["Загрузить звонки"]);
-      var bitrixStatus = h("p", { class: "sub2", style: "margin:8px 0" }, [bitrix.connected ? ("Подключён" + (bitrix.lastSync ? " · последняя синхронизация " + when(bitrix.lastSync) : " · ещё не синхронизировался")) : "Не подключён"]);
+      var bitrixStatus = h("p", { class: "sub2", style: "margin:8px 0" }, [bitrix.connected ? (bitrix.authType === "oauth" ? ("Авторизован портал " + (bitrix.portal || "") ) : "Подключён старым способом") + (bitrix.lastSync ? " · последняя синхронизация " + when(bitrix.lastSync) : " · звонки ещё не синхронизировались") : "После нажатия откроется окно Bitrix24 для входа и подтверждения доступа."]);
       if (!d.crmConnections || !d.crmConnections.configured) bitrixStatus.textContent = "Серверное шифрование интеграций ещё не настроено. Подключение станет доступно после настройки сервера.";
-      bitrixConnect.disabled = !d.crmConnections || !d.crmConnections.configured;
+      else if (!bitrixOAuth.configured) bitrixStatus.textContent = "Встроенная авторизация пока не настроена на сервере. Администратору нужно зарегистрировать OAuth-приложение Bitrix24. Адрес возврата: " + bitrixOAuth.callbackUrl;
+      bitrixConnect.disabled = !d.crmConnections || !d.crmConnections.configured || !bitrixOAuth.configured;
+      var bitrixOAuthSetup = !bitrixOAuth.configured ? h("div", { class:"crm-subsection" }, [
+        h("b", {}, ["Однократная настройка приложения Таймкода"]),
+        h("p", { class:"sub2" }, ["В приложении Bitrix24 укажите этот адрес возврата:"]),
+        h("code", { class:"mono", style:"display:block;overflow-wrap:anywhere;padding:10px;border:1px solid var(--line,#e6ddd2);border-radius:10px" }, [bitrixOAuth.callbackUrl]),
+        h("p", { class:"sub2" }, ["Разрешения приложения: telephony и user_brief. Client ID и Client Secret нужно сохранить только в серверной конфигурации; пользователям кабинета они не показываются."])
+      ]) : null;
       bitrixConnect.addEventListener("click", function () {
         bitrixConnect.disabled = true; bitrixMsg.hidden = true;
-        jpost("/api/integrations/bitrix24/connect", { webhookUrl: bitrixWebhook.value }).then(function () { bitrixMsg.hidden = false; bitrixMsg.className = "ok-msg"; bitrixMsg.textContent = "Доступ подтверждён. Новые звонки проверяются автоматически каждые три минуты."; bitrixSync.disabled = false; bitrixStatus.textContent = "Подключён · фоновая проверка каждые 3 минуты."; setTimeout(function(){go("integr");},250); })
-          .catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; }).then(function () { bitrixConnect.disabled = !d.crmConnections.configured; });
+        jpost("/api/integrations/bitrix24/oauth/start", { portal: bitrixPortal.value }).then(function (result) { location.assign(result.authorizationUrl); })
+          .catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; }).then(function () { bitrixConnect.disabled = !d.crmConnections.configured || !bitrixOAuth.configured; });
       });
       bitrixSync.addEventListener("click", function () {
         bitrixSync.disabled = true; bitrixMsg.hidden = true;
@@ -2287,7 +2325,7 @@
         jdel("/api/integrations/bitrix24").then(function () { go("integr"); }).catch(function (e) { bitrixMsg.hidden = false; bitrixMsg.className = "err"; bitrixMsg.textContent = e.message; });
       });
       var bitrixEventPanel=null;
-      if(bitrix.connected){
+      if(bitrix.connected && bitrix.authType !== "oauth"){
         bitrixEventPanel=h("div",{class:"crm-subsection"},[h("b",{style:"font-size:15px"},["Быстрая загрузка по событию Bitrix24"]),h("p",{class:"sub2"},["Загружаем адрес обработчика события…"])]);
         api("/api/integrations/bitrix24/event").then(function(eventInfo){
           var eventState=h("span",{class:"tag "+(eventInfo.configured?"good":"mute")},[eventInfo.configured?"Событие подключено":"Только фоновая проверка"]);
@@ -2308,8 +2346,8 @@
       }
       crmPanelNodes.bitrix24 = h("div", { class: "card p crm-config" }, [
         h("b", { style: "font-size:16px" }, ["Подключение Битрикс24"]),
-        h("p", { class: "sub2", style: "margin:6px 0 12px" }, ["Создайте входящий вебхук с правом просмотра статистики телефонии. Таймкод автоматически проверяет новые записи каждые три минуты; повторная проверка не создаёт дубликаты."]),
-        bitrixStatus, bitrixMsg, bitrixWebhook,
+        h("p", { class: "sub2", style: "margin:6px 0 12px" }, ["Укажите адрес портала и войдите в Bitrix24. После подтверждения Таймкод получит доступ к статистике телефонии и записям звонков. Пароль от Bitrix24 Таймкоду не передаётся; новые звонки автоматически проверяются каждые три минуты."]),
+        bitrixStatus, bitrixMsg, bitrixOAuthSetup, bitrixPortal,
         h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap" }, [bitrixConnect, bitrixDisconnect, bitrixDays, bitrixSync]),
         bitrixEventPanel
       ]);

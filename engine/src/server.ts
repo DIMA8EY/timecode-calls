@@ -755,6 +755,27 @@ const server = http.createServer(async (req, res) => {
       return send(res,200,{ok:true});
     }
 
+    /* Bitrix24 OAuth callback. The single-use state binds the response to one company and user. */
+    if (req.method === "GET" && url === "/api/integrations/bitrix24/oauth/callback") {
+      throttle("bitrix-oauth-callback:" + ip, 60);
+      const callback = new URL(req.url || "", "http://x");
+      let result = "failed";
+      try {
+        if (!callback.searchParams.get("error")) {
+          await crmConnectors.completeBitrixOAuth(
+            callback.searchParams.get("code") || "",
+            callback.searchParams.get("state") || ""
+          );
+          result = "connected";
+        }
+      } catch (error) {
+        console.warn("Bitrix24 OAuth callback rejected", error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "[URL скрыта]").slice(0, 180) : "unknown error");
+      }
+      res.writeHead(302, { Location: "/app/?crm_oauth=" + result, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+      res.end();
+      return;
+    }
+
     // Защита от подделки запросов с чужих сайтов: все изменяющие запросы несут свой заголовок.
     if (req.method !== "GET" && req.headers["x-requested-with"] !== "moment") throw new HttpError(403, "Запрос отклонён");
 
@@ -1224,7 +1245,18 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/stats") return send(res, 200, store.stats(user));
     if (req.method === "GET" && url === "/api/audit") {
       if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");
-      return send(res, 200, store.auditReport(user));
+      const params = new URL(req.url || "", "http://x").searchParams;
+      const fromRaw = params.get("from"), toRaw = params.get("to");
+      if (!fromRaw && !toRaw) return send(res, 200, store.auditReport(user));
+      const parseDate = (value: string | null) => {
+        if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new HttpError(400, "Укажите даты начала и конца периода");
+        const calendarDate = new Date(value + "T00:00:00Z");
+        if (!Number.isFinite(calendarDate.getTime()) || calendarDate.toISOString().slice(0, 10) !== value) throw new HttpError(400, "Проверьте даты периода");
+        return Date.parse(value + "T00:00:00+03:00");
+      };
+      const from = parseDate(fromRaw), to = parseDate(toRaw) + 24 * 60 * 60 * 1000;
+      if (from >= to) throw new HttpError(400, "Дата начала должна быть не позже даты конца");
+      return send(res, 200, store.auditReport(user, from, to));
     }
     if (req.method === "GET" && url === "/api/problems") {
       if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");
@@ -1473,6 +1505,11 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === "GET" && url === "/api/integrations/bitrix24/sync") {
           return send(res, 200, bitrixSyncJobs.get(user.company_id) || { status: "idle" });
+        }
+        if (req.method === "POST" && url === "/api/integrations/bitrix24/oauth/start") {
+          throttle("bitrix-oauth-start:" + user.id, 10);
+          const b = await json<{ portal?: unknown }>(req, 65536);
+          return send(res, 200, crmConnectors.createBitrixOAuthAuthorization(user, String(b.portal || ""), siteUrl(req)));
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/connect") {
           const b = await json<{ webhookUrl?: unknown }>(req);

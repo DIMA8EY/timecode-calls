@@ -2,14 +2,15 @@
 
 ## Bitrix24
 
-The Integrations page can connect a Bitrix24 portal with an incoming REST webhook and import call recordings from telephony statistics.
+The Integrations page connects a Bitrix24 portal with OAuth and imports call recordings from telephony statistics.
 
-1. In Bitrix24, create an incoming webhook for a user allowed to view telephony call statistics. Keep the webhook secret private.
-2. In Timecode, open **Integrations → Bitrix24**, paste the HTTPS incoming-webhook URL and connect.
-3. Choose a lookback period (1, 3, 7 or 30 days) and start import. The operation runs in the background and shows progress.
-4. Timecode reads `voximplant.statistic.get`, imports only calls with an available `CALL_RECORD_URL`, downloads the audio to Timecode storage, and stores the portal user ID and call ID. The manager link can then be completed under **CRM employees**.
+1. Register an OAuth application for Timecode that can be installed in customer portals. Set the callback URL to `https://timecode-calls.ru/api/integrations/bitrix24/oauth/callback` and request the `telephony` and `user_brief` scopes.
+2. Set `BITRIX24_CLIENT_ID` and `BITRIX24_CLIENT_SECRET` in the server's `engine/.env`. Keep the client secret on the server.
+3. In Timecode, open **Integrations → Bitrix24**, enter the portal address and choose **Connect through Bitrix24**. The user signs in on Bitrix24 and approves access; Timecode never receives the Bitrix24 password.
+4. Choose a lookback period (1, 3, 7 or 30 days) and start import. The operation runs in the background and shows progress.
+5. Timecode reads `voximplant.statistic.get`, imports only calls with an available `CALL_RECORD_URL`, downloads the audio to Timecode storage, and stores the portal user ID and call ID. The manager link can then be completed under **CRM employees**.
 
-Calls are deduplicated by company, CRM source and Bitrix24 call ID. The first synchronization is bounded to 500 records. Calls without an attached recording, failed calls, or recordings inaccessible to the webhook user are skipped. The incoming-webhook URL is encrypted in SQLite with AES-256-GCM using `INTEGRATION_ENCRYPTION_KEY`; set a persistent random value of at least 32 characters on the server before enabling the connector. Do not rotate that value without first disconnecting/reconnecting CRM accounts, because existing encrypted credentials will no longer decrypt.
+Calls are deduplicated by company, CRM source and Bitrix24 call ID. The first synchronization is bounded to 500 records. Calls without an attached recording, failed calls, or recordings inaccessible to the authorizing user are skipped. Access and refresh tokens are encrypted in SQLite with AES-256-GCM using `INTEGRATION_ENCRYPTION_KEY`; set a persistent random value of at least 32 characters on the server before enabling the connector. Do not rotate that value without first disconnecting/reconnecting CRM accounts, because existing encrypted credentials will no longer decrypt. Access tokens renew automatically. Existing incoming-webhook connections continue to synchronize, but new connections use OAuth.
 
 The downloader accepts only HTTPS recording links on the connected portal hostname, sends the headers recommended in the Bitrix24 file-download documentation, and does not follow redirects to other hosts. This intentionally rejects unexpected download destinations.
 

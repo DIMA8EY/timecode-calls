@@ -702,6 +702,12 @@ textarea.inp { resize: vertical; font: inherit; }
 .audit-period strong { font-size:12px; font-weight:600; }
 .audit-volume { color:var(--ink2); font-size:10.5px; }
 .audit-print { white-space:nowrap; }
+.audit-range { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; padding:13px 15px; }
+.audit-range-label { flex:1 1 100%; color:var(--ink2); font-size:12px; font-weight:600; }
+.audit-range label { display:grid; flex:1 1 180px; gap:4px; min-width:0; }
+.audit-range label .inp { width:100%; min-width:0; }
+.audit-range .btn { flex:none; }
+.audit-period-warning { margin:0; padding:10px 12px; border-radius:9px; background:var(--acc-soft); color:var(--ink2); font-size:11px; line-height:1.45; }
 .audit-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:11px; }
 .audit-stat { position:relative; display:grid; align-content:start; gap:6px; min-width:0; min-height:112px; padding:15px 17px; overflow:hidden; border:1px solid var(--line); border-radius:12px; background:var(--card); }
 .audit-stat-risk:before { position:absolute; inset:15px auto 15px 0; width:3px; border-radius:0 4px 4px 0; background:var(--acc); content:""; }
@@ -772,6 +778,8 @@ textarea.inp { resize: vertical; font: inherit; }
   .audit-recommendation-list { grid-template-columns:minmax(0,1fr); }
 }
 @media(max-width:480px) {
+  .audit-range label { flex:1 1 100%; }
+  .audit-range .btn { width:100%; }
   .audit-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
   .audit-stat { min-height:104px; padding:12px; }
   .audit-stat-label { font-size:11px; }
