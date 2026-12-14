@@ -1261,10 +1261,6 @@
         }).catch(function (e) { tag.className = "tag bad"; tag.textContent = e.message; });
       });
     }
-    r.appendChild(h("div", { class: "card p" }, [
-      h("b", { style: "font-size:15px" }, ["Прежде чем загружать записи"]),
-      h("p", { class: "sub2", style: "margin-top:6px" }, ["Запись разговора — персональные данные. Компания-клиент обеспечивает законность записи и передачи разговора. Для новых обычных звонков аудио автоматически удаляется через 90 дней, транскрипция и результаты анализа — через 365 дней. Старые записи пока защищены от автоматической очистки до инвентаризации и отдельного решения. Звонок и доступное аудио можно удалить вручную."])
-    ]));
     r.appendChild(drop); r.appendChild(inp);
     r.appendChild(h("div", { class: "card", hidden: false }, [h("div", { class: "ch" }, [h("h2", {}, ["Загруженные сейчас"]), h("button", { class: "lnk", type: "button", onclick: function () { go("calls"); } }, ["Все звонки"])]), results]));
   }
@@ -2552,20 +2548,8 @@
       if (sup.telegram) noDevItems.push(h("a", { class: "btn sm", href: "https://t.me/" + String(sup.telegram).replace(/^@/, ""), target: "_blank", rel: "noopener" }, ["Написать в Telegram"]));
       if (sup.email) noDevItems.push(h("a", { class: "btn ghost sm", href: "mailto:" + sup.email }, ["Написать на email"]));
       advancedBody.appendChild(h("div", { class: "crm-subsection" }, [
-        h("b", { style: "font-size:15px" }, ["Нет своего разработчика?"]),
-        h("p", { class: "sub2", style: "margin:8px 0 12px" }, [
-          "Код, который передаёт звонки из вашей CRM или АТС в Таймкод, — это обычно 15–20 строк (пример для amoCRM есть в документации), но формат вебхука у каждой CRM/АТС свой, поэтому написать его нужно один раз под вашу систему. Напишите нам — подключим бесплатно как часть внедрения."
-        ]),
-        noDevItems.length ? h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" }, noDevItems) : null,
-        h("p", { class: "sub2", style: "margin:0" }, [
-          "Если не хотите ждать и готовы настроить сами — можно собрать передачу звонков без кода через сервис-коннектор, например ",
-          h("a", { href: "https://albato.ru", target: "_blank", rel: "noopener" }, ["Albato"]),
-          " или ",
-          h("a", { href: "https://apimonster.ru", target: "_blank", rel: "noopener" }, ["ApiMonster"]),
-          " (есть бесплатный период, потом платная подписка у них). Схема настройки — в разделе «Нет разработчика?» документа ",
-          h("code", { class: "mono" }, ["INTEGRATIONS.md"]),
-          "."
-        ])
+        h("p", { class: "sub2", style: "margin:0 0 10px" }, ["Напишите нам — подключим бесплатно как часть внедрения."]),
+        noDevItems.length ? h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, noDevItems) : null
       ]));
       var advancedDetails = h("details", { class: "card p crm-advanced" }, [
         h("summary", {}, ["Дополнительные настройки"]),
