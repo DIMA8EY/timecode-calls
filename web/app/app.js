@@ -641,6 +641,9 @@
       box.appendChild(h("p",{class:"sub2"},["Повторяющиеся ошибки из сохранённых разборов. Небольшая выборка помечена; финансовая оценка приблизительная."]));
       if(!items.length){box.appendChild(h("div",{class:"card"},[h("div",{class:"empty"},[me.role==="rop"?"Пока нет проблем, переданных вам основателем.":"Повторяющихся проблем пока не найдено."])]));return;}
       items.forEach(function(p){
+        var history=p.history||[];
+        var latestMessage=history.find(function(a){return (a.kind==="transfer"||a.kind==="work")&&a.note;});
+        var message=latestMessage?{kind:latestMessage.kind,note:latestMessage.note}:p.comment?{kind:"transfer",note:p.comment}:null;
         var rops=users.filter(function(u){return u.role==="rop";});
         var hasRecheck=(p.rechecks||[]).some(function(x){return !!x.verdict;});
         var status=h("select",{class:"inp"},[["new","Новая"],["assigned","Передана руководителю"],["in_progress","В работе"],["action_done","Действие выполнено"],["waiting_recheck","Ожидает перезамера"],["improved","Улучшилось (перезамер)"],["unchanged","Без изменений (перезамер)"],["worse","Стало хуже (перезамер)"],["insufficient_data","Недостаточно данных (перезамер)"],["closed","Закрыта"]].map(function(x){return h("option",{value:x[0],disabled:["improved","unchanged","worse","insufficient_data"].includes(x[0])||(x[0]==="closed"&&!hasRecheck)},[x[1]]);})); status.value=p.status;
@@ -659,11 +662,11 @@
           h("div",{class:"ch"},[h("h2",{},[p.title]),h("span",{class:p.confidence==="мало данных"?"tag warn":"tag mute"},[p.confidence])]),
           h("p",{},[p.description]), h("p",{class:"sub2"},[p.calls+" из "+p.sample+" звонков · "+p.frequency+"% · менеджеры в звонках: "+(p.detectedManagers&&p.detectedManagers.length?p.detectedManagers.join(", "):"не указаны")]),
           p.assigned_rop_name?h("p",{class:"problem-assignee"},["Ответственный руководитель: "+p.assigned_rop_name]):null,
-          p.comment?h("div",{class:"problem-owner-note"},[h("b",{},["Сообщение основателя руководителю"]),h("p",{},[p.comment])]):null,
+          message?h("div",{class:"problem-owner-note"},[h("b",{},[message.kind==="work"?"Сообщение руководителя основателю":"Сообщение основателя руководителю"]),h("p",{},[message.note])]):null,
           p.potentialLoss!=null?h("p",{class:"sub2"},["Возможная оценка: "+money(p.potentialLoss)+" (оценка, не доказанные потери)"]):null,
           ...p.examples.map(function(e){return h("p",{class:"quote"},["«"+e.quote+"» · "+e.manager+" · "+new Date(e.created).toLocaleDateString("ru-RU")+" ",h("button",{class:"lnk",type:"button",onclick:function(){state.call=e.callId;go("call");}},["Открыть звонок"])]);}),
           h("div",{class:"toolbar"},controls),
-          (p.history||[]).length?h("div",{class:"problem-history"},[h("b",{},["История и комментарии"]),...p.history.map(function(a){return h("p",{},[h("strong",{},[a.actor_name+" · "+new Date(a.created).toLocaleString("ru-RU")]),a.note?h("span",{},[" — "+a.note]):h("span",{class:"sub2"},[" — действие обновлено"])])})]):h("small",{class:"sub2"},["История действий пока пуста."])
+          history.length?h("div",{class:"problem-history"},[h("b",{},["История и комментарии"]),...history.map(function(a){var direction=a.kind==="work"?"Сообщение руководителя основателю":a.kind==="transfer"?"Сообщение основателя руководителю":"";return h("p",{},[h("strong",{},[a.actor_name+" · "+new Date(a.created).toLocaleString("ru-RU")]),a.note?h("span",{},[" — "+(direction?direction+": ":"")+a.note]):h("span",{class:"sub2"},[" — действие обновлено"])])})]):h("small",{class:"sub2"},["История действий пока пуста."])
         ]));
       });
     }).catch(function(e){fail(box,e);});
