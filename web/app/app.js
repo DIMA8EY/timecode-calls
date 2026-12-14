@@ -462,7 +462,7 @@
     return h("span", {}, [item.text]);
   }
   function crmLogo(id) {
-    var logos = { bitrix24: "bitrix24.svg", amocrm: "amocrm.svg", onecrm: "1c-crm.png" };
+    var logos = { bitrix24: "bitrix24.svg", amocrm: "amocrm.svg", onecrm: "1c-crm.png", uis: "uis.png", zadarma: "zadarma.svg", retailcrm: "retailcrm.svg", megaplan: "megaplan.ico" };
     var span = h("span", { class:"crm-mark crm-mark-" + id, "aria-hidden":"true" });
     if (logos[id]) span.appendChild(h("img", { src:"/assets/crm/" + logos[id], alt:"", loading:"lazy", decoding:"async" }));
     else if (id === "mango") span.appendChild(h("span", { style:"font:800 9px/1.05 Arial,sans-serif;letter-spacing:.02em;text-align:center;color:#ef5423" }, ["MANGO", h("br", {}), h("span", { style:"font-size:7px;letter-spacing:.11em" }, ["OFFICE"])]));
@@ -614,25 +614,162 @@
     }).catch(function (e) { fail(box, e); });
   }
   function scrAudit(r) {
-    var box=h("div",{class:"card p"},[loading()]); r.appendChild(box);
+    var box=h("div",{class:"audit-report-loading"},[loading()]); r.appendChild(box);
     api("/api/audit").then(function(a){
-      box.innerHTML="";
-      box.appendChild(h("div",{style:"display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"},[
-        h("div",{},[h("h2",{},["Отчёт по звонкам"]),h("p",{class:"sub2"},["Завершённые реальные разговоры компании с разбором. Тренировки, демо, ошибки и недозвоны исключены."])]),
-        h("button",{class:"btn",type:"button",onclick:function(){window.print();}},["Сохранить в PDF"])
+      box.innerHTML=""; box.className="audit-report";
+      var period = a.periodFrom!=null&&a.periodTo!=null
+        ? new Date(a.periodFrom).toLocaleDateString("ru-RU")+" — "+new Date(a.periodTo).toLocaleDateString("ru-RU")
+        : "Последние завершённые звонки";
+      var volume = auditDuration(a.duration)+" из "+Math.floor((a.volumeLimitSeconds||0)/60)+" минут";
+      var head = h("header",{class:"audit-head"},[
+        h("div",{class:"audit-heading"},[
+          h("span",{class:"audit-eyebrow"},["Управленческий отчёт"]),
+          h("h2",{},["Сводка отдела"]),
+          h("p",{class:"audit-description"},["Завершённые реальные разговоры компании с разбором."])
+        ]),
+        h("div",{class:"audit-head-tools"},[
+          h("div",{class:"audit-period"},[
+            h("span",{class:"audit-period-label"},["Период"]),
+            h("strong",{},[period]),
+            h("span",{class:"audit-volume"},["Объём выборки: "+volume])
+          ]),
+          h("button",{class:"btn ghost sm audit-print",type:"button",onclick:function(){window.print();}},["Сохранить PDF"])
+        ])
+      ]);
+      box.appendChild(head);
+      if(!a.ready){
+        var minimum=a.minimumCalls||3, currentCalls=Number(a.calls)||0;
+        box.appendChild(h("section",{class:"audit-empty"},[
+          h("span",{class:"audit-empty-mark","aria-hidden":"true"},[String(a.calls||0)]),
+          h("div",{},[
+            h("h3",{},["Пока недостаточно звонков для сводки"]),
+            h("p",{},["Минимум для отчёта — "+minimum+" "+auditPlural(minimum,"звонок","звонка","звонков")+" с разбором. Сейчас в выборке "+currentCalls+" из "+minimum+"."])
+          ])
+        ]));
+        return;
+      }
+
+      var topErrors=Array.isArray(a.topErrors)?a.topErrors:[];
+      var recommendations=Array.isArray(a.recommendations)?a.recommendations:[];
+      var highRiskCalls=Number(a.highRiskCalls)||0;
+      var stats=h("section",{class:"audit-stats","aria-label":"Основные показатели"},[
+        auditStat("Звонков в отчёте",String(a.calls||0),"завершённые реальные", ""),
+        auditStat("Длительность",auditDuration(a.duration),"суммарно", ""),
+        auditStat("Средняя оценка",a.averageScore==null?"—":String(a.averageScore),"из 100 баллов", ""),
+        auditStat("Без следующего шага",a.withoutNextStep==null?"—":a.withoutNextStep+"%",auditPlural(Number(a.withoutNextStepCalls)||0,"звонок","звонка","звонков"), "risk")
+      ]);
+      box.appendChild(stats);
+
+      var lead=topErrors[0]||null;
+      var focusText=lead
+        ? "Пункт оценочной карты «"+lead.title+"» — самый частый повторяющийся сбой в выборке. Ниже есть цитаты для перепроверки."
+        : "В этой выборке нет повторяющихся ошибок с подтверждёнными цитатами. Продолжайте проверять звонки по оценочной карте.";
+      var focus=h("section",{class:"audit-focus"},[
+        h("div",{class:"audit-focus-copy"},[
+          h("span",{class:"audit-section-kicker"},["Главный фокус"]),
+          h("h3",{},[lead?"Чаще всего пропускают":"Повторяющихся ошибок не найдено"]),
+          h("p",{},[focusText]),
+          lead?h("div",{class:"audit-focus-count"},[
+            h("strong",{},[String(lead.count)]),
+            h("span",{},["из "+a.calls+" звонков · "+lead.share+"% выборки"])
+          ]):null,
+        ]),
+        h("div",{class:"audit-risk"},[
+          h("span",{class:"audit-section-kicker"},[a.avgCheck>0?"Условная оценка риска":"Сильный сигнал"]),
+          h("strong",{class:"audit-risk-value"},[a.avgCheck>0?money(a.potentialLoss):auditPlural(highRiskCalls,"звонок","звонка","звонков")]),
+          h("p",{},[a.avgCheck>0
+            ? "В неё вошли "+auditPlural(highRiskCalls,"звонок с провалом одного из двух самых весомых критериев","звонка с провалом одного из двух самых весомых критериев","звонков с провалом одного из двух самых весомых критериев")+". Это ориентир для проверки, а не подтверждённые потери."
+            : "С провалом одного из двух самых весомых критериев. Средний чек не указан, поэтому денежная оценка не рассчитывается."]),
+          a.avgCheck>0?h("span",{class:"audit-risk-foot"},["Средний чек: "+money(a.avgCheck)]):null
+        ])
+      ]);
+      box.appendChild(focus);
+
+      var issueSection=h("section",{class:"audit-issues"},[
+        h("div",{class:"audit-section-head"},[
+          h("div",{},[
+            h("h3",{},["Что повторяется в звонках"]),
+            h("p",{},["Частые ошибки с цитатами и точками в записи"])
+          ]),
+          h("span",{class:"audit-count-tag"},[auditPlural(topErrors.length,"повторяющаяся ошибка","повторяющиеся ошибки","повторяющихся ошибок")])
+        ])
+      ]);
+      if(!topErrors.length) issueSection.appendChild(h("p",{class:"audit-no-issues"},["В этой выборке нет системных ошибок с подтверждёнными цитатами."]));
+      topErrors.forEach(function(e,index){
+        var share=Math.max(0,Math.min(100,Number(e.share)||0));
+        var citations=Array.isArray(e.citations)?e.citations:[];
+        function citationCard(c){
+          var at=c.at==null?"Секунда не указана":Math.floor(c.at)+" сек.";
+          return h("article",{class:"audit-citation"},[
+            h("blockquote",{},["«"+c.quote+"»"]),
+            h("div",{class:"audit-citation-meta"},[
+              h("span",{},[at]),
+              h("button",{class:"audit-open",type:"button","aria-label":"Открыть звонок #"+c.callId,onclick:function(){state.call=c.callId;go("call");}},["Открыть звонок",h("span",{"aria-hidden":"true"},["↗"])])
+            ])
+          ]);
+        }
+        var evidence=h("div",{class:"audit-evidence"});
+        citations.slice(0,2).forEach(function(c){evidence.appendChild(citationCard(c));});
+        if(citations.length>2){
+          var moreCount=citations.length-2;
+          var more=h("details",{class:"audit-more"},[
+            h("summary",{},["Показать ещё "+auditPlural(moreCount,"цитату","цитаты","цитат")]),
+            h("div",{class:"audit-more-list"},citations.slice(2).map(citationCard))
+          ]);
+          evidence.appendChild(more);
+        }
+        if(!citations.length)evidence.appendChild(h("p",{class:"audit-no-citation"},["Для этого критерия нет подтверждённых цитат в выборке."]));
+        issueSection.appendChild(h("article",{class:"audit-issue"},[
+          h("div",{class:"audit-issue-rank","aria-hidden":"true"},[String(index+1).padStart(2,"0")]),
+          h("div",{class:"audit-issue-main"},[
+            h("h4",{},[e.title]),
+            h("span",{class:"audit-issue-status"},["Не выполнено"]),
+            h("div",{class:"audit-issue-frequency"},[
+              h("strong",{},[e.count+" из "+a.calls]),
+              h("span",{},[share+"% звонков"])
+            ]),
+            h("div",{class:"audit-meter","aria-hidden":"true"},[h("span",{style:"width:"+share+"%"})])
+          ]),
+          evidence
+        ]));
+      });
+      box.appendChild(issueSection);
+
+      if(recommendations.length){
+        box.appendChild(h("section",{class:"audit-recommendations"},[
+          h("div",{class:"audit-section-head"},[
+            h("div",{},[
+              h("h3",{},["Что сделать дальше"]),
+              h("p",{},["Рекомендации по этой выборке"])
+            ])
+          ]),
+          h("ol",{class:"audit-recommendation-list"},recommendations.map(function(x,i){return h("li",{},[
+            h("span",{class:"audit-recommendation-number","aria-hidden":"true"},[String(i+1).padStart(2,"0")]),
+            h("p",{},[x])
+          ]);} ))
+        ]));
+      }
+      box.appendChild(h("p",{class:"audit-disclaimer"},[
+        "В отчёт входят завершённые реальные разговоры с разбором; тренировки, демо, ошибки и недозвоны исключены. Денежная оценка, если она рассчитана, — условный ориентир, а не подтверждение потерянных сделок."
       ]));
-      if(a.periodFrom!=null&&a.periodTo!=null) box.appendChild(h("p",{class:"sub2"},["Период выбранных звонков: "+new Date(a.periodFrom).toLocaleDateString("ru-RU")+" — "+new Date(a.periodTo).toLocaleDateString("ru-RU")+". Объём выборки: "+mmss(a.duration)+" из "+mmss(a.volumeLimitSeconds)+"." ]));
-      else box.appendChild(h("p",{class:"sub2"},["Лимит выборки — до "+Math.floor(a.volumeLimitSeconds/60)+" минут завершённых реальных звонков с разбором."]));
-      if(!a.ready){box.appendChild(h("div",{class:"empty"},["Для содержательного отчёта нужны минимум 3 разобранных реальных звонка. Сейчас: "+a.calls+"."]));return;}
-      var grid=h("div",{class:"kpis"},[
-        kpi("Звонков",a.calls,"завершённые реальные"),kpi("Длительность",mmss(a.duration),"суммарно"),kpi("Средняя оценка",a.averageScore+" из 100",""),kpi("Без следующего шага",a.withoutNextStep+"%",a.withoutNextStepCalls+" звонков")]); box.appendChild(grid);
-      box.appendChild(h("p",{class:"sub2"},[a.avgCheck>0?"Условная оценка риска: "+money(a.potentialLoss)+" при среднем чеке "+money(a.avgCheck)+". Она рассчитана по звонкам с провалом одного из двух самых весомых критериев; каждый звонок учтён один раз. Это оценка, а не подтверждённые потери.":"Денежная оценка риска не рассчитана: средний чек не указан. Провал одного из двух самых весомых критериев найден в "+a.highRiskCalls+" звонках."]));
-      box.appendChild(h("h3",{},["Частые системные ошибки"]));
-      if(!a.topErrors.length) box.appendChild(h("p",{class:"empty"},["В этой выборке нет системных ошибок с подтверждёнными цитатами."]));
-      a.topErrors.forEach(function(e){var items=e.citations.map(function(c){return h("p",{},["«"+c.quote+"» — "+(c.at==null?"секунда не указана":Math.floor(c.at)+" сек.")," ",h("a",{href:"#",onclick:function(ev){ev.preventDefault();state.call=c.callId;go("call");}},["Открыть звонок #"+c.callId])]);});box.appendChild(h("section",{class:"card p"},[h("b",{},[e.title+" · "+e.count+" случаев"])].concat(items)));});
-      box.appendChild(h("h3",{},["Рекомендации на следующую неделю"]));
-      box.appendChild(h("ol",{},a.recommendations.map(function(x){return h("li",{},[x]);})));
     }).catch(function(e){fail(box,e);});
+  }
+  function auditStat(label,value,note,kind){
+    return h("article",{class:"audit-stat"+(kind?" audit-stat-"+kind:"")},[
+      h("span",{class:"audit-stat-label"},[label]),
+      h("strong",{class:"audit-stat-value"},[value]),
+      h("span",{class:"audit-stat-note"},[note])
+    ]);
+  }
+  function auditDuration(seconds){
+    var total=Math.max(0,Math.round(Number(seconds)||0)), minutes=Math.floor(total/60), rest=total%60;
+    if(minutes>=60)return Math.floor(minutes/60)+" ч "+String(minutes%60).padStart(2,"0")+" мин";
+    return rest?minutes+" мин "+String(rest).padStart(2,"0")+" сек":minutes+" мин";
+  }
+  function auditPlural(count,one,few,many){
+    var n=Math.abs(Number(count)||0),lastTwo=n%100,last=n%10;
+    var word=lastTwo>=11&&lastTwo<=14?many:last===1?one:last>=2&&last<=4?few:many;
+    return count+" "+word;
   }
   function scrProblems(r) {
     var box=h("div",{},[loading()]); r.appendChild(box);
@@ -1628,9 +1765,9 @@
             ])]),
             h("div", { class: "ctags" }, [h("span", { class: "tag " + DIFF_TONE[c.difficulty] }, [cat.difficulties[c.difficulty]]), c.industry ? h("span", { class: "tag mute" }, [c.industry]) : null]),
             h("div", { class: "cbtns" }, [
-              h("button", { class: "btn ghost sm", type: "button", onclick: function () { setupModal(c, cat); } }, ["Настроить"]),
-              h("button", { class: "btn sm", type: "button", disabled: trainerOut, title: trainerOut ? "Пробные звонки закончились" : "", onclick: function () { startCall(c, cat, loadSel(c, cat)); } }, ["Позвонить"]),
-              canDel ? h("button", { class: "btn ghost sm", type: "button", "aria-label": "Удалить клиента", onclick: function () {
+              h("button", { class: "btn ghost sm caction-setup", type: "button", onclick: function () { setupModal(c, cat); } }, ["Настроить"]),
+              h("button", { class: "btn sm caction-call", type: "button", disabled: trainerOut, title: trainerOut ? "Пробные звонки закончились" : "", onclick: function () { startCall(c, cat, loadSel(c, cat)); } }, ["Позвонить"]),
+              canDel ? h("button", { class: "btn ghost sm caction-remove", type: "button", "aria-label": "Удалить клиента", onclick: function () {
                 var q = c.builtin ? "Скрыть клиента «" + c.name + "» из каталога? Это общий типовой клиент, он пропадёт у всей компании, но вернуть его сможет только поддержка." : "Удалить клиента «" + c.name + "»?";
                 if (confirm(q)) api("/api/clients/" + c.id, { method: "DELETE" }).then(reload).catch(function (e) { alert(e.message); });
               } }, ["✕"]) : null
@@ -2021,6 +2158,8 @@
       var bitrix = crmConnections.bitrix24 || { connected: false };
       var mango = crmConnections.mango || { connected: false, callbackUrl: "" };
       var sipuni = crmConnections.sipuni || { connected: false, lastSync: null, lastError: null };
+      var uis = crmConnections.uis || { connected: false, lastSync: null, lastError: null, brand: "uis" };
+      var zadarma = crmConnections.zadarma || { connected: false, lastSync: null, lastError: null };
       var crm = d.crm || { links: [], unknown: [] }, managers = d.managers || [];
       var crmPanelNodes = {}, crmChoiceNodes = {};
       var crmPanel = h("div", { class: "crm-panel" });
@@ -2028,11 +2167,15 @@
       var crmChoices = [
         { id:"bitrix24", mark:"Б24", name:"Битрикс24", desc:"Загрузка записей телефонии", ready:!!bitrix.connected },
         { id:"mango", mark:"MANGO", name:"Mango Office", desc:"IP-телефония · события о записи", ready:!!mango.connected },
-        { id:"amocrm", mark:"amo", name:"amoCRM", desc:"Передача записей через API", ready:(d.keys || []).some(function (k) { return /amocrm/i.test(k.name); }) },
-        { id:"onecrm", mark:"1C", name:"1С:CRM", desc:"Подключение через API", ready:(d.keys || []).some(function (k) { return /1с:crm|1c:crm/i.test(k.name); }) }
+        { id:"amocrm", mark:"amo", name:"amoCRM", desc:"Приём записей через API-коннектор", apiKey:true, ready:(d.keys || []).some(function (k) { return /amocrm/i.test(k.name); }) },
+        { id:"onecrm", mark:"1C", name:"1С:CRM", desc:"Приём записей через API-коннектор", apiKey:true, ready:(d.keys || []).some(function (k) { return /1с:crm|1c:crm/i.test(k.name); }) },
+        { id:"retailcrm", mark:"retail", name:"RetailCRM", desc:"Приём записей через API-коннектор", apiKey:true, ready:(d.keys || []).some(function (k) { return /retailcrm/i.test(k.name); }) },
+        { id:"megaplan", mark:"М", name:"Мегаплан", desc:"Приём записей через API-коннектор", apiKey:true, ready:(d.keys || []).some(function (k) { return /мегаплан|megaplan/i.test(k.name); }) }
       ];
       crmChoices.splice(2, 0, { id:"sipuni", mark:"S", name:"SIPuni", desc:"IP-телефония · импорт записей через API", ready:!!sipuni.connected });
-      var activeCrm = bitrix.connected ? "bitrix24" : mango.connected ? "mango" : sipuni.connected ? "sipuni" : "";
+      crmChoices.splice(3, 0, { id:"uis", mark:"UIS", name:"UIS / CoMagic", desc:"IP-телефония · импорт записей через API", ready:!!((crmConnections.uis || {}).connected) });
+      crmChoices.splice(4, 0, { id:"zadarma", mark:"Z", name:"Zadarma", desc:"IP-телефония · импорт записей через API", ready:!!((crmConnections.zadarma || {}).connected) });
+      var activeCrm = bitrix.connected ? "bitrix24" : mango.connected ? "mango" : sipuni.connected ? "sipuni" : uis.connected ? "uis" : zadarma.connected ? "zadarma" : "";
       function selectCrm(id) {
         activeCrm = id;
         crmPanel.hidden = !id;
@@ -2040,7 +2183,7 @@
         Object.keys(crmPanelNodes).forEach(function (key) { crmPanelNodes[key].hidden = key !== id; });
       }
       crmChoices.forEach(function (choice) {
-        var state = choice.id === "mango" ? (choice.ready ? "Ключи сохранены" : "Настроить") : choice.ready ? "Настроено" : "Настроить";
+        var state = choice.apiKey ? (choice.ready ? "Ключ выдан" : "API-коннектор") : choice.ready ? "Подключено" : "Настроить";
         var tile = h("button", { class:"crm-choice", type:"button", "aria-pressed":String(activeCrm === choice.id), onclick:function () { selectCrm(choice.id); } }, [
           crmLogo(choice.id),
           h("span", { class:"crm-choice-copy" }, [h("b", {}, [choice.name]), h("span", { class:"sub2" }, [choice.desc])]),
@@ -2050,7 +2193,7 @@
         crmChoiceGrid.appendChild(tile);
       });
       box.appendChild(h("div", { class:"card p crm-integrations" }, [
-        h("b", { style:"font-size:17px" }, ["Подключите CRM"]),
+        h("b", { style:"font-size:17px" }, ["Подключите CRM или телефонию"]),
         h("p", { class:"sub2", style:"margin:5px 0 16px" }, ["Выберите систему — откроются подходящие настройки подключения."]),
         crmChoiceGrid,
         crmPanel
@@ -2273,6 +2416,25 @@
         crmPanelNodes.sipuni.hidden=activeCrm!=="sipuni";
       }
 
+      function phoneApiPanel(opts) {
+        var msg=h("div",{hidden:true}), status=h("p",{class:"sub2",style:"margin:8px 0"},[opts.connected?"Подключено":"Не подключено"]);
+        var connect=h("button",{class:"btn",type:"button",disabled:!d.crmConnections.configured},[opts.connected?"Проверить и заменить доступ":"Проверить и подключить"]);
+        var sync=h("button",{class:"btn",type:"button",disabled:!opts.connected},["Загрузить последние записи"]);
+        var disconnect=h("button",{class:"btn-link danger",type:"button",disabled:!opts.connected},["Отключить "+opts.name]);
+        if(!d.crmConnections.configured)status.textContent="Сначала включите серверное шифрование интеграций; ключ не будет сохранён открытым текстом.";
+        connect.addEventListener("click",function(){var body=opts.payload();if(!body){msg.hidden=false;msg.className="err";msg.textContent=opts.missing;return;}connect.disabled=true;msg.hidden=true;jpost("/api/integrations/"+opts.id+"/connect",body).then(function(){go("integr");}).catch(function(e){msg.hidden=false;msg.className="err";msg.textContent=e.message;}).finally(function(){connect.disabled=!d.crmConnections.configured;});});
+        function poll(){api("/api/integrations/"+opts.id+"/sync").then(function(s){if(s.status==="running"){var p=s.progress||{};msg.hidden=false;msg.className="sub2";msg.textContent="Проверено: "+(p.scanned||0)+" · загружено: "+(p.imported||0)+" · уже были: "+(p.duplicates||0)+". Идёт обработка…";setTimeout(poll,1000);return;}if(s.status==="error")throw new Error(s.error||"Не удалось загрузить записи из "+opts.name);if(s.status==="done"){var x=s.result||s.progress||{};msg.hidden=false;msg.className=x.errors?"err":"ok-msg";msg.textContent="Проверено: "+(x.scanned||0)+" · передано на разбор: "+(x.imported||0)+" · уже были: "+(x.duplicates||0)+" · пропущено: "+(x.skipped||0)+" · ошибок: "+(x.errors||0)+".";sync.disabled=false;return;}throw new Error("Состояние загрузки потеряно. Запустите её ещё раз.");}).catch(function(e){msg.hidden=false;msg.className="err";msg.textContent=e.message;sync.disabled=false;});}
+        sync.addEventListener("click",function(){sync.disabled=true;msg.hidden=true;jpost("/api/integrations/"+opts.id+"/sync",{days:7,limit:10}).then(poll).catch(function(e){msg.hidden=false;msg.className="err";msg.textContent=e.message;sync.disabled=false;});});
+        disconnect.addEventListener("click",function(){if(!confirm("Отключить "+opts.name+"? Уже загруженные звонки останутся в Таймкоде."))return;jdel("/api/integrations/"+opts.id).then(function(){go("integr");}).catch(function(e){msg.hidden=false;msg.className="err";msg.textContent=e.message;});});
+        return h("div",{class:"card p crm-config"},[h("b",{style:"font-size:16px"},["Подключение "+opts.name+" · "+(info.company||"эта компания")]),h("p",{class:"sub2",style:"margin:6px 0 12px"},[opts.description]),status,msg,opts.fields,h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:8px"},[connect]),opts.connected?h("div",{class:"crm-subsection"},[h("p",{class:"sub2"},[opts.lastSync?"Последняя загрузка: "+when(opts.lastSync):"Доступ сохранён; записи ещё не проверялись.",opts.lastError?" · Последняя ошибка: "+opts.lastError:""]),h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap"},[sync,disconnect])]):null,h("p",{class:"sub2",style:"margin-top:10px"},[h("a",{href:opts.doc,target:"_blank",rel:"noopener noreferrer"},["Официальная документация "+opts.name])," · Доступ хранится отдельно для каждой компании."]) ]);
+      }
+      var uisBrand=h("select",{class:"inp",style:"min-width:180px"},[h("option",{value:"uis"},["UIS"]),h("option",{value:"comagic"},["CoMagic"])]);uisBrand.value=uis.brand||"uis";
+      var uisToken=h("input",{class:"inp",type:"password",autocomplete:"new-password",placeholder:uis.connected?"Ключ API сохранён · введите новый для замены":"Постоянный ключ API access_token",style:"min-width:260px;flex:1"});
+      crmPanelNodes.uis=phoneApiPanel({id:"uis",name:"UIS / CoMagic",connected:uis.connected,lastSync:uis.lastSync,lastError:uis.lastError,fields:h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap"},[uisBrand,uisToken]),payload:function(){return uisToken.value.trim()?{brand:uisBrand.value,accessToken:uisToken.value.trim()}:null;},missing:"Введите постоянный ключ API UIS или CoMagic.",description:"Импорт звонков и записей по Data API. Для ключа нужны права на просмотр и прослушивание разговоров; в кабинете UIS добавьте IP сервера Таймкода в список разрешённых API. Если не знаете IP, уточните его в поддержке.",doc:"https://www.uiscom.ru/academiya/spravochnyj-centr/dokumentatsiya-api/data_api/"});crmPanel.appendChild(crmPanelNodes.uis);crmPanelNodes.uis.hidden=activeCrm!=="uis";
+      var zdKey=h("input",{class:"inp",type:"password",autocomplete:"new-password",placeholder:zadarma.connected?"API Key сохранён · введите новый для замены":"API Key Zadarma",style:"min-width:220px;flex:1"});
+      var zdSecret=h("input",{class:"inp",type:"password",autocomplete:"new-password",placeholder:zadarma.connected?"Секрет сохранён · введите новый для замены":"Secret Key Zadarma",style:"min-width:220px;flex:1"});
+      crmPanelNodes.zadarma=phoneApiPanel({id:"zadarma",name:"Zadarma",connected:zadarma.connected,lastSync:zadarma.lastSync,lastError:zadarma.lastError,fields:h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap"},[zdKey,zdSecret]),payload:function(){return zdKey.value.trim()&&zdSecret.value.trim()?{apiKey:zdKey.value.trim(),apiSecret:zdSecret.value.trim()}:null;},missing:"Введите API Key и Secret Key Zadarma.",description:"Импорт последних записей через PBX API. Ключи будут храниться зашифрованными; синхронизация запускается вручную, чтобы контролировать доступ и лимиты API.",doc:"https://zadarma.com/en/support/api/"});crmPanel.appendChild(crmPanelNodes.zadarma);crmPanelNodes.zadarma.hidden=activeCrm!=="zadarma";
+
       /* --- amoCRM: API-передача звонков из подключённой телефонии --- */
       function apiKeyPanel(title, crmName, source, copy) {
         var msg = h("div", { hidden:true });
@@ -2288,7 +2450,7 @@
         var createBtn = h("button", { class:"btn", type:"button" }, ["Создать API-ключ"]);
         createBtn.addEventListener("click", function () {
           createBtn.disabled = true; msg.hidden = true;
-          jpost("/api/integrations/keys", { name: crmName + " · телефония" }).then(function (result) {
+          jpost("/api/integrations/keys", { name: crmName + " · API Таймкода" }).then(function (result) {
             keyCode.textContent = result.key;
             keyResult.hidden = false;
             msg.hidden = false; msg.className = "ok-msg"; msg.textContent = "Ключ создан. Скопируйте его сейчас — повторно показать ключ нельзя.";
@@ -2313,6 +2475,10 @@
       crmPanelNodes.onecrm = apiKeyPanel("Подключение 1С:CRM", "1С:CRM", "1c_crm", "Готового встроенного коннектора 1С:CRM пока нет. Создайте API-ключ и передайте его разработчику или интегратору, который настроит отправку записей в Таймкод.");
       crmPanel.appendChild(crmPanelNodes.onecrm);
       crmPanelNodes.onecrm.hidden = activeCrm !== "onecrm";
+      crmPanelNodes.retailcrm = apiKeyPanel("Подключение RetailCRM", "RetailCRM", "retailcrm", "Загружайте записи в API Таймкода через настроенный коннектор. Это API-приёмник; готовой встроенной авторизации RetailCRM пока нет.");
+      crmPanel.appendChild(crmPanelNodes.retailcrm); crmPanelNodes.retailcrm.hidden = activeCrm !== "retailcrm";
+      crmPanelNodes.megaplan = apiKeyPanel("Подключение Мегаплан", "Мегаплан", "megaplan", "Загружайте записи в API Таймкода через настроенный коннектор. Это API-приёмник; готовой встроенной авторизации Мегаплан пока нет.");
+      crmPanel.appendChild(crmPanelNodes.megaplan); crmPanelNodes.megaplan.hidden = activeCrm !== "megaplan";
 
       /* --- Сотрудники CRM --- */
       var crmMsg = h("div", { hidden: true });

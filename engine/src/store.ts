@@ -925,6 +925,28 @@ export const MIGRATIONS: string[][] = [
       updated INTEGER NOT NULL
     )`,
   ],
+  [ // 30: импорт записей по Data API UIS / CoMagic
+    `CREATE TABLE IF NOT EXISTS uis_connections (
+      company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+      config TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'connected',
+      last_sync INTEGER,
+      last_error TEXT,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL
+    )`,
+  ],
+  [ // 31: импорт записей из Zadarma PBX API
+    `CREATE TABLE IF NOT EXISTS zadarma_connections (
+      company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+      config TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'connected',
+      last_sync INTEGER,
+      last_error TEXT,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL
+    )`,
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);

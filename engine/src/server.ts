@@ -27,6 +27,8 @@ import * as integ from "./integrations.js";
 import * as crmConnectors from "./crm-connectors.js";
 import * as mangoOffice from "./mango-office.js";
 import * as sipuni from "./sipuni.js";
+import * as uis from "./uis.js";
+import * as zadarma from "./zadarma.js";
 import { PLANS } from "./plans.js";
 import { checkNpd } from "./npd.js";
 import * as academy from "./academy.js";
@@ -52,6 +54,8 @@ retentionTimer.unref();
 const MAX = 500 * 1048576;
 const bitrixSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: crmConnectors.BitrixSyncProgress; result?: crmConnectors.BitrixSyncProgress; error?: string; updated: number }>();
 const sipuniSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: sipuni.SyncProgress; result?: sipuni.SyncProgress; error?: string; updated: number }>();
+const uisSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: uis.SyncProgress; result?: uis.SyncProgress; error?: string; updated: number }>();
+const zadarmaSyncJobs = new Map<number, { id: string; status: "running" | "done" | "error"; progress: zadarma.SyncProgress; result?: zadarma.SyncProgress; error?: string; updated: number }>();
 const mangoImports = new Set<string>();
 function launchBitrixSync(companyId: number, actor: store.User, days: number) {
   const running=bitrixSyncJobs.get(companyId);
@@ -91,6 +95,24 @@ function launchSipuniSync(companyId: number, actor: store.User, maxNew: number) 
     const current = sipuniSyncJobs.get(companyId);
     if (current?.id === job.id) sipuniSyncJobs.set(companyId, { ...current, status: "error", error: userMsg(error, "Не удалось синхронизировать SIPuni"), updated: Date.now() });
   });
+  return job;
+}
+function launchUisSync(companyId: number, actor: store.User, days: number, maxNew: number) {
+  const running=uisSyncJobs.get(companyId); if(running?.status==="running") return running;
+  const job={id:crypto.randomUUID(),status:"running" as const,progress:{scanned:0,imported:0,skipped:0,duplicates:0,errors:0},updated:Date.now()}; uisSyncJobs.set(companyId,job);
+  const importer=(stream:http.IncomingMessage,owner:store.User,filename:string,managerId:number|null,externalId:string|undefined,crm:{source:string;employeeId:string;callId:string})=>acceptUpload(stream,owner,filename,managerId,externalId,crm,true);
+  void uis.syncRecent(companyId,actor,days,maxNew,importer,(progress)=>{const current=uisSyncJobs.get(companyId);if(current?.id===job.id)uisSyncJobs.set(companyId,{...current,progress,updated:Date.now()});})
+    .then((result)=>{const current=uisSyncJobs.get(companyId);if(current?.id===job.id)uisSyncJobs.set(companyId,{...current,status:"done",progress:result,result,updated:Date.now()});})
+    .catch((error)=>{uis.recordFailure(companyId,error);const current=uisSyncJobs.get(companyId);if(current?.id===job.id)uisSyncJobs.set(companyId,{...current,status:"error",error:userMsg(error,"Не удалось синхронизировать UIS / CoMagic"),updated:Date.now()});});
+  return job;
+}
+function launchZadarmaSync(companyId: number, actor: store.User, days: number, maxNew: number) {
+  const running=zadarmaSyncJobs.get(companyId); if(running?.status==="running") return running;
+  const job={id:crypto.randomUUID(),status:"running" as const,progress:{scanned:0,imported:0,skipped:0,duplicates:0,errors:0},updated:Date.now()}; zadarmaSyncJobs.set(companyId,job);
+  const importer=(stream:http.IncomingMessage,owner:store.User,filename:string,managerId:number|null,externalId:string|undefined,crm:{source:string;employeeId:string;callId:string})=>acceptUpload(stream,owner,filename,managerId,externalId,crm,true);
+  void zadarma.syncRecent(companyId,actor,days,maxNew,importer,(progress)=>{const current=zadarmaSyncJobs.get(companyId);if(current?.id===job.id)zadarmaSyncJobs.set(companyId,{...current,progress,updated:Date.now()});})
+    .then((result)=>{const current=zadarmaSyncJobs.get(companyId);if(current?.id===job.id)zadarmaSyncJobs.set(companyId,{...current,status:"done",progress:result,result,updated:Date.now()});})
+    .catch((error)=>{zadarma.recordFailure(companyId,error);const current=zadarmaSyncJobs.get(companyId);if(current?.id===job.id)zadarmaSyncJobs.set(companyId,{...current,status:"error",error:userMsg(error,"Не удалось синхронизировать Zadarma"),updated:Date.now()});});
   return job;
 }
 function launchMangoImport(companyId: number, employeeId: number, recordingId: string) {
@@ -1442,7 +1464,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { keys: integ.listKeys(user.company_id), base: siteUrl(req),
           crm: integ.crmLinks(user.company_id), managers: store.listUsers(user.company_id).filter((u: any) => u.role === "mgr" && u.active),
           crmEmployees: crmConnectors.listCrmEmployees(user.company_id),
-          crmConnections: { ...crmSummary, connections: { ...crmSummary.connections, mango: mangoOffice.connectionSummary(user.company_id,siteUrl(req)), sipuni: sipuni.connectionSummary(user.company_id) } },
+          crmConnections: { ...crmSummary, connections: { ...crmSummary.connections, mango: mangoOffice.connectionSummary(user.company_id,siteUrl(req)), sipuni: sipuni.connectionSummary(user.company_id), uis: uis.connectionSummary(user.company_id), zadarma: zadarma.connectionSummary(user.company_id) } },
           webhook: w ? { url: w.url, enabled: !!w.enabled, secret: user.role === "owner" ? w.secret : null, last_status: w.last_status, last_at: w.last_at } : null });
       }
       try {
@@ -1481,6 +1503,33 @@ const server = http.createServer(async (req, res) => {
         if (req.method === "DELETE" && url === "/api/integrations/sipuni") {
           sipuni.disconnect(user); return send(res, 200, { ok: true });
         }
+        if (req.method === "POST" && url === "/api/integrations/uis/connect") {
+          throttle("uis-connect:" + user.id, 5);
+          const b=await json<{brand?:unknown;accessToken?:unknown}>(req);
+          return send(res,200,await uis.testCredentials(user,String(b.brand||""),String(b.accessToken||"")));
+        }
+        if (req.method === "GET" && url === "/api/integrations/uis/sync") return send(res,200,uisSyncJobs.get(user.company_id)||{status:"idle"});
+        if (req.method === "POST" && url === "/api/integrations/uis/sync") {
+          throttle("uis-sync:"+user.company_id,5);
+          const b=await json<{days?:unknown;limit?:unknown}>(req), actor=crmConnectors.syncActor(user.company_id);
+          if(!actor)throw new HttpError(403,"Проверьте подтверждение почты, доступ компании и правовые основания записи в кабинете.");
+          return send(res,202,launchUisSync(user.company_id,actor,Math.max(1,Math.min(30,Math.trunc(Number(b.days)||7))),Math.max(1,Math.min(20,Math.trunc(Number(b.limit)||10)))));
+        }
+        if (req.method === "DELETE" && url === "/api/integrations/uis") { uis.disconnect(user); return send(res,200,{ok:true}); }
+        if (req.method === "POST" && url === "/api/integrations/zadarma/connect") {
+          throttle("zadarma-connect:"+user.id,5);
+          const b=await json<{apiKey?:unknown;apiSecret?:unknown}>(req);
+          return send(res,200,await zadarma.testCredentials(user,String(b.apiKey||""),String(b.apiSecret||"")));
+        }
+        if (req.method === "GET" && url === "/api/integrations/zadarma/sync") return send(res,200,zadarmaSyncJobs.get(user.company_id)||{status:"idle"});
+        if (req.method === "POST" && url === "/api/integrations/zadarma/sync") {
+          // Zadarma limits PBX statistics to three requests per minute.
+          throttle("zadarma-sync:"+user.company_id,3);
+          const b=await json<{days?:unknown;limit?:unknown}>(req), actor=crmConnectors.syncActor(user.company_id);
+          if(!actor)throw new HttpError(403,"Проверьте подтверждение почты, доступ компании и правовые основания записи в кабинете.");
+          return send(res,202,launchZadarmaSync(user.company_id,actor,Math.max(1,Math.min(30,Math.trunc(Number(b.days)||7))),Math.max(1,Math.min(20,Math.trunc(Number(b.limit)||10)))));
+        }
+        if (req.method === "DELETE" && url === "/api/integrations/zadarma") { zadarma.disconnect(user); return send(res,200,{ok:true}); }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/event-token") {
           const b=await json<{applicationToken?:unknown}>(req);
           return send(res,200,crmConnectors.setBitrixEventToken(user,String(b.applicationToken||"")));
