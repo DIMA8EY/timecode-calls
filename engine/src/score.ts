@@ -53,6 +53,14 @@ export function score(findings: Finding[]): Scored {
   };
 }
 
+/** Два самых весомых провала — сигнал возможного риска сделки, не факт потери. */
+const HIGH_RISK_CODES = new Set(
+  [...RUBRIC].sort((a, b) => b.weight - a.weight || a.code.localeCompare(b.code)).slice(0, 2).map((c) => c.code),
+);
+export function highRiskFailures(findings: { code: string; verdict: string; demoted?: string }[]) {
+  return findings.filter((f) => HIGH_RISK_CODES.has(f.code) && f.verdict === "bad" && !f.demoted);
+}
+
 /** Минимальная доля пунктов карты, по которым модель должна ответить. Иначе один «выполнено» превращается в оценку 100. */
 export const MIN_ANSWERED = 0.6;
 export function assertComplete(s: Scored): void {

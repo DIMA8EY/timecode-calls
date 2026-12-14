@@ -9,6 +9,7 @@ import { validCharacter, builtinClient, type ClientDef, type Difficulty, type Ge
 import { UserError } from "./errors.js";
 import { PLANS, TRIAL, PERIOD_MS, planById, type Plan } from "./plans.js";
 import { guard } from "./guard.js";
+import { highRiskFailures } from "./score.js";
 import type { Transcript } from "./types.js";
 
 export const AUDIT_VOLUME_LIMIT_SECONDS = 100 * 60;
@@ -1078,10 +1079,10 @@ function callWhere(user: User, f: CallFilters) {
   if (f.q) { terms.push("(c.filename LIKE ? OR u.name LIKE ? OR uploader.name LIKE ? OR c.transcript LIKE ?)"); const q = `%${f.q.slice(0, 100)}%`; args.push(q, q, q, q); }
   return { where: terms.join(" AND "), args };
 }
-export function listCalls(user: User, offset = 0, limit = 50, filters: CallFilters = {}): (Omit<CallRow, "transcript" | "findings"> & {criteria:{code:string;verdict:string}[]})[] {
+export function listCalls(user: User, offset = 0, limit = 50, filters: CallFilters = {}): (Omit<CallRow, "transcript" | "findings"> & {criteria:{code:string;verdict:string;demoted?:string}[]})[] {
   const { where, args } = callWhere(user, filters);
   const rows = db.prepare(`${CALL_SELECT} WHERE ${where} ORDER BY c.created DESC LIMIT ? OFFSET ?`).all(...args, Math.min(Math.max(1, limit | 0), 100), Math.max(0, offset | 0)) as CallRow[];
-  return rows.map(({ transcript: _t, findings, ...rest }) => ({ ...rest, audio: audioAvailable(rest.audio) ? rest.audio : null, criteria: ((safeParse(findings) ?? []) as {code:string;verdict:string}[]).map((f)=>({code:f.code,verdict:f.verdict})) }));
+  return rows.map(({ transcript: _t, findings, ...rest }) => ({ ...rest, audio: audioAvailable(rest.audio) ? rest.audio : null, criteria: ((safeParse(findings) ?? []) as {code:string;verdict:string;demoted?:string}[]).map((f)=>({code:f.code,verdict:f.verdict,demoted:f.demoted})) }));
 }
 export function countCalls(user: User, filters: CallFilters = {}): number {
   const { where, args } = callWhere(user, filters);
@@ -1093,12 +1094,14 @@ export function completedRealCallCount(companyId: number): number {
 export function callsSummary(user:User,filters:CallFilters={}){
   const {where,args}=callWhere(user,filters);
   const rows=db.prepare(`SELECT c.score,c.loss_at,c.findings FROM calls c LEFT JOIN users u ON u.id=c.manager_id WHERE ${where} AND c.status='done' AND COALESCE(c.kind,'talk')='talk' AND c.mock=0`).all(...args) as {score:number|null;loss_at:number|null;findings:string|null}[];
-  let scored=0,totalScore=0,next=0,lost=0;
+  let scored=0,totalScore=0,next=0,lost=0,highRiskCalls=0;
   for(const row of rows){if(row.score!=null){scored++;totalScore+=row.score;}if(row.loss_at!=null)lost++;
-    const e=((safeParse(row.findings)??[]) as {code:string;verdict:string}[]).find(x=>x.code==="E1");if(e?.verdict==="ok")next++;
+    const findings=(safeParse(row.findings)??[]) as {code:string;verdict:string;demoted?:string}[];
+    if(highRiskFailures(findings).length)highRiskCalls++;
+    const e=findings.find(x=>x.code==="E1");if(e?.verdict==="ok")next++;
   }
   const avgCheck=getAvgCheck(user.company_id);
-  return {calls:rows.length,average:scored?Math.round(totalScore/scored):null,nextStepShare:rows.length?Math.round(next/rows.length*100):null,lostDeals:lost,potentialLoss:avgCheck?lost*avgCheck:null};
+  return {calls:rows.length,average:scored?Math.round(totalScore/scored):null,nextStepShare:rows.length?Math.round(next/rows.length*100):null,lostDeals:lost,highRiskCalls,potentialLoss:avgCheck?highRiskCalls*avgCheck:null};
 }
 export function getCall(user: User, id: number) {
   const row = db.prepare(`${CALL_SELECT} WHERE c.id = ? AND c.company_id = ?`).get(id, user.company_id) as CallRow | undefined;
@@ -1572,9 +1575,9 @@ export function stats(user: User) {
   const args: number[] = user.role === "mgr" ? [user.company_id, user.id] : [user.company_id];
   const done = db.prepare(
     `SELECT c.id, COALESCE(c.manager_id, CASE WHEN uploader.role='owner' THEN c.uploaded_by END) AS manager_id,
-      c.created, c.score, c.loss_at, c.findings FROM calls c LEFT JOIN users uploader ON uploader.id=c.uploaded_by
+      c.created, c.score, c.loss_at, c.findings, c.mock FROM calls c LEFT JOIN users uploader ON uploader.id=c.uploaded_by
       WHERE c.company_id = ?${mine} AND c.status='done' AND COALESCE(c.kind,'talk') = 'talk' ORDER BY c.created DESC LIMIT 5000`
-  ).all(...args) as { id: number; manager_id: number | null; created: number; score: number; loss_at: number | null; findings: string }[];
+  ).all(...args) as { id: number; manager_id: number | null; created: number; score: number; loss_at: number | null; findings: string; mock:number }[];
 
   const total = done.length;
   const avg = total ? Math.round(done.reduce((s, c) => s + c.score, 0) / total) : null;
@@ -1623,11 +1626,11 @@ export function stats(user: User) {
   const qt = quota(user.company_id);
   const callLimit = qt.limit;
   const allCalls = qt.used;
-  // Деньги: звонки за 30 дней с моментом потери × средний чек компании
+  // Условный риск за 30 дней: каждый реальный звонок с провалом одного из двух самых весомых критериев × средний чек.
   const since30 = now() - 30 * 24 * 3600 * 1000;
-  const lost = done.filter((c) => c.loss_at != null && c.created >= since30);
+  const highRisk = done.filter((c) => c.mock===0 && c.created >= since30 && highRiskFailures((safeParse(c.findings)??[]) as {code:string;verdict:string;demoted?:string}[]).length>0);
   const avgCheck = getAvgCheck(user.company_id);
-  const money = { avgCheck, lostCalls: lost.length, potentialLoss: lost.length * avgCheck };
+  const money = { avgCheck, lostCalls: highRisk.length, potentialLoss: highRisk.length * avgCheck };
   const today=new Date(),weekStart=new Date(today); weekStart.setHours(0,0,0,0); weekStart.setDate(weekStart.getDate()-((weekStart.getDay()+6)%7));
   const start=weekStart.getTime(),previousStart=start-7*weekMs;
   const current=done.filter(c=>c.created>=start),previous=done.filter(c=>c.created>=previousStart&&c.created<start);
@@ -1655,7 +1658,7 @@ export function auditReport(user: User) {
     rows.push(c); selectedSeconds += seconds;
   }
   const counts = new Map<string, {title:string; bad:number; seen:number; cites:{callId:number; at:number|null; quote:string; created:number}[]}>();
-  let withoutStep = 0, duration = 0;
+  let withoutStep = 0, highRiskCalls = 0, duration = 0;
   for (const c of rows) {
     duration += c.duration ?? 0;
     const rawFindings = (safeParse(c.findings) ?? []) as {code:string; verdict:string; quote?:string; at?:number|null; demoted?:string}[];
@@ -1664,6 +1667,7 @@ export function auditReport(user: User) {
     const fs = guard(rawFindings, transcript).findings as typeof rawFindings;
     const nextStep = fs.find(f => f.code === "E1");
     if (nextStep?.verdict === "bad") withoutStep++;
+    if (highRiskFailures(fs).length) highRiskCalls++;
     for (const f of fs) {
       if (f.verdict !== "bad" || !f.quote?.trim() || f.demoted) continue;
       const rubric = byCode.get(f.code); if (!rubric) continue;
@@ -1686,7 +1690,7 @@ export function auditReport(user: User) {
     periodFrom:selectedDates[0] ?? null, periodTo:selectedDates[selectedDates.length-1] ?? null,
     averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,
     topErrors:top, withoutNextStep:rows.length?Math.round(withoutStep/rows.length*100):null, withoutNextStepCalls:withoutStep,
-    potentialLoss:avgCheck>0?lostCalls*avgCheck:null, lostCalls, avgCheck, recommendations};
+    potentialLoss:avgCheck>0?highRiskCalls*avgCheck:null, lostCalls, highRiskCalls, avgCheck, recommendations};
 }
 
 /** Детерминированный список повторяющихся ошибок по сохранённым разметкам, без новых AI-запросов. */
@@ -1700,10 +1704,10 @@ export function problemCandidates(user: User, days = 30) {
     {id:number;manager_id:number|null;created:number;duration:number|null;loss_at:number|null;findings:string|null;manager_name:string|null}[];
   const criteria = new Map(RUBRIC.map((x) => [x.code, x]));
   const groups = new Map<string, { calls: Set<number>; managers: Map<number,string>; examples: {callId:number;created:number;manager:string;quote:string;at:number|null}[]; bad:number; loss:number }>();
-  for (const row of rows) for (const f of (safeParse(row.findings) ?? []) as {code:string;verdict:string;quote:string;at:number|null}[]) {
+  for (const row of rows) for (const f of (safeParse(row.findings) ?? []) as {code:string;verdict:string;quote:string;at:number|null;demoted?:string}[]) {
     if (f.verdict !== "bad" || !criteria.has(f.code)) continue;
     const g = groups.get(f.code) ?? {calls:new Set<number>(),managers:new Map<number,string>(),examples:[],bad:0,loss:0};
-    if (!g.calls.has(row.id)) { g.calls.add(row.id); g.bad++; if (row.loss_at != null) g.loss++; }
+    if (!g.calls.has(row.id)) { g.calls.add(row.id); g.bad++; if (row.loss_at != null || highRiskFailures([f]).length) g.loss++; }
     if (row.manager_id != null) g.managers.set(row.manager_id,row.manager_name ?? "Сотрудник удалён");
     if (g.examples.length < 3 && f.quote) g.examples.push({callId:row.id,created:row.created,manager:row.manager_name ?? "Сотрудник удалён",quote:f.quote,at:f.at});
     groups.set(f.code,g);

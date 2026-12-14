@@ -1,4 +1,5 @@
 import { RUBRIC, byCode } from "./rubric.js";
+import { highRiskFailures } from "./score.js";
 import type { Analysis, Verdict } from "./types.js";
 
 const MARK: Record<Verdict, [string, string]> = {
@@ -10,14 +11,16 @@ const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, 
 /** Отчёт на одной странице: его отдают клиенту, поэтому он самодостаточен. */
 export function report(a: Analysis, title: string): string {
   const { scored: s } = a;
+  const highRisk = highRiskFailures(a.findings);
   const rows = RUBRIC.map((c) => {
     const f = a.findings.find((x) => x.code === c.code);
     const v: Verdict = f?.verdict ?? "na";
     const [mark, color] = MARK[v];
     const note = f?.why || (f?.demoted ? "" : "вывод не получен");
+    const highRiskCriterion = !!f && highRisk.some((x) => x.code === f.code);
     return `<tr>
       <td class="c">${c.code}</td>
-      <td><b>${esc(c.title)}</b>${note ? `<div class="n">${esc(note)}</div>` : ""}
+      <td><b>${esc(c.title)}${highRiskCriterion ? ` <span class="riskflag">СИЛЬНЫЙ РИСК</span>` : ""}</b>${note ? `<div class="n">${esc(note)}</div>` : ""}
         ${f?.quote ? `<div class="q">«${esc(f.quote)}»${f.at != null ? ` <i>${mmss(f.at)}</i>` : ""}</div>` : ""}
         ${f?.demoted ? `<div class="d">${esc(f.demoted)}</div>` : ""}</td>
       <td class="v" style="color:${color}">${mark}</td>
@@ -61,6 +64,7 @@ tr:last-child td{border-bottom:0}
 .q{margin-top:6px;font-size:13px;color:var(--ink2);border-left:2px solid var(--acc);padding-left:9px;font-style:italic}
 .q i{font-style:normal;font-family:ui-monospace,monospace;font-size:11.5px;color:var(--ink3)}
 .d{margin-top:6px;font-size:12.5px;color:#b42318}
+.riskflag{display:inline-block;margin-left:6px;padding:2px 6px;border-radius:5px;background:#fee4e2;color:#b42318;font:700 10px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;vertical-align:2px}
 .l{display:grid;grid-template-columns:48px 78px minmax(0,1fr);gap:10px;padding:7px 0;font-size:13.5px;border-bottom:1px solid #f6f7f8}
 .l i{font-style:normal;font-family:ui-monospace,monospace;font-size:12px;color:var(--ink3)}
 .l span{color:var(--ink3);font-size:12.5px}
@@ -75,6 +79,7 @@ tr:last-child td{border-bottom:0}
 
 <div class="card"><div class="pad">
   <div class="big">${s.score}<span> из 100</span></div>
+  ${highRisk.length ? `<p style="margin:10px 0 0;color:#b42318">Сильный сигнал риска: ${highRisk.map((f) => esc(byCode.get(f.code)?.title ?? f.code)).join(", ")}. Это ориентир для внимания, а не факт потери сделки.</p>` : ""}
   ${a.lossAt != null ? `<p style="margin:10px 0 0;color:#b54708">Риск потери контакта: к концу разговора не подтверждены дата и время следующего шага (${mmss(a.lossAt)}). Это сигнал для внимания, а не факт срыва сделки.</p>` : ""}
   <p style="margin:4px 0 0;color:#6b7280">Оценено ${s.evaluated} из ${s.totalCriteria} пунктов карты · учтено ${Math.round(s.evidenceCoverage * 100)}% её веса. «Нет данных» не входит в балл.</p>
   <ul>${blocks}</ul>
