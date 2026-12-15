@@ -595,17 +595,13 @@
     var box=cached?cached.box:h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
     if(cached){
       box.classList.add("dashboard-settled");
-      box.querySelectorAll(".dashboard-value").forEach(function(el){
-        el._animationVersion=(el._animationVersion||0)+1;
-        if(el._format)el.textContent=el._format(Number(el.dataset.target));
-      });
     }
     r.appendChild(box);
     if(cached){
-      // Replay the visual entrance while keeping the real values on screen.
       box.classList.remove("dashboard-return");
       void box.offsetWidth;
       box.classList.add("dashboard-return");
+      animateDashboardValues(box);
     }
     api("/api/stats").then(function (s) {
       if(!box.isConnected || state.screen!=="dash")return;
@@ -992,13 +988,13 @@
     root.querySelectorAll(".dashboard-value").forEach(function(el,i){
       var target=Number(el.dataset.target), format=el._format;
       var from=previousValues ? previousValues.get(el.dataset.metric) : 0;
-      // Returning to the dashboard keeps existing values. Only changes animate.
+      // The original count-up starts at zero on every dashboard entry.
+      el._animationVersion=(el._animationVersion||0)+1;
       if(reduced || !Number.isFinite(target) || !Number.isFinite(from) || from===target){
         if(Number.isFinite(target))el.textContent=format(target);
         return;
       }
-      var start=null, version=(el._animationVersion||0)+1;
-      el._animationVersion=version;
+      var start=null, version=el._animationVersion;
       el.textContent=format(from);
       function frame(t){
         if(!el.isConnected || el._animationVersion!==version)return;
