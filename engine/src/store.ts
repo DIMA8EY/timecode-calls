@@ -1617,6 +1617,24 @@ export function trainingDetail(user:User,id:number) {
   return row ? {...row,audio:undefined,has_audio:audioAvailable(row.audio as string|null),transcript:safeParse(row.transcript),findings:safeParse(row.findings)} : null;
 }
 
+export function deleteTraining(user:User,id:number):boolean {
+  if(user.role==="mgr") return false;
+  const row=db.prepare("SELECT audio,created,legal_hold FROM trainings WHERE id=? AND company_id=?").get(id,user.company_id) as {audio:string|null;created:number;legal_hold:number}|undefined;
+  if(!row) return false;
+  if(row.legal_hold) throw new UserError("Тренировка находится под юридическим удержанием.");
+  appendDeletionTombstone({version:1,entity:"training",entityId:id,companyId:user.company_id,created:row.created,scope:"all",at:now()});
+  if(row.audio) {
+    try { fs.rmSync(audioFile(row.audio),{force:true}); }
+    catch {
+      logDataAccess(user.company_id,user.id,"training",id,"delete","audio_delete_error");
+      throw new UserError("Не удалось удалить аудиофайл. Повторите попытку или обратитесь в поддержку.");
+    }
+  }
+  const ok=Number(db.prepare("DELETE FROM trainings WHERE id=? AND company_id=?").run(id,user.company_id).changes)>0;
+  logDataAccess(user.company_id,user.id,"training",id,"delete",ok?"deleted":"record_missing");
+  return ok;
+}
+
 export function saveTrainingAudio(user:User,id:number,data:Buffer) {
   const row=db.prepare("SELECT id,audio FROM trainings WHERE id=? AND company_id=? AND user_id=?").get(id,user.company_id,user.id) as {id:number;audio:string|null}|undefined;
   if(!row || row.audio) throw new UserError("Запись недоступна или уже сохранена");

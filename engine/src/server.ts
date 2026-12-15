@@ -1670,6 +1670,9 @@ const server = http.createServer(async (req, res) => {
       if(!training)throw new HttpError(404,"Тренировка не найдена");
       return send(res,200,training);
     }
+    if(req.method==="DELETE"&&trainingDetail){
+      return store.deleteTraining(user,Number(trainingDetail[1])) ? send(res,200,{ok:true}) : send(res,404,{error:"Тренировка не найдена или удаление недоступно"});
+    }
     if (req.method === "GET" && url === "/api/calls") {
       const p = new URL(req.url || "", "http://x").searchParams;
       const num = (k: string) => { const v = p.get(k); if (v == null || v === "") return undefined; const n = Number(v); return Number.isFinite(n) ? n : undefined; };

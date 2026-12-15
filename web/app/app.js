@@ -1053,7 +1053,7 @@
   var callF = { mgr: "", res: "", q: "", period: "thisWeek", fromDate:"", toDate:"", minScore: "", maxScore: "", minDuration: "", maxDuration: "", offset: 0, total: 0, limit: 50 };
   var PERIODS = [["thisWeek", "Эта неделя"], ["lastWeek", "Прошлая неделя"], ["month", "30 дней"], ["custom", "Выбрать период"]];
   function statusTag(c) {
-    if(c.source==="training")return h("span",{class:"tag mute"},["Завершена"]);
+    if(c.source==="training")return h("span",{class:"tag good"},["разобран"]);
     if (c.status === "processing") return h("span", { class: "tag warn" }, [h("span", { class: "spin" }), "обрабатывается"]);
     if (c.status === "error") return h("span", { class: "tag bad" }, ["ошибка"]);
     if (c.kind === "no_contact") return h("span", { class: "tag mute", title: NC_REASON[c.reason] || "" }, ["не дозвонился до ЛПР"]);
@@ -1181,9 +1181,9 @@
       }
       function deleteFromList(c, e) {
         e.stopPropagation();
-        if (!confirm("Удалить запись, расшифровку и результат разбора безвозвратно?")) return;
+        if (!confirm(c.source==="training"?"Удалить тренировку, её запись и разбор безвозвратно?":"Удалить запись, расшифровку и результат разбора безвозвратно?")) return;
         var b = e.currentTarget; b.disabled = true;
-        api("/api/calls/" + c.id, { method: "DELETE" }).then(function () { load(); }).catch(function (x) { b.disabled = false; alert(x.message); });
+        api((c.source==="training"?"/api/trainings/":"/api/calls/") + c.id, { method: "DELETE" }).then(function () { load(); }).catch(function (x) { b.disabled = false; alert(x.message); });
       }
       var trashSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-3 6h12l-1 12H7L6 9Zm3 2v8h2v-8H9Zm4 0v8h2v-8h-2Z"/></svg>';
       var rows = list.map(function (c) {
@@ -1198,12 +1198,12 @@
           h("td", {class:"criteria-cell"}, crit.length?crit:"—"),
           h("td", {}, [h("div", {class:"risk-signals"}, callRiskSignals(c,c.source==="training"))]),
           h("td", {}, [next?(next.verdict==="ok"?"Назначен следующий шаг":next.verdict==="warn"?"Частично":"Нет следующего шага"):"—"]),
-          h("td", {}, [statusTag(c), c.status === "error" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-top:6px", onclick: function (e) { retryFromList(c, e); } }, ["Повторить"]) : null, me.role !== "mgr" && c.source!=="training" ? h("button", { class: "delcall", type: "button", title: "Удалить запись", "aria-label": "Удалить запись", html: trashSvg, onclick: function (e) { deleteFromList(c, e); } }) : null])
+          h("td", {}, [statusTag(c), c.status === "error" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-top:6px", onclick: function (e) { retryFromList(c, e); } }, ["Повторить"]) : null, me.role !== "mgr" ? h("button", { class: "delcall", type: "button", title: c.source==="training"?"Удалить тренировку":"Удалить запись", "aria-label": c.source==="training"?"Удалить тренировку":"Удалить запись", html: trashSvg, onclick: function (e) { deleteFromList(c, e); } }) : null])
         ]);
       });
       var mobileRows=list.map(function(c){return h("button",{class:"mobile-call",type:"button",onclick:function(){if(c.source==="training")openTraining(c.id);else {state.callSource=null;state.call=c.id;go("call");}}},[
         h("b",{},[c.manager_name||"Менеджер не указан"]),h("span",{},[when(c.created)+" · "+(c.duration!=null?mmss(c.duration):"—")]),
-        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{class:"risk-signals"},callRiskSignals(c,c.source==="training")), c.status === "error" ? h("span", { class: "tag bad", onclick: function (e) { retryFromList(c, e); } }, ["Повторить обработку"]) : null, me.role !== "mgr" && c.source!=="training" ? h("span", { class: "delcall mobile-del", title: "Удалить запись", onclick: function (e) { deleteFromList(c, e); } , html: trashSvg }) : null
+        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{class:"risk-signals"},callRiskSignals(c,c.source==="training")), c.status === "error" ? h("span", { class: "tag bad", onclick: function (e) { retryFromList(c, e); } }, ["Повторить обработку"]) : null, me.role !== "mgr" ? h("span", { class: "delcall mobile-del", title: c.source==="training"?"Удалить тренировку":"Удалить запись", onclick: function (e) { deleteFromList(c, e); } , html: trashSvg }) : null
       ]);});
       box.appendChild(h("div", { class: "card calls-table" }, [h("div", { class: "tw" }, [
         h("table", { style: "min-width:1080px" }, [
