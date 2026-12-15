@@ -82,6 +82,90 @@ function saveBitrixOAuth(companyId: number, config: BitrixOAuthConfig) {
     VALUES(?,'bitrix24',?,'connected',?,?) ON CONFLICT(company_id,source) DO UPDATE SET config=excluded.config,status='connected',last_error=NULL,updated=excluded.updated`)
     .run(companyId, seal(JSON.stringify(config)), stamp, stamp);
 }
+function bitrixAppInfoEndpoint(portalDomain: string) {
+  const regional = /\.bitrix24\.(?:ru|by|kz)$/i.test(portalDomain);
+  return regional ? "https://oauth.bitrix24.tech/rest/app.info.json" : "https://oauth.bitrix.info/rest/app.info.json";
+}
+function bitrixTokenHash(token: string) { return crypto.createHash("sha256").update(token).digest("hex"); }
+function bitrixPairHash(code: string) { return crypto.createHash("sha256").update(code.trim().toUpperCase()).digest("hex"); }
+export function createBitrixPairCode(user: User) {
+  if (user.role === "mgr") throw new UserError("Подключение настраивает владелец или РОП");
+  if (!store.isEmailVerified(user.id)) throw new UserError("Сначала подтвердите почту кабинета");
+  const code = crypto.randomBytes(5).toString("hex").toUpperCase();
+  const stamp = now();
+  store.db.prepare("DELETE FROM bitrix_pair_codes WHERE expires<=?").run(stamp);
+  store.db.prepare("INSERT INTO bitrix_pair_codes(code_hash,company_id,user_id,created,expires) VALUES(?,?,?,?,?)")
+    .run(bitrixPairHash(code), user.company_id, user.id, stamp, stamp + 15 * 60 * 1000);
+  return { code, expiresAt: stamp + 15 * 60 * 1000 };
+}
+export async function receiveBitrixInstallation(auth: Record<string, unknown>) {
+  const clientId = bitrixOAuthCredentials().clientId;
+  const accessToken = String(auth.access_token || "").trim();
+  const refreshToken = String(auth.refresh_token || "").trim();
+  const applicationToken = String(auth.application_token || "").trim();
+  const memberId = String(auth.member_id || "").trim();
+  const portalDomain = cleanBitrixPortal(String(auth.domain || ""));
+  let endpoint: URL;
+  try { endpoint = new URL(String(auth.client_endpoint || "")); }
+  catch { throw new UserError("Bitrix24 не передал адрес REST API портала"); }
+  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.port || endpoint.pathname !== "/rest/" || endpoint.search || endpoint.hash || cleanBitrixPortal(endpoint.hostname) !== portalDomain) throw new UserError("Bitrix24 передал некорректный адрес портала");
+  if (!clientId || !accessToken || !refreshToken || !memberId || memberId.length > 200 || applicationToken.length < 16 || applicationToken.length > 200) throw new UserError("Bitrix24 передал неполные данные установки");
+  const appInfoUrl = new URL(bitrixAppInfoEndpoint(portalDomain));
+  appInfoUrl.searchParams.set("auth", accessToken);
+  const response = await fetch(appInfoUrl, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20000) });
+  const info = await response.json().catch(() => null) as { result?: { client_id?: string; install?: { member_id?: string } }; error?: string } | null;
+  if (!response.ok || info?.result?.client_id !== clientId || info.result.install?.member_id !== memberId) throw new UserError("Bitrix24 не подтвердил установку приложения Таймкода");
+  const config: BitrixOAuthConfig = { kind: "oauth", portalDomain, memberId, clientEndpoint: endpoint.toString(), accessToken, refreshToken,
+    expiresAt: now() + Math.max(60, Number(auth.expires_in) || 3600) * 1000, scope: String(auth.scope || "").toLowerCase().split(/[ ,]+/).filter(Boolean).join(" ") };
+  const stamp = now();
+  store.db.prepare("DELETE FROM bitrix_pending_installs WHERE expires<=?").run(stamp);
+  store.db.prepare(`INSERT INTO bitrix_pending_installs(member_id,portal_domain,client_endpoint,credentials,application_token_hash,created,expires)
+    VALUES(?,?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET portal_domain=excluded.portal_domain,client_endpoint=excluded.client_endpoint,credentials=excluded.credentials,application_token_hash=excluded.application_token_hash,created=excluded.created,expires=excluded.expires`)
+    .run(memberId, portalDomain, endpoint.toString(), seal(JSON.stringify(config)), bitrixTokenHash(applicationToken), stamp, stamp + 30 * 60 * 1000);
+  return { received: true };
+}
+export async function bitrixInstallWizard(payload: Record<string, any>, baseUrl: string) {
+  const event = String(payload.event || "");
+  const auth = payload.auth && typeof payload.auth === "object" ? payload.auth as Record<string, unknown> : {};
+  const memberId = String(auth.member_id || "").trim();
+  const appToken = String(auth.application_token || "").trim();
+  const pending = memberId ? store.db.prepare("SELECT application_token_hash,expires FROM bitrix_pending_installs WHERE member_id=?").get(memberId) as {application_token_hash:string;expires:number}|undefined : undefined;
+  if (!pending || pending.expires <= now() || !appToken || !crypto.timingSafeEqual(Buffer.from(pending.application_token_hash,"hex"),Buffer.from(bitrixTokenHash(appToken),"hex"))) throw new UserError("Сначала установите приложение Таймкода из Bitrix24");
+  if (event === "OnAppSettingsInstall" || event === "OnAppSettingsDisplay" || event === "OnAppSettingsChange") {
+    const config = { title: "Подключение Таймкода", version: "1", steps: [{ id: "link", title: "Связать с кабинетом Таймкода", description: "Создайте одноразовый код в Таймкоде и введите его здесь. Код подтверждает, к какой компании подключить портал.", fields: [{ id: "pair-code", name: "pair_code", type: "input", label: "Одноразовый код", placeholder: "Например, A1B2C3D4E5" }] }], form: { id: "timecode-link", action: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/install/confirm", clientId: bitrixOAuthCredentials().clientId, redirect: "/", saveCaption: "Подключить Таймкод", cancelCaption: "Отмена" } };
+    return config;
+  }
+  return null;
+}
+export async function confirmBitrixInstallation(payload: Record<string, any>) {
+  const auth = payload.auth && typeof payload.auth === "object" ? payload.auth as Record<string, unknown> : {};
+  const data = payload.data && typeof payload.data === "object" ? payload.data as Record<string, unknown> : {};
+  const memberId = String(auth.member_id || "").trim(), appToken = String(auth.application_token || "").trim();
+  const pending = memberId ? store.db.prepare("SELECT portal_domain,credentials,application_token_hash,expires FROM bitrix_pending_installs WHERE member_id=?").get(memberId) as {portal_domain:string;credentials:string;application_token_hash:string;expires:number}|undefined : undefined;
+  if (!pending || pending.expires <= now() || appToken.length < 16 || !crypto.timingSafeEqual(Buffer.from(pending.application_token_hash,"hex"),Buffer.from(bitrixTokenHash(appToken),"hex"))) throw new UserError("Установка Bitrix24 устарела. Начните подключение заново.");
+  const code = String(data.pair_code || "").trim().toUpperCase();
+  if (!/^[A-F0-9]{10}$/.test(code)) throw new UserError("Введите одноразовый код из кабинета Таймкода");
+  const pair = store.db.prepare(`SELECT p.company_id,p.user_id,u.id,u.company_id,u.email,u.name,u.role,u.active,c.blocked
+    FROM bitrix_pair_codes p JOIN users u ON u.id=p.user_id AND u.company_id=p.company_id JOIN companies c ON c.id=p.company_id
+    WHERE p.code_hash=? AND p.expires>?`).get(bitrixPairHash(code), now()) as (User & {active:number;blocked:number})|undefined;
+  if (!pair || pair.role === "mgr" || !pair.active || pair.blocked || !store.isEmailVerified(pair.id) || store.companyIsBlocked(pair.company_id)) throw new UserError("Код устарел или кабинет недоступен. Создайте новый код в Таймкоде.");
+  // Consume the linking code before network calls so parallel confirmations cannot reuse it.
+  const consumed = store.db.prepare("DELETE FROM bitrix_pair_codes WHERE code_hash=? AND expires>? ").run(bitrixPairHash(code), now()).changes;
+  if (!consumed) throw new UserError("Код уже использован. Создайте новый код в кабинете Таймкода.");
+  const config = JSON.parse(unseal(pending.credentials)) as BitrixOAuthConfig;
+  if (config.memberId !== memberId || config.portalDomain !== pending.portal_domain) throw new UserError("Не удалось подтвердить портал Bitrix24");
+  const ownership = store.db.prepare("SELECT company_id,config FROM crm_connections WHERE source='bitrix24'").all() as {company_id:number;config:string}[];
+  for (const saved of ownership) {
+    try { if (parseBitrixConfig(saved.config).portalDomain === config.portalDomain && saved.company_id !== pair.company_id) throw new UserError("Этот портал Bitrix24 уже подключён к другому кабинету Таймкода"); }
+    catch (error) { if (error instanceof UserError) throw error; }
+  }
+  const probe = await bitrixRequest(config.clientEndpoint, "voximplant.statistic.get", { FILTER: { ">=CALL_START_DATE": new Date(now() - 86400000).toISOString() }, SORT: "ID", ORDER: "DESC", start: 0, auth: config.accessToken });
+  if (!probe || typeof probe !== "object") throw new UserError("Bitrix24 не подтвердил доступ к статистике телефонии");
+  saveBitrixOAuth(pair.company_id, config);
+  store.db.prepare("INSERT OR IGNORE INTO bitrix_event_endpoints(company_id,endpoint_id,created,updated) VALUES(?,?,?,?)").run(pair.company_id, crypto.randomUUID(), now(), now());
+  store.db.prepare("DELETE FROM bitrix_pending_installs WHERE member_id=?").run(memberId);
+  return { status: "success", portalDomain: config.portalDomain, companyId: pair.company_id };
+}
 export function connectionSummary(companyId: number, baseUrl = "") {
   const out: Record<string, unknown> = {};
   for (const source of ["bitrix24", "amocrm"]) {

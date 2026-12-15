@@ -755,6 +755,43 @@ const server = http.createServer(async (req, res) => {
       return send(res,200,{ok:true});
     }
 
+    /* Bitrix24 mass-market install callback and REST-only setup wizard. */
+    if (req.method === "POST" && url === "/api/integrations/bitrix24/install/event") {
+      throttle("bitrix-install-event:" + ip, 60);
+      const payload = await bitrixEventPayload(req);
+      if (payload.event !== "ONAPPINSTALL") return send(res, 200, { ok: true });
+      try { await crmConnectors.receiveBitrixInstallation(payload.auth || {}); }
+      catch (error) {
+        console.warn("Bitrix installation callback rejected", error instanceof Error ? error.message.replace(/https?:\/\/\S+/g, "[URL скрыта]").slice(0, 180) : "unknown error");
+        throw new HttpError(403, "Не удалось подтвердить установку приложения Bitrix24");
+      }
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url === "/api/integrations/bitrix24/install/settings") {
+      throttle("bitrix-install-settings:" + ip, 60);
+      const payload = await bitrixEventPayload(req);
+      try {
+        const config = await crmConnectors.bitrixInstallWizard(payload, siteUrl(req));
+        if (config) return send(res, 200, config);
+        return send(res, 200, { status: "error", errors: [{ message: "Установка приложения не найдена. Установите Таймкод повторно." }] });
+      } catch (error) {
+        console.warn("Bitrix install wizard rejected", error instanceof Error ? error.message.slice(0, 180) : "unknown error");
+        return send(res, 200, { status: "error", errors: [{ message: "Установка не подтверждена. Начните её заново из кабинета Таймкода." }] });
+      }
+    }
+    if (req.method === "POST" && url === "/api/integrations/bitrix24/install/confirm") {
+      throttle("bitrix-install-confirm:" + ip, 10);
+      const payload = await bitrixEventPayload(req);
+      try {
+        const result = await crmConnectors.confirmBitrixInstallation(payload);
+        const actor = crmConnectors.syncActor(result.companyId);
+        if (actor) launchBitrixSync(result.companyId, actor, 7);
+        return send(res, 200, { status: "success", redirect: siteUrl(req) + "/app/#integr" });
+      } catch (error) {
+        return send(res, 200, { status: "error", errors: [{ message: userMsg(error, "Не удалось подключить Bitrix24") }] });
+      }
+    }
+
     /* Bitrix24 OAuth callback. The single-use state binds the response to one company and user. */
     if (req.method === "GET" && url === "/api/integrations/bitrix24/oauth/callback") {
       throttle("bitrix-oauth-callback:" + ip, 60);
@@ -1505,6 +1542,10 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === "GET" && url === "/api/integrations/bitrix24/sync") {
           return send(res, 200, bitrixSyncJobs.get(user.company_id) || { status: "idle" });
+        }
+        if (req.method === "POST" && url === "/api/integrations/bitrix24/pair-code") {
+          throttle("bitrix-pair-code:" + user.id, 5);
+          return send(res, 200, crmConnectors.createBitrixPairCode(user));
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/oauth/start") {
           throttle("bitrix-oauth-start:" + user.id, 10);

@@ -2277,6 +2277,14 @@
       }
       var bitrixPortal = h("input", { class: "inp", type: "text", value: bitrix.portal || "", placeholder: "Адрес портала, например company.bitrix24.ru", autocomplete: "url", style: "width:100%;margin:8px 0" });
       var bitrixConnect = h("button", { class: "btn", type: "button" }, [bitrix.connected ? "Переподключить через Bitrix24" : "Подключить через Bitrix24"]);
+      var bitrixPairCode = h("code", { class:"mono", style:"font-size:20px;letter-spacing:.12em;padding:12px 16px;border:1px solid var(--line,#e6ddd2);border-radius:12px;background:var(--surface,#fffdfa)" }, [""]);
+      var bitrixPairBox = h("div", { hidden:true, class:"crm-subsection" });
+      var bitrixPairButton = h("button", { class:"btn", type:"button", disabled:!bitrixOAuth.configured || !d.crmConnections || !d.crmConnections.configured }, ["Создать код подключения"]);
+      var bitrixMarketLink = h("a", { class:"btn ghost", href:"https://www.bitrix24.ru/market/detail/timecode.app1/", target:"_blank", rel:"noopener noreferrer" }, ["Открыть приложение в Bitrix24"]);
+      var bitrixPairCopy = h("button", { class:"btn ghost", type:"button" }, ["Скопировать код"]);
+      bitrixPairButton.addEventListener("click",function(){bitrixPairButton.disabled=true;bitrixMsg.hidden=true;jpost("/api/integrations/bitrix24/pair-code",{}).then(function(result){bitrixPairCode.textContent=result.code;bitrixPairBox.hidden=false;bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Код создан на 15 минут. Откройте приложение в Bitrix24 и введите его в мастере установки.";}).catch(function(e){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent=e.message;}).finally(function(){bitrixPairButton.disabled=false;});});
+      bitrixPairCopy.addEventListener("click",function(){if(!bitrixPairCode.textContent||!navigator.clipboard)return;navigator.clipboard.writeText(bitrixPairCode.textContent).then(function(){bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Одноразовый код скопирован.";}).catch(function(){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent="Не удалось скопировать код. Выделите его и скопируйте вручную.";});});
+      bitrixPairBox.replaceChildren(h("b",{},["Одноразовый код подключения"]),h("p",{class:"sub2"},["Действует 15 минут и связывает установленный портал только с этим кабинетом Таймкода."]),bitrixPairCode,h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:12px"},[bitrixPairCopy,bitrixMarketLink]));
       var bitrixDisconnect = h("button", { class: "btn-link danger", type: "button", style: "margin-left:10px" }, ["отключить"]);
       var bitrixDays = h("select", { class: "inp", style: "max-width:180px;margin-right:8px" }, [
         h("option", { value: "1" }, ["За 1 день"]), h("option", { value: "3" }, ["За 3 дня"]), h("option", { value: "7", selected: "" }, ["За 7 дней"]), h("option", { value: "30" }, ["За 30 дней"])
@@ -2346,9 +2354,10 @@
       }
       crmPanelNodes.bitrix24 = h("div", { class: "card p crm-config" }, [
         h("b", { style: "font-size:16px" }, ["Подключение Битрикс24"]),
-        h("p", { class: "sub2", style: "margin:6px 0 12px" }, ["Укажите адрес портала и войдите в Bitrix24. После подтверждения Таймкод получит доступ к статистике телефонии и записям звонков. Пароль от Bitrix24 Таймкоду не передаётся; новые звонки автоматически проверяются каждые три минуты."]),
-        bitrixStatus, bitrixMsg, bitrixOAuthSetup, bitrixPortal,
-        h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap" }, [bitrixConnect, bitrixDisconnect, bitrixDays, bitrixSync]),
+        h("p", { class: "sub2", style: "margin:6px 0 12px" }, ["Создайте код, откройте приложение Таймкода в Bitrix24 и введите код в мастере установки. После подтверждения звонки начнут проверяться автоматически каждые три минуты. Пароль от Bitrix24 Таймкоду не передаётся."]),
+        bitrixStatus, bitrixMsg, bitrixPairButton, bitrixPairBox,
+        h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap;margin-top:10px" }, [bitrixDisconnect, bitrixDays, bitrixSync]),
+        h("details", { class:"crm-subsection", style:"margin-top:14px" }, [h("summary",{},["Старый способ подключения"]),h("p",{class:"sub2"},["Для порталов, где приложение Таймкода не установлено из каталога."]),bitrixPortal,h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap"},[bitrixConnect])]),
         bitrixEventPanel
       ]);
       crmPanel.appendChild(crmPanelNodes.bitrix24);

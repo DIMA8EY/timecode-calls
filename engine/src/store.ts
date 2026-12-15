@@ -959,6 +959,26 @@ export const MIGRATIONS: string[][] = [
     )`,
     "CREATE INDEX IF NOT EXISTS crm_oauth_states_expiry ON crm_oauth_states(expires)",
   ],
+  [ // 33: одноразовая привязка установки приложения Bitrix24 к кабинету Таймкода
+    `CREATE TABLE IF NOT EXISTS bitrix_pair_codes (
+      code_hash TEXT PRIMARY KEY,
+      company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created INTEGER NOT NULL,
+      expires INTEGER NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS bitrix_pair_codes_expiry ON bitrix_pair_codes(expires)",
+    `CREATE TABLE IF NOT EXISTS bitrix_pending_installs (
+      member_id TEXT PRIMARY KEY,
+      portal_domain TEXT NOT NULL,
+      client_endpoint TEXT NOT NULL,
+      credentials TEXT NOT NULL,
+      application_token_hash TEXT NOT NULL,
+      created INTEGER NOT NULL,
+      expires INTEGER NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS bitrix_pending_installs_expiry ON bitrix_pending_installs(expires)",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
