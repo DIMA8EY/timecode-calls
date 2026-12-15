@@ -897,23 +897,27 @@
       h("span",{class:"audit-stat-note"},[note])
     ]);
   }
+  function animateCountUp(el,target,format) {
+    if(window.matchMedia("(prefers-reduced-motion: reduce)").matches || !Number.isFinite(target) || !target)return;
+    var start=null, version=(el._animationVersion||0)+1;
+    el._animationVersion=version;
+    el.textContent=format(0);
+    function frame(time){
+      if(!el.isConnected || el._animationVersion!==version)return;
+      if(start===null)start=time;
+      var progress=Math.min(1,(time-start)/550);
+      el.textContent=format(Math.round(target*(1-Math.pow(1-progress,3))));
+      if(progress<1)requestAnimationFrame(frame);
+      else el.textContent=format(target);
+    }
+    requestAnimationFrame(frame);
+  }
   function animateAuditStats(stats) {
-    if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
     stats.querySelectorAll(".audit-stat-value").forEach(function(el){
       var final=el.textContent;
       if(!/^\d+%?$/.test(final))return;
       var target=parseInt(final,10),suffix=final.endsWith("%")?"%":"";
-      if(!target)return;
-      var start=null;
-      function frame(time){
-        if(!el.isConnected)return;
-        if(start===null)start=time;
-        var progress=Math.min(1,(time-start)/550);
-        el.textContent=Math.round(target*(1-Math.pow(1-progress,3)))+suffix;
-        if(progress<1)requestAnimationFrame(frame);
-        else el.textContent=final;
-      }
-      requestAnimationFrame(frame);
+      animateCountUp(el,target,function(n){return n+suffix;});
     });
   }
   function auditDuration(seconds){
@@ -984,26 +988,10 @@
     return el;
   }
   function animateDashboardValues(root,previousValues) {
-    var reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    root.querySelectorAll(".dashboard-value").forEach(function(el,i){
-      var target=Number(el.dataset.target), format=el._format;
-      var from=previousValues ? previousValues.get(el.dataset.metric) : 0;
-      // The original count-up starts at zero on every dashboard entry.
-      el._animationVersion=(el._animationVersion||0)+1;
-      if(reduced || !Number.isFinite(target) || !Number.isFinite(from) || from===target){
-        if(Number.isFinite(target))el.textContent=format(target);
-        return;
-      }
-      var start=null, version=el._animationVersion;
-      el.textContent=format(from);
-      function frame(t){
-        if(!el.isConnected || el._animationVersion!==version)return;
-        if(start===null)start=t;
-        var p=Math.max(0,Math.min(1,(t-start-(previousValues?0:i*80))/1450));
-        el.textContent=format(Math.round(from+(target-from)*(p*p*(3-2*p))));
-        if(p<1)requestAnimationFrame(frame);else el.textContent=format(target);
-      }
-      requestAnimationFrame(frame);
+    root.querySelectorAll(".dashboard-value").forEach(function(el){
+      var target=Number(el.dataset.target);
+      if(previousValues && previousValues.get(el.dataset.metric)===target)return;
+      animateCountUp(el,target,el._format);
     });
   }
   function moneyCard(m) {
