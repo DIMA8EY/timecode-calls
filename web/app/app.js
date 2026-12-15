@@ -1087,15 +1087,15 @@
   }
   function renderTrainingPage(box,id) {
     api("/api/trainings/"+id).then(function(t){
-      box.replaceChildren(h("div",{class:"detail-heading"},[
+      box.replaceChildren(h("div",{class:"detail-heading",style:"display:flex;gap:9px;align-items:center;flex-wrap:wrap"},[
         h("button",{class:"btn ghost sm",type:"button",onclick:function(){go("calls");}},["← К списку"]),
         h("b",{},["Тренировка от "+when(t.created)]),h("span",{class:"tag mute"},[t.user_name])
       ]));
       box.appendChild(h("div",{class:"card p detail-score"},[h("span",{class:"big-score"},[t.score!=null?t.score+" из 100":"Оценка —"])]));
       var findings=Array.isArray(t.findings)?t.findings:[];
       if(findings.length){
-        var next=findings.find(function(f){return f.code==="E1" && f.verdict==="bad" && !f.demoted;});
-        box.appendChild(h("div",{class:"risk-signals"},callRiskSignals({criteria:findings,loss_at:next?0:null},true)));
+        var signals=callRiskSignals({criteria:findings},true);
+        if(!(signals.length===1 && signals[0]==="—")) box.appendChild(h("div",{class:"risk-signals"},signals));
       }
       var lines=t.transcript&&Array.isArray(t.transcript.lines)?t.transcript.lines:[];
       if(t.has_audio) box.appendChild(h("div",{class:"card p"},[h("b",{},["Запись тренировки"]),h("audio",{controls:"",preload:"none",src:"/api/trainings/"+id+"/audio",style:"width:100%;margin-top:10px"})]));
