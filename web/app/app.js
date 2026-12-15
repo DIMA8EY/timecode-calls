@@ -1088,7 +1088,7 @@
   function callRiskSignals(c) {
     var codes=highRiskCriterionCodes(), failed=(c.criteria||[]).filter(function(f){return codes.has(f.code)&&f.verdict==="bad"&&!f.demoted;}), out=[];
     if(c.loss_at!=null) out.push(h("span",{class:"tag warn mono",title:"Не подтверждены дата и время следующего контакта."},["Нет следующего шага · "+mmss(c.loss_at)]));
-    if(failed.length) out.push(h("span",{class:"tag bad",title:"Провален один из двух самых весомых критериев. Это сигнал риска, а не факт потери сделки."},["Сильный риск: "+failed.map(function(f){return riskTitle(f.code);}).join(", ")]));
+    if(failed.length) out.push(h("span",{class:"tag bad",title:"Провален один из двух самых весомых критериев. Это сигнал риска, а не факт потери сделки."},["Высокий риск: "+failed.map(function(f){return riskTitle(f.code);}).join(", ")]));
     return out.length?out:["—"];
   }
   function findingsList(findings, managerName) {
@@ -1101,7 +1101,7 @@
       return h("div", { class: "find" }, [
         h("span", { class: "st " + VD[f.verdict][0] }, [VD[f.verdict][1]]),
         h("div", {}, [
-          h("b", {}, [f.code + " · " + (f.title || ruTitle(f.code)), highRisk?h("span",{class:"tag bad",style:"margin-left:8px",title:"Один из двух самых весомых критериев провален; это сигнал риска, а не подтверждение потерянной сделки."},["Сильный риск"]):null]),
+          h("b", {}, [f.code + " · " + (f.title || ruTitle(f.code)), highRisk?h("span",{class:"tag bad",style:"margin-left:8px",title:"Один из двух самых весомых критериев провален; это сигнал риска, а не подтверждение потерянной сделки."},["Высокий риск"]):null]),
           f.quote ? h("div", { class: "sub2", style: "font-style:italic" }, ["«" + f.quote + "»" + (f.at != null ? " · " + mmss(f.at) : "")]) : null,
           h("div", { class: "sub2" }, [f.demoted ? f.demoted : f.why]),
           better ? h("div", { class: "better" }, [h("span", { class: "bl" }, ["Как надо было"]), "«" + better + "»"]) : null
