@@ -1737,10 +1737,11 @@ const server = http.createServer(async (req, res) => {
       return send(res, 202, { ok: true, status: "processing" });
     }
     if (req.method === "POST" && url === "/api/calls") {
+      if (user.role === "mgr") throw new HttpError(403, "Загружать звонки могут владелец или руководитель компании");
       assertUploadAllowed(user);
       let name = "call.mp3";
       try { name = decodeURIComponent(String(req.headers["x-filename"] || "call.mp3")).slice(0, 200) || "call.mp3"; } catch { /* битое имя файла — берём запасное */ }
-      let managerId: number | null = user.role === "mgr" ? user.id : null;
+      let managerId: number | null = null;
       const wanted = Number(req.headers["x-manager-id"] || 0);
       if (canManage && !wanted) throw new HttpError(400, "Выберите менеджера перед загрузкой звонка");
       if (canManage) {

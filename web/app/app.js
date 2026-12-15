@@ -328,7 +328,7 @@
     { k: "dash", t: "Дашборд", i: "dash", r: ["owner", "rop", "mgr"] },
     { k: "calls", t: "Звонки", i: "calls", r: ["owner", "rop"] },
     { k: "calls", t: "Мои звонки", i: "calls", r: ["mgr"] },
-    { k: "upload", t: "Загрузить", i: "up", r: ["owner", "rop", "mgr"] },
+    { k: "upload", t: "Загрузить", i: "up", r: ["owner", "rop"] },
     { k: "train", t: "Тренажёр", i: "train", r: ["owner", "rop", "mgr"] },
     { k: "mytasks", t: "Мои задачи", i: "tasks", r: ["mgr"] },
     { k: "analytics", t: "Аналитика", i: "ana", r: ["owner", "rop", "mgr"] },
@@ -439,6 +439,7 @@
     return h("div", { class: "card p", style: "display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px;border-color:var(--acc)" }, [h("b", {}, ["Подтвердите почту"]), msg, btn]);
   }
   function go(k) {
+    if (k === "upload" && me.role === "mgr") k = "calls";
     clearTimeout(pollTimer);
     if(k!=="call") state.callSource=null;
     if (leaveHook) { var lh = leaveHook; leaveHook = null; try { lh(); } catch (e) {} }
@@ -515,7 +516,7 @@
   }
   function quickActions() {
     var tiles = me.role === "mgr"
-      ? [["Загрузить звонок", ICONS.up, "upload"], ["Тренажёр", ICONS.train, "train"], ["Мои звонки", ICONS.calls, "calls"], ["Рейтинг", ICONS.rank, "rank"]]
+      ? [["Тренажёр", ICONS.train, "train"], ["Мои звонки", ICONS.calls, "calls"], ["Рейтинг", ICONS.rank, "rank"]]
       : me.role === "rop"
         ? [["Загрузить звонок", ICONS.up, "upload"], ["Звонки", ICONS.calls, "calls"], ["Аналитика", ICONS.ana, "analytics"], ["Команда", ICONS.team, "team"]]
         : [["Загрузить звонок", ICONS.up, "upload"], ["Звонки", ICONS.calls, "calls"], ["Аналитика", ICONS.ana, "analytics"], ["Команда", ICONS.team, "team"]];
@@ -647,11 +648,14 @@
         h("button",{class:"btn ghost sm",type:"button",onclick:function(){callF.res="training";callF.offset=0;callF.period="thisWeek";go("calls");}},["Посмотреть тренировки"])
       ]));
       if (!s.total && !s.processing) {
+        var managerWelcome = me.role === "mgr";
         box.appendChild(h("div", { class: "card p" }, [
           h("b", { style: "font-size:19px" }, ["Добро пожаловать в Таймкод"]),
-          h("p", { class: "sub2", style: "margin:7px 0 16px" }, ["За несколько минут вы получите первый разбор реального звонка. Дальше система сама покажет слабые места отдела."]),
+          h("p", { class: "sub2", style: "margin:7px 0 16px" }, [managerWelcome ? "Когда руководитель загрузит записи, здесь появятся ваши звонки и разборы." : "За несколько минут вы получите первый разбор реального звонка. Дальше система сама покажет слабые места отдела."]),
           h("div", { class: "onboard-grid" }, [
-            h("div", { class: "onboard-step" }, [h("b", {}, ["1. Загрузите звонок"]), h("span", { class: "sub2" }, ["Подойдут mp3, wav, ogg, amr и m4a."]), h("button", { class: "btn sm", type: "button", onclick: function () { go("upload"); } }, ["Загрузить запись"])]),
+            me.role === "mgr"
+              ? h("div", { class: "onboard-step" }, [h("b", {}, ["1. Записи загружает руководитель"]), h("span", { class: "sub2" }, ["После загрузки вы сможете открыть их разборы в своих звонках."])])
+              : h("div", { class: "onboard-step" }, [h("b", {}, ["1. Загрузите звонок"]), h("span", { class: "sub2" }, ["Подойдут mp3, wav, ogg, amr и m4a."]), h("button", { class: "btn sm", type: "button", onclick: function () { go("upload"); } }, ["Загрузить запись"])]),
             me.role === "mgr"
               ? h("div", { class: "onboard-step" }, [h("b", {}, ["2. Посмотрите свои звонки"]), h("span", { class: "sub2" }, ["Здесь будут записи и разборы ваших разговоров."]), h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("calls"); } }, ["Мои звонки"])])
               : h("div", { class: "onboard-step" }, [h("b", {}, ["2. Пригласите команду"]), h("span", { class: "sub2" }, ["Добавьте руководителя или менеджеров в разделе «Команда»."]), h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("team"); } }, ["Открыть команду"])]),
@@ -1169,7 +1173,9 @@
     function render() {
       box.innerHTML = "";
       if (!all.length) {
-        box.appendChild(h("div", { class: "card" }, [h("div", { class: "empty" }, ["Звонков пока нет. ", h("button", { class: "lnk", type: "button", onclick: function () { go("upload"); } }, ["Загрузить первый"])])]));
+        var emptyCalls = [me.role === "mgr" ? "Звонков пока нет. Попросите руководителя загрузить записи." : "Звонков пока нет. "];
+        if (me.role !== "mgr") emptyCalls.push(h("button", { class: "lnk", type: "button", onclick: function () { go("upload"); } }, ["Загрузить первый"]));
+        box.appendChild(h("div", { class: "card" }, [h("div", { class: "empty" }, emptyCalls)]));
         return;
       }
       var list = all;
@@ -1476,6 +1482,7 @@
 
   /* ===================== загрузка ===================== */
   function scrUpload(r) {
+    if (me.role === "mgr") { go("calls"); return; }
     if (!info.dataBasisAccepted) {
       var basis = h("input", { type: "checkbox" });
       var submitBasis = h("button", { class: "btn", type: "button", disabled: true }, ["Подтвердить от имени компании"]);

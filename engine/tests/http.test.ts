@@ -230,7 +230,7 @@ describe("загрузка звонка", () => {
     const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.from("audio") });
     expect(r.status).toBe(403);
   });
-  it("владелец и РОП обязаны назначить менеджера до загрузки; менеджер назначается сам", async () => {
+  it("владелец и РОП назначают менеджера при загрузке, менеджер загружать звонки не может", async () => {
     const owner = await signup("upload-manager-required@h.ru");
     const manager = await addStaff(owner, "mgr", "upload-manager-self@h.ru");
     const rop = await addStaff(owner, "rop", "upload-manager-rop@h.ru");
@@ -245,7 +245,8 @@ describe("загрузка звонка", () => {
     const assigned = await call("POST", "/api/calls", { cookie: owner.cookie, raw: Buffer.from("audio"), headers: { "x-manager-id": String(manager.id) } });
     expect(assigned.status).toBe(202);
     const selfUpload = await call("POST", "/api/calls", { cookie: manager.cookie, raw: Buffer.from("audio") });
-    expect(selfUpload.status).toBe(202);
+    expect(selfUpload.status).toBe(403);
+    expect(selfUpload.json.error).toContain("Загружать звонки могут владелец или руководитель");
   });
   it("пустое тело — 400, файл принимается потоком, ошибка разбора без внутренних деталей", async () => {
     const u = await signup("upl@h.ru");
@@ -300,7 +301,7 @@ describe("загрузка звонка", () => {
     const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.from("abc"), headers: { "x-filename": "%E0%A4%A", "x-manager-id": String(mgr.id) } });
     expect(r.status).toBe(202);
   });
-  it("чужой менеджер в x-manager-id отклоняется, у менеджера заголовок игнорируется", async () => {
+  it("чужой менеджер в x-manager-id отклоняется, загрузка менеджеру запрещена", async () => {
     const a = await signup("mgra2@h.ru");
     const b = await signup("mgrb2@h.ru");
     const foreign = await addStaff(b, "mgr", "foreign@h.ru");
@@ -309,7 +310,7 @@ describe("загрузка звонка", () => {
     const own = await addStaff(a, "mgr", "own-mgr@h.ru");
     store.confirmEmail(store.createEmailToken(own.id));
     const ok = await call("POST", "/api/calls", { cookie: own.cookie, raw: Buffer.from("abc"), headers: { "x-manager-id": String(a.id) } });
-    expect(ok.status).toBe(202);
+    expect(ok.status).toBe(403);
   });
 });
 
