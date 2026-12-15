@@ -1739,7 +1739,7 @@
         var tk2 = a.transcript ? talkCard(a.transcript, true) : null; if (tk2) after.appendChild(tk2);
         after.appendChild(h("div", { class: "card" }, [
           h("div", { class: "ch" }, [h("h2", {}, ["Разбор тренировки"]), h("span", { class: "big-score" }, [a.score + " из 100"])]),
-          findingsList(a.findings),
+          findingsList(a.findings, me.name || ""),
           h("div", { style: "padding:14px 17px" }, [h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("train"); } }, ["Пройти заново"]), " ", h("button", { class: "btn ghost sm", type: "button", onclick: function () { trainCfg = null; go("train"); } }, ["Другой клиент"])])
         ]));
       }).catch(function (e) {
