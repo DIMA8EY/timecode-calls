@@ -874,11 +874,13 @@ textarea.inp { resize: vertical; font: inherit; }
 }
 .admin-partner-list {
   display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(min(100%, 380px),1fr));
-  gap:12px;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%, 430px),1fr));
+  gap:16px;
+  align-items:stretch;
 }
 .admin-partner-card {
   min-width:0;
+  container-type:inline-size;
   padding:18px;
   background:var(--card);
   border:1px solid var(--line);
@@ -895,24 +897,33 @@ textarea.inp { resize: vertical; font: inherit; }
   gap:8px;
 }
 .admin-partner-head > div { min-width:0; overflow-wrap:anywhere; }
+.admin-partner-head .tag { white-space:normal; overflow-wrap:anywhere; max-width:100%; }
 .admin-partner-details {
   display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(min(100%, 145px),1fr));
-  gap:10px 16px;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-content:start;
+  gap:12px 16px;
   margin:0;
 }
 .admin-partner-details > div { min-width:0; }
+.admin-partner-email,.admin-partner-reference { grid-column:1 / -1; }
 .admin-partner-details dt { font-size:12px; color:var(--ink2); }
 .admin-partner-details dd { margin:3px 0 0; overflow-wrap:anywhere; }
-.admin-partner-details dd > div { display:flex !important; flex-wrap:wrap; gap:8px !important; align-items:center; }
+.admin-partner-ref { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.admin-partner-ref a { min-width:0; overflow-wrap:anywhere; }
 .admin-partner-actions {
-  display:flex;
-  flex-wrap:wrap;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
   gap:8px;
-  align-items:center;
+  align-items:stretch;
   margin-top:auto;
+  padding-top:12px;
+  border-top:1px solid var(--line2);
 }
-.admin-partner-actions .btn { margin:0; max-width:100%; white-space:normal; }
+.admin-partner-actions .btn { margin:0; min-width:0; max-width:100%; white-space:normal; padding:8px 10px; line-height:1.35; }
+@container (max-width: 290px) {
+  .admin-partner-details,.admin-partner-actions { grid-template-columns:minmax(0,1fr); }
+}
 .admin-partner-card.admin-row-deleting { animation:admin-row-remove 260ms ease-in forwards; pointer-events:none; }
 @media (prefers-reduced-motion: reduce) {
   .admin-partner-card.admin-row-deleting { animation:none; }

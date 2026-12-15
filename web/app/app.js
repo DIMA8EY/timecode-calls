@@ -3028,7 +3028,7 @@
             }
             actions.push(h("button", { class: "btn sm", type: "button", onclick: function () { manageRecord("partnerApplication",p.id,"delete","Удалить заявку «"+p.name+"» навсегда? Если партнёр активирован, вместе с заявкой удалятся его кабинет и связанная история выплат."); } }, ["Удалить заявку"]));
             var refLink = p.code ? location.origin + "/?ref=" + encodeURIComponent(p.code) : "";
-            var refCell = p.code ? h("div", { style: "display:flex;align-items:center;gap:6px" }, [
+            var refCell = p.code ? h("div", { class:"admin-partner-ref" }, [
               h("a", { href: refLink, target: "_blank", rel: "noopener" }, ["?ref=" + p.code]),
               h("button", { class: "btn ghost sm", type: "button", onclick: function () { copyPartnerLink(refLink); } }, ["Копировать"])
             ]) : "—";
@@ -3046,7 +3046,7 @@
                 h("span", { class: "tag" }, [statusText])
               ]),
               h("dl", { class: "admin-partner-details" }, details.map(function (item) {
-                return h("div", {}, [h("dt", {}, [item[0]]), h("dd", {}, [item[1]])]);
+                return h("div", {class:item[0]==="Email"?"admin-partner-email":item[0]==="Реферальный код"?"admin-partner-reference":""}, [h("dt", {}, [item[0]]), h("dd", {}, [item[1]])]);
               })),
               h("div", { class: "admin-partner-actions", "data-partner-id": p.partner_id || "" }, actions)
             ]);
