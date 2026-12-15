@@ -608,10 +608,10 @@
       }
       if (me.role !== "mgr") { var nb = nowBanner(s); if (nb) box.appendChild(nb); }
       box.appendChild(h("div", { class: "kpis" }, [
-        kpi("Звонков разобрано · эта неделя", String(s.currentPeriod.calls), s.processing ? "ещё в обработке: " + s.processing : ""),
-        kpi("Средняя оценка", s.currentPeriod.average != null ? s.currentPeriod.average + " из 100" : "—", s.currentPeriod.delta != null ? (s.currentPeriod.delta >= 0 ? "↑ " : "↓ ") + Math.abs(s.currentPeriod.delta) + " к прошлой неделе" : "нет данных для сравнения"),
-        kpi("Со следующим шагом", s.currentPeriod.nextStepShare==null?"—":s.currentPeriod.nextStepShare+"%",""),
-        s.noContact ? kpi("Дозвон до ЛПР", s.total + " из " + s.attempts, "Без разговора: " + s.noContact) : null
+        dashboardValue("Звонков разобрано · эта неделя",Number(s.currentPeriod.calls)||0,String,s.processing ? "ещё в обработке: " + s.processing : ""),
+        s.currentPeriod.average != null ? dashboardValue("Средняя оценка",Number(s.currentPeriod.average),function(n){return n+" из 100";},s.currentPeriod.delta != null ? (s.currentPeriod.delta >= 0 ? "↑ " : "↓ ") + Math.abs(s.currentPeriod.delta) + " к прошлой неделе" : "нет данных для сравнения") : kpi("Средняя оценка","—","нет данных для сравнения"),
+        s.currentPeriod.nextStepShare != null ? dashboardValue("Со следующим шагом",Number(s.currentPeriod.nextStepShare),function(n){return n+"%";}) : kpi("Со следующим шагом","—",""),
+        s.noContact ? dashboardValue("Дозвон до ЛПР",Number(s.total)||0,function(n){return n+" из "+s.attempts;},"Без разговора: "+s.noContact) : null
       ]));
       if (me.role !== "mgr") box.appendChild(moneyCard(s.money));
       animateDashboardValues(box);
