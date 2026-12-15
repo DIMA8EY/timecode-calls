@@ -2608,8 +2608,8 @@
       var bitrixPairCode = h("code", { class:"mono", style:"font-size:20px;letter-spacing:.12em;padding:12px 16px;border:1px solid var(--line,#e6ddd2);border-radius:12px;background:var(--surface,#fffdfa)" }, [""]);
       var bitrixPairBox = h("div", { hidden:true, class:"crm-subsection" });
       var bitrixPairButton = h("button", { class:"btn", type:"button", disabled:!bitrixOAuth.configured || !d.crmConnections || !d.crmConnections.configured }, ["Создать код подключения"]);
-      var bitrixPairOpen = h("a", { class:"btn ghost", target:"_blank", rel:"noopener", hidden:true }, ["Открыть Таймкод в Битрикс24"]);
-      var bitrixAppOpen = h("a", { class:"btn ghost", target:"_blank", rel:"noopener", hidden:true }, ["Открыть Таймкод в Битрикс24"]);
+      var bitrixPairOpen = h("a", { class:"btn ghost bitrix-app-open", target:"_blank", rel:"noopener", hidden:true }, ["Открыть Таймкод в Битрикс24"]);
+      var bitrixAppOpen = h("a", { class:"btn ghost bitrix-app-open", target:"_blank", rel:"noopener", hidden:true }, ["Открыть Таймкод в Битрикс24"]);
       function setBitrixApplicationUrl(applicationUrl) {
         var available = typeof applicationUrl === "string" && /^https:\/\//i.test(applicationUrl);
         bitrixAppOpen.hidden = !available;

@@ -98,6 +98,7 @@ button { cursor: pointer; }
 .btn.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
 .btn.ghost:hover { border-color: var(--ink3); filter: none; }
 .btn.sm { padding: 8px 15px; font-size: 13.5px; border-radius: 999px; }
+.bitrix-app-open { text-decoration: none; }
 .demo-note { margin: 16px 0 0; font-size: 13px; color: var(--ink3); }
 
 /* ---------- ОБОЛОЧКА ---------- */
