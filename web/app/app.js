@@ -601,6 +601,12 @@
       });
     }
     r.appendChild(box);
+    if(cached){
+      // Replay the visual entrance while keeping the real values on screen.
+      box.classList.remove("dashboard-return");
+      void box.offsetWidth;
+      box.classList.add("dashboard-return");
+    }
     api("/api/stats").then(function (s) {
       if(!box.isConnected || state.screen!=="dash")return;
       var signature=dashboardStatsSignature(s);

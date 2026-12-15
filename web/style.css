@@ -977,3 +977,15 @@ textarea.inp { resize: vertical; font: inherit; }
 
 .calls-updating { color:var(--ink3); font-size:12px; }
 .calls-updating[hidden] { display:none; }
+
+/* Dashboard return motion keeps the actual metric values visible. */
+@media screen and (prefers-reduced-motion:no-preference) {
+  .dashboard-return .dashboard-value { animation:dashboard-value-return 650ms ease-out both; }
+  .dashboard-return .dashboard-trend-line { animation:audit-line-draw 900ms ease-out both !important; }
+  .dashboard-return .dashboard-trend-area { animation:dashboard-area-in 850ms ease-out both !important; }
+  .dashboard-return .dashboard-trend-point { animation:audit-point-in 350ms ease-out both !important; }
+}
+@keyframes dashboard-value-return {
+  from { transform:translateY(4px); opacity:.72; }
+  to { transform:translateY(0); opacity:1; }
+}
