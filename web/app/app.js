@@ -976,7 +976,7 @@
     return count+" "+word;
   }
   function scrProblems(r) {
-    var box=h("div",{},[loading()]); r.appendChild(box);
+    var box=h("div",{class:"problem-list"},[loading()]); r.appendChild(box);
     function load(){
       Promise.all([api("/api/problems"),api("/api/users")]).then(function(ds){
         if(!box.isConnected||state.screen!=="problems")return;
@@ -1031,7 +1031,7 @@
     refreshProblemScreen=load;load();
   }
   function scrMyTasks(r) {
-    var box=h("div",{},[loading()]);r.appendChild(box);
+    var box=h("div",{class:"problem-list"},[loading()]);r.appendChild(box);
     function load(){api("/api/my-problem-tasks").then(function(d){if(!box.isConnected||state.screen!=="mytasks")return;box.innerHTML="";var tasks=d.tasks||[];
       if(!tasks.length){box.appendChild(h("div",{class:"card"},[h("div",{class:"empty"},["Назначенных задач пока нет."])]));return;}
       tasks.forEach(function(t){var note=h("input",{class:"inp",placeholder:"Коротко: что изменил или отработал"});

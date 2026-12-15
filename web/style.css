@@ -450,6 +450,7 @@ tbody tr:hover { background: var(--sunk); }
 .problem-manager-options { position: absolute; z-index: 4; inset: calc(100% + 5px) 0 auto; max-height: 210px; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 7px; box-shadow: 0 8px 24px #0002; }
 .problem-manager-option { display: flex; align-items: center; gap: 8px; padding: 7px 5px; cursor: pointer; }
 .problem-manager-option input { width: 16px; height: 16px; accent-color: var(--acc); }
+.problem-list { display:grid; gap:16px; align-content:start; }
 .problem-assignee, .problem-owner-note, .problem-history { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: var(--acc-soft); }
 .problem-owner-note p, .problem-history p { margin: 6px 0 0; }
 .problem-history { background: var(--bg2, var(--card)); }
