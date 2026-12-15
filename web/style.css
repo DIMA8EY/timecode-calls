@@ -843,7 +843,9 @@ textarea.inp { resize: vertical; font: inherit; }
 }
 @media print {
   .audit-report { gap:8px !important; }
-  .audit-print,.audit-open,.audit-more summary { display:none !important; }
+  .audit-filters,.audit-print,.audit-open,.audit-more summary { display:none !important; }
+  .audit-head-tools { justify-content:flex-start !important; }
+  .audit-period { break-inside:avoid; }
   .audit-more-list { display:grid !important; }
   .audit-stat,.audit-focus,.audit-issues,.audit-recommendations,.audit-citation { break-inside:avoid; box-shadow:none !important; }
   .audit-issue { break-inside:avoid; }

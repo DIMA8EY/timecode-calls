@@ -665,6 +665,7 @@
           h("div",{class:"audit-period"},[
             h("span",{class:"audit-period-label"},["Период"]),
             h("strong",{},[period]),
+            selectedManager ? h("span",{class:"audit-volume"},["Менеджер: "+((a.managers||[]).find(function(m){return String(m.id)===selectedManager;})||{}).name]) : null,
             h("span",{class:"audit-volume"},["Суммарная длительность звонков: "+volume])
           ]),
           h("button",{class:"btn ghost sm audit-print",type:"button",onclick:function(){window.print();}},["Сохранить PDF"])
