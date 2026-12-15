@@ -1085,16 +1085,23 @@
     var body=h("div",{class:"fields"},[loading()]);
     var close=openModal("Результат тренировки",[body,h("button",{class:"btn ghost sm",type:"button",onclick:function(){close();}},["Закрыть"])]);
     api("/api/trainings/"+id).then(function(t){
-      body.replaceChildren(h("b",{},[t.user_name+" · "+when(t.created)]),t.score!=null?scoreTag(t.score):"Оценка —");
+      body.replaceChildren(h("b",{},[t.user_name+" · "+when(t.created)]),
+        h("div",{class:"card p"},[h("span",{class:"big-score"},[t.score!=null?t.score+" из 100":"Оценка —"])]));
       var findings=Array.isArray(t.findings)?t.findings:[];
-      body.appendChild(h("div",{class:"criteria-cell"},stageSummary(findings)));
       if(findings.length){
         var next=findings.find(function(f){return f.code==="E1" && f.verdict==="bad" && !f.demoted;});
         body.appendChild(h("div",{class:"risk-signals"},callRiskSignals({criteria:findings,loss_at:next?0:null},true)));
       }
       var lines=t.transcript&&Array.isArray(t.transcript.lines)?t.transcript.lines:[];
       if(t.has_audio) body.appendChild(h("audio",{controls:"",preload:"none",src:"/api/trainings/"+id+"/audio",style:"width:100%" }));
-      lines.forEach(function(l){body.appendChild(h("p",{},[(l.who==="manager"?"Менеджер":"Клиент")+": "+l.text]));});
+      body.appendChild(h("div",{class:"card"},[
+        h("div",{class:"ch"},[h("h2",{},["Проверка по оценочной карте"])]),
+        findings.length?findingsList(findings,t.user_name||""):h("p",{class:"sub2 p"},["Подробный разбор недоступен."])
+      ]));
+      if(lines.length) body.appendChild(h("div",{class:"card"},[
+        h("div",{class:"ch"},[h("h2",{},["Расшифровка"])]),
+        h("div",{class:"p"},lines.map(function(l){return h("p",{},[(l.who==="manager"?"Менеджер":"Клиент")+": "+l.text]);}))
+      ]));
     }).catch(function(e){fail(body,e);});
   }
   function scrCalls(r) {
