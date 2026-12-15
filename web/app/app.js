@@ -2599,7 +2599,7 @@
       var bitrixStaffNotice = bitrix.connected && (crm.unknown || []).some(function(x){return x.source==="bitrix24";})
         ? h("div",{class:"crm-subsection"},[
           h("b",{},["Нужно сопоставить сотрудников"]),
-          h("p",{class:"sub2"},["Выберите менеджеров Таймкода для сотрудников Битрикса. Связь применится к уже загруженным и новым звонкам."]),
+          h("p",{class:"sub2"},["Свяжите сотрудников Битрикса с менеджерами Таймкода в разделе «Команда»."]),
           bitrixStaffButton
         ]) : null;
       var bitrixPairCopy = h("button", { class:"btn ghost", type:"button" }, ["Скопировать код"]);
@@ -2607,10 +2607,15 @@
       bitrixPairCopy.addEventListener("click",function(){if(!bitrixPairCode.textContent||!navigator.clipboard)return;navigator.clipboard.writeText(bitrixPairCode.textContent).then(function(){bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Одноразовый код скопирован.";}).catch(function(){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent="Не удалось скопировать код. Выделите его и скопируйте вручную.";});});
       bitrixPairBox.replaceChildren(h("b",{},["Одноразовый код подключения"]),h("p",{class:"sub2"},["Действует 15 минут. В настройках установленного приложения Таймкод введите этот код."]),bitrixPairCode,h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:12px"},[bitrixPairCopy]));
       var bitrixDisconnect = h("button", { class: "btn ghost sm integration-danger", type: "button" }, ["Отключить"]);
-      var bitrixDays = h("select", { class: "inp", style: "max-width:180px;margin-right:8px" }, [
+      var bitrixDays = h("select", { class: "inp integration-period", "aria-label":"Период импорта звонков" }, [
         h("option", { value: "1" }, ["За 1 день"]), h("option", { value: "3" }, ["За 3 дня"]), h("option", { value: "7", selected: "" }, ["За 7 дней"]), h("option", { value: "30" }, ["За 30 дней"])
       ]);
-      var bitrixSync = h("button", { class: "btn", type: "button", disabled: !bitrix.connected }, ["Загрузить звонки"]);
+      var bitrixSync = h("button", { class: "btn", type: "button", disabled: !bitrix.connected }, ["Загрузить прошлые звонки"]);
+      var bitrixHistory = h("details", { class:"crm-subsection bitrix-history" }, [
+        h("summary",{},["Разовый импорт прошлых звонков"]),
+        h("p",{class:"sub2"},["Новые звонки загружаются автоматически каждые три минуты. Здесь можно разово импортировать историю за выбранный период."]),
+        h("div",{class:"row-flex integration-actions"},[bitrixDays,bitrixSync])
+      ]);
       var bitrixStatus = h("p", { class: "sub2", style: "margin:8px 0" }, [bitrix.connected ? (bitrix.authType === "oauth" ? ("Авторизован портал " + (bitrix.portal || "") ) : "Подключён старым способом") + (bitrix.lastSync ? " · последняя синхронизация " + when(bitrix.lastSync) : " · звонки ещё не синхронизировались") : "После нажатия откроется окно Bitrix24 для входа и подтверждения доступа."]);
       if (!d.crmConnections || !d.crmConnections.configured) bitrixStatus.textContent = "Серверное шифрование интеграций ещё не настроено. Подключение станет доступно после настройки сервера.";
       else if (!bitrixOAuth.configured) bitrixStatus.textContent = "Встроенная авторизация пока не настроена на сервере. Администратору нужно зарегистрировать OAuth-приложение Bitrix24. Адрес возврата: " + bitrixOAuth.callbackUrl;
@@ -2678,9 +2683,9 @@
         h("p", { class: "sub2", style: "margin:6px 0 12px" }, [bitrix.connected ? "Портал подключён. Новые звонки проверяются автоматически." : "Нажмите «Подключить через Bitrix24» и подтвердите доступ. Адрес портала нужен для входа в ваш Битрикс24."]),
         bitrixStatus, bitrixMsg,
         !bitrix.connected ? bitrixPortal : null,
-        h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin:8px 0"},[bitrixConnect]),
+        h("div",{class:"row-flex integration-actions",style:"margin:8px 0"},[bitrixConnect,bitrix.connected?bitrixDisconnect:null]),
         bitrixStaffNotice,
-        bitrix.connected ? h("div", { class: "row-flex integration-actions", style: "margin-top:14px" }, [bitrixDays, bitrixSync, bitrixDisconnect]) : null,
+        bitrix.connected ? bitrixHistory : null,
         h("details", { class:"crm-subsection", style:"margin-top:14px" }, [h("summary",{},["Подключение установленного приложения по коду"]),bitrixPairButton,bitrixPairBox]),
         bitrixEventPanel
       ]);
@@ -2708,7 +2713,7 @@
       var mangoSteps=h("ol",{class:"sub2",style:"padding-left:22px"},[
         h("li",{},["Сохраните API Key и API Salt из кабинета Mango Office. Они будут зашифрованы в Таймкоде."]),
         h("li",{},["В настройках API Realtime Mango добавьте событие «record/added» и укажите адрес обработчика ниже."]),
-        h("li",{},["После тестового звонка Таймкод получит ID абонента и запись. Если ID ещё не связан, сопоставьте его с менеджером в блоке «Сотрудники CRM» ниже."])
+        h("li",{},["После тестового звонка Таймкод получит ID абонента и запись. Если ID ещё не связан, сопоставьте сотрудника с менеджером в разделе «Команда»."])
       ]);
       crmPanelNodes.mango=h("div",{class:"card p crm-config"},[
         h("b",{style:"font-size:16px"},["Подключение Mango Office"]),
@@ -2833,7 +2838,7 @@
             h("div", {}, [h("span", { class:"sub2" }, ["Источник CRM"]), h("code", { class:"mono" }, ["X-CRM-Source: " + source])]),
             h("div", {}, [h("span", { class:"sub2" }, ["Идентификаторы"]), h("code", { class:"mono" }, ["X-CRM-Manager-Id · X-CRM-Call-Id"])]),
           ]),
-          h("p", { class:"sub2", style:"margin:8px 0 0" }, ["Загружайте готовый аудиофайл и передавайте ID сотрудника и уникальный ID звонка. Неизвестные ID можно связать с менеджером в дополнительных настройках."])
+          h("p", { class:"sub2", style:"margin:8px 0 0" }, ["Загружайте готовый аудиофайл и передавайте ID сотрудника и уникальный ID звонка. Связать сотрудника CRM с менеджером можно в разделе «Команда»."])
         ]);
       }
       crmPanelNodes.amocrm = apiKeyPanel("Подключение amoCRM", "amoCRM", "amocrm", "Передавайте звонки из телефонии или коннектора в Таймкод. Универсального доступа к записям всех телефоний через amoCRM нет; подключение источника аудио может потребовать настройки интегратора.");
@@ -2847,42 +2852,13 @@
       crmPanelNodes.megaplan = apiKeyPanel("Подключение Мегаплан", "Мегаплан", "megaplan", "Загружайте записи в API Таймкода через настроенный коннектор. Это API-приёмник; готовой встроенной авторизации Мегаплан пока нет.");
       crmPanel.appendChild(crmPanelNodes.megaplan); crmPanelNodes.megaplan.hidden = activeCrm !== "megaplan";
 
-      /* --- Сотрудники CRM --- */
-      var crmMsg = h("div", { hidden: true });
-      function crmSelect() { return h("select", { class: "inp", style: "min-width:180px" }, [h("option", { value: "" }, ["Выберите менеджера"])].concat(managers.map(function (u) { return h("option", { value: String(u.id) }, [u.name]); }))); }
-      function saveCrm(source, employeeId, sel, button) {
-        if (!sel.value) { crmMsg.hidden = false; crmMsg.className = "err"; crmMsg.textContent = "Выберите менеджера"; return; }
-        button.disabled = true;
-        jpost("/api/integrations/crm-managers", { source: source, employeeId: employeeId, managerId: Number(sel.value) }).then(function () { go("integr"); }).catch(function (e) { crmMsg.hidden = false; crmMsg.className = "err"; crmMsg.textContent = e.message; button.disabled = false; });
-      }
-      var crmRows = (crm.unknown || []).map(function (x) {
-        var sel = crmSelect(), btn = h("button", { class: "btn sm", type: "button", onclick: function () { saveCrm(x.source, x.employeeId, sel, btn); } }, ["Связать"]);
-        var employee = (d.crmEmployees || []).find(function (e) { return e.source === x.source && e.employeeId === x.employeeId; });
-        var label = employee && employee.name !== x.employeeId ? employee.name + " · " : "";
-        return h("div", { class: "row-flex", style: "gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0" }, [h("span", {}, [label + x.source + " · ID " + x.employeeId]), h("span", { class: "sub2" }, ["Звонков: " + x.calls]), sel, btn]);
-      });
-      var sourceI = h("input", { class: "inp", placeholder: "CRM, например amocrm", style: "max-width:190px" });
-      var employeeI = h("input", { class: "inp", placeholder: "ID сотрудника в CRM", style: "max-width:220px" });
-      var manualSel = crmSelect(), manualBtn = h("button", { class: "btn sm", type: "button", onclick: function () { saveCrm(sourceI.value, employeeI.value, manualSel, manualBtn); } }, ["Добавить связь"]);
-      var crmStaffSection=h("div", { class: "crm-subsection" }, [
-        h("b", { style: "font-size:15px" }, ["Сотрудники CRM"]),
-        h("p", { class: "sub2", style: "margin:8px 0" }, ["Свяжите ID сотрудника из CRM с менеджером Таймкода один раз. Новые записи будут назначаться автоматически; уже загруженные без менеджера тоже обновятся."]),
-        crmMsg,
-        h("b", {}, ["Ожидают привязки"]),
-        crmRows.length ? h("div", {}, crmRows) : h("p", { class: "sub2" }, ["Неизвестных ID пока нет."]),
-        h("b", {}, ["Добавить или исправить связь"]),
-        h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap;margin:8px 0" }, [sourceI, employeeI, manualSel, manualBtn]),
-        h("p", { class: "sub2" }, ["Текущие связи: " + ((crm.links || []).map(function (x) { return x.source + " · " + x.employeeId + " → " + x.managerName; }).join("; ") || "нет")])
-      ]);
-      advancedBody.appendChild(crmStaffSection);
-
       /* --- Вебхук --- */
       var whMsg = h("div", { hidden: true });
       var whUrl = h("input", { class: "inp", type: "url", placeholder: "https://crm.example.com/webhook/timecode", style: "flex:1" });
       var whEnabled = h("input", { type: "checkbox", checked: true });
       var whSave = h("button", { class: "btn", type: "button" }, ["Сохранить"]);
-      var whDel = h("button", { class: "btn-link danger", type: "button", style: "margin-left:8px" }, ["удалить вебхук"]);
-      var whTest = h("button", { class: "btn-link", type: "button", style: "margin-left:8px" }, ["проверить связь"]);
+      var whDel = h("button", { class: "btn ghost sm integration-danger", type: "button" }, ["Удалить вебхук"]);
+      var whTest = h("button", { class: "btn ghost sm", type: "button" }, ["Проверить связь"]);
       var whSecret = h("div", { hidden: true, style: "margin-top:8px" });
       var whStatus = h("div", { class: "sub2", style: "margin-top:8px" });
       if (d.webhook) {
@@ -2913,7 +2889,7 @@
         h("div", { class: "row-flex", style: "gap:8px;align-items:center" }, [h("label", { class: "sub2" }, ["URL вебхука"]), whUrl]),
         h("div", { style: "margin-top:8px;display:flex;align-items:center;gap:6px" }, [whEnabled, h("label", { class: "sub2" }, ["Активен"])]),
         whSecret, whStatus,
-        h("div", { style: "margin-top:10px" }, [whSave, whDel, whTest])
+        h("div", { class:"row-flex integration-actions", style: "margin-top:10px" }, [whSave, whDel, whTest])
       ]));
 
       /* --- Нет разработчика --- */
@@ -2927,7 +2903,7 @@
       ]));
       var advancedDetails = h("details", { class: "card p crm-advanced" }, [
         h("summary", {}, ["Дополнительные настройки"]),
-        h("p", { class: "sub2 crm-advanced-hint" }, ["Общие API-ключи, привязка сотрудников и отправка результатов из Таймкода в вашу CRM."]),
+        h("p", { class: "sub2 crm-advanced-hint" }, ["API-ключи и отправка результатов из Таймкода в вашу CRM. Сотрудники и их привязка находятся в разделе «Команда»."]),
         advancedBody
       ]);
       box.appendChild(advancedDetails);
