@@ -953,3 +953,5 @@ textarea.inp { resize: vertical; font: inherit; }
 }
 .dashboard-trend-tooltip span { display:flex; justify-content:space-between; gap:4px; color:var(--ink2); }
 @media print { .dashboard-trend-tooltip { display:none; } }
+
+.dashboard-settled .dashboard-trend-line, .dashboard-settled .dashboard-trend-area, .dashboard-settled .dashboard-trend-point { animation:none !important; }

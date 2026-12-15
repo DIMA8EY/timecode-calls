@@ -558,11 +558,57 @@
     ]),h("button",{class:"notice-close",type:"button","aria-label":"Закрыть прогноз",onclick:function(){sessionStorage.setItem("timecode_forecast_hidden_"+me.id,"1");forecast.remove();}},["×"])]);
     return sessionStorage.getItem("timecode_forecast_hidden_"+me.id)?null:forecast;
   }
+  function refreshDashboardProblems(card) {
+    var request=String((Number(card.dataset.request)||0)+1);
+    card.dataset.request=request;
+    api("/api/problems").then(function(d){
+      if(card.dataset.request!==request || !card.isConnected || state.screen!=="dash")return;
+      var ps=(d.problems||[]).filter(function(x){return x.status!=="closed";});
+      var signature=JSON.stringify(ps.map(function(x){return [x.title,x.frequency];}));
+      if(card.dataset.signature===signature)return;
+      card.dataset.signature=signature;
+      var children=[h("div",{class:"ch"},[h("h2",{},["Проблемы отдела"]),h("span",{class:"tag "+(ps.length?"warn":"mute")},[ps.length+" активных"])])];
+      children.push(ps.length?h("p",{},["Чаще всего не выполняется критерий «"+ps[0].title+"» · "+ps[0].frequency+"% звонков"]):h("p",{class:"sub2"},["Активных повторяющихся проблем нет."]));
+      children.push(h("button",{class:"btn ghost sm",type:"button",onclick:function(){go("problems");}},["Посмотреть проблемы"]));
+      card.replaceChildren.apply(card,children);
+    }).catch(function(){
+      if(!card.isConnected || card.dataset.request!==request || card.dataset.signature)return;
+      card.replaceChildren(h("h2",{},["Проблемы отдела"]),h("p",{class:"sub2"},["Не удалось загрузить данные."]));
+    });
+  }
+  function dashboardStatsSignature(s) {
+    // The API includes rolling timestamps on every request.
+    var stable=Object.assign({},s,{
+      currentPeriod:Object.assign({},s.currentPeriod,{to:undefined}),
+      weeks:(s.weeks||[]).map(function(w){return {score:w.score,calls:w.calls};})
+    });
+    return JSON.stringify(stable);
+  }
+  var dashboardCache=null;
   function scrDash(r) {
-    var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
+    var identity=String(me.id)+":"+String(me.company_id||"")+":"+me.role;
+    if(dashboardCache && dashboardCache.identity!==identity){
+      if(dashboardCache.unmount)dashboardCache.unmount();
+      dashboardCache=null;
+    }
+    var cached=dashboardCache;
+    var box=cached?cached.box:h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
+    if(cached)box.classList.add("dashboard-settled");
     r.appendChild(box);
     api("/api/stats").then(function (s) {
+      if(!box.isConnected || state.screen!=="dash")return;
+      var signature=dashboardStatsSignature(s);
+      if(cached && cached.signature===signature){
+        var summary=box.querySelector(".problem-summary");
+        if(summary)refreshDashboardProblems(summary);
+        animateDashboardValues(box);
+        return;
+      }
+      var previousSummary=cached?box.querySelector(".problem-summary"):null;
+      if(cached && cached.unmount)cached.unmount();
+      if(!cached)box.classList.remove("dashboard-settled");
       box.innerHTML = "";
+      dashboardCache={identity:identity,box:box,signature:signature,unmount:null};
       box.appendChild(greetingCard());
       if (me.role === "owner" && !localStorage.getItem("timecode_owner_intro_" + me.id)) {
         var intro = h("div", { class: "card p" }, [
@@ -580,13 +626,9 @@
       box.appendChild(quickActions());
       if (me.role !== "mgr") {
         box.appendChild(h("button", { class: "btn", type: "button", style: "width:100%;font-size:17px;padding:16px", onclick: function () { go("audit"); } }, ["Открыть отчёт по звонкам"]));
-        var problemSummary=h("div",{class:"card p"},[loading()]);box.appendChild(problemSummary);
-        api("/api/problems").then(function(d){if(state.screen!=="dash")return;var ps=(d.problems||[]).filter(function(x){return x.status!=="closed";});problemSummary.innerHTML="";
-          problemSummary.appendChild(h("div",{class:"ch"},[h("h2",{},["Проблемы отдела"]),h("span",{class:"tag "+(ps.length?"warn":"mute")},[ps.length+" активных"])]));
-          if(ps.length)problemSummary.appendChild(h("p",{},["Чаще всего не выполняется критерий «"+ps[0].title+"» · "+ps[0].frequency+"% звонков"]));
-          else problemSummary.appendChild(h("p",{class:"sub2"},["Активных повторяющихся проблем нет."]));
-          problemSummary.appendChild(h("button",{class:"btn ghost sm",type:"button",onclick:function(){go("problems");}},["Посмотреть проблемы"]));
-        }).catch(function(){problemSummary.remove();});
+        var problemSummary=previousSummary||h("div",{class:"card p problem-summary"},[h("h2",{},["Проблемы отдела"])]);
+        box.appendChild(problemSummary);
+        refreshDashboardProblems(problemSummary);
       }
       if(s.trainingCount!=null) box.appendChild(h("div",{class:"card p",style:"display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"},[
         h("div",{},[h("b",{},["Тренировки на этой неделе"]),h("div",{class:"sub2"},[auditPlural(s.trainingCount,"тренировка","тренировки","тренировок")])]),
@@ -615,13 +657,19 @@
       ]));
       if (me.role !== "mgr") box.appendChild(moneyCard(s.money));
       animateDashboardValues(box);
-      box.appendChild(weeksChart(s.weeks));
+      var chartMount=weeksChart(s.weeks);
+      dashboardCache.unmount=chartMount._unmount;
+      box.appendChild(chartMount);
       if (me.role !== "mgr") { var fc = forecastLine(s.weeks); if (fc) box.appendChild(fc); }
       var g = h("div", { class: "grid g2" }, []);
       if (me.role !== "mgr") g.appendChild(managersCard(s.managers));
       g.appendChild(weakCard(s.weakest));
       box.appendChild(g);
-    }).catch(function (e) { fail(box, e); });
+      // Reattaching the dashboard must not replay chart entrance effects.
+      if(!cached)setTimeout(function(){box.classList.add("dashboard-settled");},1200);
+    }).catch(function (e) {
+      if(box.isConnected && !cached)fail(box,e);
+    });
   }
   function scrAudit(r) {
     var today=new Date(),startDate=new Date(today); startDate.setDate(startDate.getDate()-29);
@@ -928,9 +976,10 @@
     root.querySelectorAll(".dashboard-value").forEach(function(el,i){
       var target=Number(el.dataset.target);
       if(!Number.isFinite(target)||target===0)return;
-      var start=null, format=el._format;
+      var start=null, format=el._format, version=(el._animationVersion||0)+1;
+      el._animationVersion=version;
       function frame(t){
-        if(!el.isConnected)return;
+        if(!el.isConnected || el._animationVersion!==version)return;
         if(start===null)start=t;
         var p=Math.max(0,Math.min(1,(t-start-i*80)/1450));
         el.textContent=format(Math.round(target*(p*p*(3-2*p))));
@@ -959,7 +1008,7 @@
     var mount=h("div",{class:"dashboard-chart-mount"});
     if(window.TimecodeDashboard){
       var unmount=window.TimecodeDashboard.mountWeeklyChart(mount,weeks);
-      leaveHook=unmount;
+      mount._unmount=unmount;
     } else {
       mount.appendChild(h("div",{class:"empty"},["График временно недоступен"]));
     }
