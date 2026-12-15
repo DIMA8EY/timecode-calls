@@ -1147,7 +1147,7 @@ export function completedRealCallCount(companyId: number): number {
 }
 export function callsSummary(user:User,filters:CallFilters={}){
   const {where,args}=callWhere(user,filters);
-  const rows=db.prepare(`SELECT c.score,c.loss_at,c.findings FROM calls c LEFT JOIN users u ON u.id=c.manager_id WHERE ${where} AND c.status='done' AND COALESCE(c.kind,'talk')='talk' AND c.mock=0`).all(...args) as {score:number|null;loss_at:number|null;findings:string|null}[];
+  const rows=db.prepare(`SELECT c.score,c.loss_at,c.findings FROM calls c LEFT JOIN users u ON u.id=c.manager_id LEFT JOIN users uploader ON uploader.id=c.uploaded_by WHERE ${where} AND c.status='done' AND COALESCE(c.kind,'talk')='talk' AND c.mock=0`).all(...args) as {score:number|null;loss_at:number|null;findings:string|null}[];
   let scored=0,totalScore=0,next=0,lost=0,highRiskCalls=0;
   for(const row of rows){if(row.score!=null){scored++;totalScore+=row.score;}if(row.loss_at!=null)lost++;
     const findings=(safeParse(row.findings)??[]) as {code:string;verdict:string;demoted?:string}[];
@@ -1591,6 +1591,49 @@ export function listTrainings(user: User) {
      WHERE t.company_id = ?${scope} ORDER BY t.created DESC LIMIT 100`
   ).all(...args);
 }
+export function trainingDetail(user:User,id:number) {
+  const row=db.prepare("SELECT t.*,u.name user_name FROM trainings t JOIN users u ON u.id=t.user_id WHERE t.id=? AND t.company_id=? AND (?<>'mgr' OR t.user_id=?)")
+    .get(id,user.company_id,user.role,user.id) as {transcript:string|null;findings:string|null;[key:string]:unknown}|undefined;
+  return row ? {...row,transcript:safeParse(row.transcript),findings:safeParse(row.findings)} : null;
+}
+export function conversationIndex(user:User, f:CallFilters, type:string, offset:number,limit:number) {
+  const {where,args}=callWhere(user,f);
+  const parts:string[]=[]; const values:(number|string)[]=[];
+  if(type!=="training"){
+    const extra=type==="talk"?" AND COALESCE(c.kind,'talk')='talk'":type==="no_contact"?" AND c.kind='no_contact'":"";
+    parts.push(`SELECT c.id,c.created,'call' AS source FROM calls c LEFT JOIN users u ON u.id=c.manager_id LEFT JOIN users uploader ON uploader.id=c.uploaded_by WHERE ${where}${extra}`);
+    values.push(...args);
+  }
+  if(type===""||type==="training"){
+    let sql="SELECT t.id,t.created,'training' AS source FROM trainings t JOIN users u ON u.id=t.user_id WHERE t.company_id=?";
+    values.push(user.company_id);
+    if(user.role==="mgr"){sql+=" AND t.user_id=?";values.push(user.id);}
+    else if(f.manager){sql+=" AND t.user_id=?";values.push(f.manager);}
+    if(f.from!=null){sql+=" AND t.created>=?";values.push(f.from);}
+    if(f.to!=null){sql+=" AND t.created<?";values.push(f.to);}
+    if(f.q){sql+=" AND u.name LIKE ?";values.push("%"+f.q.slice(0,100)+"%");}
+    if(f.minScore!=null){sql+=" AND t.score>=?";values.push(f.minScore);}
+    if(f.maxScore!=null){sql+=" AND t.score<=?";values.push(f.maxScore);}
+    if(f.minDuration!=null){sql+=" AND t.duration>=?";values.push(f.minDuration);}
+    if(f.maxDuration!=null){sql+=" AND t.duration<=?";values.push(f.maxDuration);}
+    if(f.status && f.status!=="done")sql+=" AND 0";
+    parts.push(sql);
+  }
+  if(!parts.length)return {items:[],total:0};
+  const union=parts.join(" UNION ALL ");
+  const total=Number((db.prepare(`SELECT COUNT(*) n FROM (${union})`).get(...values) as {n:number}).n);
+  const ids=db.prepare(`SELECT * FROM (${union}) ORDER BY created DESC,source,id DESC LIMIT ? OFFSET ?`).all(...values,Math.min(100,Math.max(1,limit|0)),Math.max(0,offset|0)) as {id:number;source:string;created:number}[];
+  const items=ids.map(x=>{
+    if(x.source==="training"){
+      const t=db.prepare("SELECT t.id,t.created,t.score,t.duration,u.name manager_name,t.user_id manager_id FROM trainings t JOIN users u ON u.id=t.user_id WHERE t.id=?").get(x.id) as Record<string,unknown>;
+      return {...t,source:"training",status:"done"};
+    }
+    const c=db.prepare(`${CALL_SELECT} WHERE c.id=?`).get(x.id) as CallRow;
+    const {transcript:_transcript,findings,...rest}=c;
+    return {...rest,source:"call",criteria:((safeParse(findings)??[]) as {code:string;verdict:string}[]).map(f=>({code:f.code,verdict:f.verdict}))};
+  });
+  return {items,total};
+}
 
 /* ---------- рейтинг менеджеров ---------- */
 export type Level = { key: string; name: string };
@@ -1693,7 +1736,9 @@ export function stats(user: User) {
   const currentAvg=currentScored.length?Math.round(currentScored.reduce((n,c)=>n+c.score,0)/currentScored.length):null;
   const previousAvg=previousScored.length?Math.round(previousScored.reduce((n,c)=>n+c.score,0)/previousScored.length):null;
   const currentPeriod={from:start,to:now(),calls:current.length,average:currentAvg,nextStepShare:current.length?Math.round(nextStep/current.length*100):null,delta:currentAvg!=null&&previousAvg!=null?currentAvg-previousAvg:null};
-  return { total, avg, managers, weeks, weakest, processing, callLimit, callsUsed: allCalls, noContact, attempts: total + noContact, money,currentPeriod };
+  const trainingCount=Number((db.prepare(`SELECT COUNT(*) n FROM trainings WHERE company_id=?${user.role==="mgr"?" AND user_id=?":""} AND created>=?`)
+    .get(...(user.role==="mgr"?[user.company_id,user.id,start]:[user.company_id,start])) as {n:number}).n);
+  return { total, avg, managers, weeks, weakest, processing, callLimit, callsUsed: allCalls, noContact, attempts: total + noContact, money,currentPeriod,trainingCount };
 }
 
 /** Управленческий аудит строится только на завершённых реальных разговорах с подтверждённым разбором. */

@@ -1642,6 +1642,22 @@ const server = http.createServer(async (req, res) => {
     }
 
     /* Звонки */
+    if(req.method==="GET" && url==="/api/conversations"){
+      const p=new URL(req.url||"","http://x").searchParams;
+      const num=(k:string)=>{const v=p.get(k);return v!=null&&v!==""&&Number.isFinite(Number(v))?Number(v):undefined;};
+      const type=p.get("type")||"";
+      if(!["","talk","no_contact","training"].includes(type))throw new HttpError(400,"Некорректный тип");
+      const filters:store.CallFilters={manager:user.role==="mgr"?undefined:num("manager"),status:p.get("status")||undefined,
+        minScore:num("minScore"),maxScore:num("maxScore"),minDuration:num("minDuration"),maxDuration:num("maxDuration"),
+        from:num("from"),to:num("to"),q:p.get("q")||undefined};
+      return send(res,200,store.conversationIndex(user,filters,type,num("offset")||0,num("limit")||50));
+    }
+    const trainingDetail=url.match(/^\/api\/trainings\/(\d+)$/);
+    if(req.method==="GET"&&trainingDetail){
+      const training=store.trainingDetail(user,Number(trainingDetail[1]));
+      if(!training)throw new HttpError(404,"Тренировка не найдена");
+      return send(res,200,training);
+    }
     if (req.method === "GET" && url === "/api/calls") {
       const p = new URL(req.url || "", "http://x").searchParams;
       const num = (k: string) => { const v = p.get(k); if (v == null || v === "") return undefined; const n = Number(v); return Number.isFinite(n) ? n : undefined; };

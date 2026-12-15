@@ -213,6 +213,22 @@ describe("общий минутный лимит пробного режима",
 });
 
 describe("управленческий аудит", () => {
+  it("объединяет звонки и тренировки с изоляцией компании и менеджера", async () => {
+    const owner=await s.registerCompany("История","Оля","history-owner@example.test","password123");
+    const mgr=await s.addUser(owner.company_id,"Иван","history-mgr@example.test","mgr","password123");
+    const other=await s.registerCompany("Другая","Оля","history-other@example.test","password123");
+    const id=s.createCall(owner.company_id,owner.id,mgr.id,"history.mp3");
+    s.finishCall(id,{duration:60,score:70,lossAt:null,rejected:0,model:"test",mock:false,transcript:{lines:[]},findings:[]});
+    s.saveTraining(mgr,{score:80,model:"test",transcript:{lines:[]},findings:[],durationSec:60});
+    const all=s.conversationIndex(owner,{},"",0,50);
+    expect(all.total).toBe(2);
+    expect(all.items.map(x=>x.source).sort()).toEqual(["call","training"]);
+    expect(s.conversationIndex(mgr,{},"training",0,50).total).toBe(1);
+    expect(s.conversationIndex(other,{},"",0,50).total).toBe(0);
+    const training=all.items.find(x=>x.source==="training")!;
+    expect(s.trainingDetail(other,Number((training as {id:number}).id))).toBeNull();
+    expect(s.stats(owner).trainingCount).toBe(1);
+  });
   it("фильтрует недозвоны, ошибки и демо; агрегирует реальные звонки и закрытие", async () => {
     const o = await s.registerCompany("Аудит", "Оля", "audit@a.ru", "password123");
     s.activatePlan(o.company_id,"team");
