@@ -33,6 +33,7 @@ describe("установка приложения Bitrix24", () => {
   it("проверяет install через app.info и связывает портал только одноразовым кодом", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
+      if (url.startsWith("https://oauth.bitrix24.tech/rest/app.info.json")) return new Response(JSON.stringify({ result: { client_id: "timecode-market-client", install: { installed: true, member_id: "member-test-1" } } }), { status: 200 });
       if (url.startsWith("https://b24-test.bitrix24.ru/rest/app.info.json")) return new Response(JSON.stringify({ result: { CODE: "timecode.app1", INSTALLED: true } }), { status: 200 });
       if (url.includes("voximplant.statistic.get.json")) return new Response(JSON.stringify({ result: [] }), { status: 200 });
       throw new Error("unexpected network call");
@@ -59,6 +60,6 @@ describe("установка приложения Bitrix24", () => {
     globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ result: { CODE: "other-app", INSTALLED: true } }), { status: 200 })) as typeof fetch;
     await expect(connectors.receiveBitrixInstallation({ access_token: "access", refresh_token: "refresh", member_id: "member-test-2",
       application_token: "application-token-test-12345", domain: "b24-test.bitrix24.ru", client_endpoint: "https://b24-test.bitrix24.ru/rest/" }))
-      .rejects.toThrow("Bitrix24 не подтвердил установку");
+      .rejects.toThrow("Bitrix24 не подтвердил принадлежность установки порталу");
   });
 });

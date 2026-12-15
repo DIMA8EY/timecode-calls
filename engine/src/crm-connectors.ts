@@ -106,7 +106,13 @@ export async function receiveBitrixInstallation(auth: Record<string, unknown>) {
   catch { throw new UserError("Bitrix24 не передал адрес REST API портала"); }
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.port || endpoint.pathname !== "/rest/" || endpoint.search || endpoint.hash || cleanBitrixPortal(endpoint.hostname) !== portalDomain) throw new UserError("Bitrix24 передал некорректный адрес портала");
   if (!clientId || !accessToken || !refreshToken || !memberId || memberId.length > 200 || applicationToken.length < 16 || applicationToken.length > 200) throw new UserError("Bitrix24 передал неполные данные установки");
-  // Verify against the claimed portal so the token is also bound to that host.
+  // Verify the token at the fixed authorization server before sending it to the portal.
+  const authInfoUrl = new URL("app.info.json", /\.bitrix24\.(?:ru|by|kz)$/i.test(portalDomain) ? "https://oauth.bitrix24.tech/rest/" : "https://oauth.bitrix.info/rest/");
+  authInfoUrl.searchParams.set("auth", accessToken);
+  const authResponse = await fetch(authInfoUrl, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(20000) });
+  const authInfo = await authResponse.json().catch(() => null) as { result?: { client_id?: string; install?: { installed?: boolean; member_id?: string } } } | null;
+  if (!authResponse.ok || authInfo?.result?.client_id !== clientId || authInfo.result.install?.installed !== true || authInfo.result.install.member_id !== memberId) throw new UserError("Bitrix24 не подтвердил принадлежность установки порталу");
+  // Verify the claimed portal is also the portal that issued the token.
   const appInfoUrl = new URL("app.info.json", endpoint);
   appInfoUrl.searchParams.set("auth", accessToken);
   const response = await fetch(appInfoUrl, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(20000) });
