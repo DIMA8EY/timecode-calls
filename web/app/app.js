@@ -1710,7 +1710,7 @@
     r.appendChild(after);
     paintClock();
     hint.textContent = "ответьте клиенту в течение минуты";
-    note.textContent = info.tts ? "Клиент говорит голосом Яндекса. Голосовой разговор записывается для прослушивания." : "Клиент говорит голосом браузера. Записывается микрофон, голос браузера может отсутствовать в записи.";
+    note.textContent = "";
 
     function scroll() { chat.scrollTop = chat.scrollHeight; }
     function clientSays(txt) { chat.appendChild(h("div", { class: "msg cli" }, [h("span", { class: "who" }, ["Клиент"]), txt])); hist.push({ role: "assistant", text: txt }); scroll(); }
@@ -1721,7 +1721,10 @@
       clearResponseWait();
       endCall(false);
       input.disabled = true; send.disabled = true; callBtn.disabled = true; hangBtn.disabled = true; hint.textContent = "проверяю разговор…";
+      var checking=h("div",{class:"card p training-check",role:"status","aria-live":"polite"},[h("span",{class:"spin"}),h("b",{},["Проводим проверку тренировки…"]),h("p",{class:"sub2"},["Оцениваем разговор по критериям. Разбор появится здесь автоматически."])]);
+      after.appendChild(checking); checking.scrollIntoView({behavior:"smooth",block:"nearest"});
       jpost("/api/trainer/grade", { history: hist }).then(function (a) {
+        checking.remove();
         if(recordingPromise) recordingPromise.then(function(blob){
           if(!blob || !a.trainingId) return;
           return api("/api/trainings/"+a.trainingId+"/audio",{method:"POST",body:blob});
@@ -1739,7 +1742,10 @@
           findingsList(a.findings),
           h("div", { style: "padding:14px 17px" }, [h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("train"); } }, ["Пройти заново"]), " ", h("button", { class: "btn ghost sm", type: "button", onclick: function () { trainCfg = null; go("train"); } }, ["Другой клиент"])])
         ]));
-      }).catch(function (e) { hint.textContent = "ошибка проверки: " + e.message; });
+      }).catch(function (e) {
+        hint.textContent = "ошибка проверки";
+        checking.replaceChildren(h("b",{class:"err"},["Не удалось получить разбор"]),h("p",{class:"sub2"},[e.message]),h("button",{class:"btn",type:"button",onclick:function(){done=false;checking.remove();finish();}},["Повторить проверку"]));
+      });
     }
     // Озвучка кэшируется: короткие вставки для перебивания готовятся заранее, чтобы клиент встревал без задержки.
     var ttsCache = {};
@@ -1869,7 +1875,7 @@
           if (c.voiced > 0) c.chunks.push(new Float32Array(d));
           if (c.voiced > 0.4 && now - c.lastVoice > 1000) { c.listening = false; recognise(); }
           else if (c.voiced > MAX_TALK) { c.listening = false; recognise(); }
-          else if (c.voiced > c.cutAt && !c.interjected) cutIn();
+          // Give the manager the full turn. Automatic cut-ins on a fixed timer interrupted natural pauses.
         };
         ctx.createMediaStreamSource(stream).connect(proc); proc.connect(ctx.destination);
         function listen() { if (call !== c || c.listening) return; c.chunks = []; c.voiced = 0; c.interjected = ""; c.cutAt = cState.patience <= 3 ? 3 + Math.random() * 2 : cState.patience >= 7 ? 8 + Math.random() * 4 : 5 + Math.random() * 3; c.lastVoice = Date.now(); c.listening = true; waitForResponse(); hint.textContent = "🎤 говорите… · ответьте в течение минуты"; }

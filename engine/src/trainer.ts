@@ -105,6 +105,12 @@ ${objection ? `В этой реплике ОБЯЗАТЕЛЬНО выскажи 
 
 export type Step = { reply: string; state: ClientState; ended: boolean; events: string[] };
 
+export function cleanClientReply(raw: string): string {
+  // Models occasionally continue the dialogue with role labels. Keep only the first client turn.
+  const text = raw.trim().replace(/^(?:ассистент|assistant|клиент)\s*[:：]\s*/iu, "");
+  return text.split(/\s+(?:пользователь|user|менеджер|ассистент|assistant|клиент)\s*[:：]/iu)[0]!.trim();
+}
+
 export async function stepClient(history: Msg[], client: ClientDef, product: string, objections: string[] /* готовые фразы возражений */, stateIn: unknown, talkSec: number, interjected = ""): Promise<Step> {
   const p = personaById(client.character);
   const s = cleanState(stateIn, client);
@@ -134,7 +140,9 @@ export async function stepClient(history: Msg[], client: ClientDef, product: str
   let system = clientSystem(client, p, s, product, objection);
   if (interjected) system += `
 Только что ты перебил менеджера фразой «${interjected}», пока он ещё говорил. Не повторяй её. Отреагируй на то, что он успел сказать, коротко.`;
-  return { reply: await complete(system, msgs, 0.9), state: s, ended: false, events };
+  const reply = cleanClientReply(await complete(system, msgs, 0.7));
+  if (!reply) throw new Error("Клиент не ответил. Повторите реплику.");
+  return { reply, state: s, ended: false, events };
 }
 
 /** Тренировка оценивается той же картой и той же защитой от выдумок, что и реальный звонок. */
