@@ -1090,6 +1090,9 @@
     var periodBar = h("div", { class: "card calls-period" }), bar = h("div", { class: "toolbar calls-filters" }), summaryBox=h("div",{class:"calls-summary"}), box = h("div", {class:"calls-results"}, [loading()]);
     r.appendChild(periodBar); r.appendChild(bar); r.appendChild(summaryBox); r.appendChild(box);
     var all = [], summaryData = null, loadVersion=0;
+    var resultCache=new Map(), pending=new Map(), prefetched=false;
+    var updating=h("div",{class:"calls-updating",role:"status",hidden:"hidden"},["Обновляем данные…"]);
+    r.insertBefore(updating,summaryBox);
     function resOf(c) { return c.status !== "done" ? c.status : c.kind === "no_contact" ? "no_contact" : "done"; }
     function buildPeriodBar() {
       periodBar.innerHTML = "";
@@ -1197,39 +1200,66 @@
         h("button", { class: "btn ghost sm", type: "button", disabled: callF.offset + callF.limit >= callF.total, onclick: function () { callF.offset += callF.limit; load(); } }, ["Дальше"])
       ]));
     }
-    function load() {
-      var version=++loadVersion;
-      var params = new URLSearchParams(); params.set("offset", callF.offset); params.set("limit", callF.limit);
-      if (callF.mgr) params.set("manager", callF.mgr);
-      if(["talk","no_contact","training"].includes(callF.res)){params.set("type",callF.res);if(callF.res!=="training")params.set("kind",callF.res);} else if(callF.res)params.set("status",callF.res);
-      if (callF.q.trim()) params.set("q", callF.q.trim());
-      ["minScore", "maxScore", "minDuration", "maxDuration"].forEach(function (k) { if (callF[k] !== "") params.set(k, callF[k]); });
-      if(callF.period!=="all"){
-        var nowDate=new Date(),start=new Date(nowDate); start.setHours(0,0,0,0);
-        var mondayOffset=(start.getDay()+6)%7; start.setDate(start.getDate()-mondayOffset);
-        var fromMs,toMs;
-        if(callF.period==="thisWeek"){fromMs=start.getTime();toMs=Date.now()+1;}
-        else if(callF.period==="lastWeek"){toMs=start.getTime();fromMs=toMs-7*86400000;}
-        else if(callF.period==="month"){fromMs=Date.now()-30*86400000;toMs=Date.now()+1;}
-        else if(callF.fromDate){fromMs=new Date(callF.fromDate+"T00:00:00").getTime();toMs=callF.toDate?new Date(callF.toDate+"T23:59:59").getTime()+1:Date.now()+1;}
-        if(fromMs!=null)params.set("from",fromMs);if(toMs!=null)params.set("to",toMs);
+    function queryFor(period) {
+      var params=new URLSearchParams();params.set("offset",callF.offset);params.set("limit",callF.limit);
+      if(callF.mgr)params.set("manager",callF.mgr);
+      if(["talk","no_contact","training"].includes(callF.res)){
+        params.set("type",callF.res);if(callF.res!=="training")params.set("kind",callF.res);
+      }else if(callF.res)params.set("status",callF.res);
+      if(callF.q.trim())params.set("q",callF.q.trim());
+      ["minScore","maxScore","minDuration","maxDuration"].forEach(function(k){if(callF[k]!=="")params.set(k,callF[k]);});
+      var today=new Date(),start=new Date(today);start.setHours(0,0,0,0);
+      start.setDate(start.getDate()-(start.getDay()+6)%7);
+      var from,to;
+      if(period==="thisWeek"){from=start.getTime();}
+      else if(period==="lastWeek"){to=start.getTime();from=to-7*86400000;}
+      else if(period==="month"){from=new Date(today.getFullYear(),today.getMonth(),today.getDate()-30).getTime();}
+      else if(period==="custom" && callF.fromDate){
+        from=new Date(callF.fromDate+"T00:00:00").getTime();
+        if(callF.toDate){var end=new Date(callF.toDate+"T00:00:00");end.setDate(end.getDate()+1);to=end.getTime();}
       }
-      Promise.all([api("/api/conversations?" + params.toString()),api("/api/calls/summary?"+params.toString())]).then(function (data) { var d=data[0];
-        if (state.screen !== "calls" || version!==loadVersion || !box.isConnected) return;
-        var signature=JSON.stringify([d,data[1],callF.res]);
-        if(box._resultSignature===signature){
-          if(d.items.some(function(c){return c.status==="processing";}))pollTimer=setTimeout(load,3000);
-          return;
+      if(from!=null)params.set("from",from);
+      if(to!=null)params.set("to",to);
+      return params.toString();
+    }
+    function fetchResult(key) {
+      if(pending.has(key))return pending.get(key);
+      var promise=Promise.all([api("/api/conversations?"+key),api("/api/calls/summary?"+key)])
+        .then(function(data){
+          resultCache.set(key,data);
+          if(resultCache.size>20)resultCache.delete(resultCache.keys().next().value);
+          return data;
+        }).finally(function(){pending.delete(key);});
+      pending.set(key,promise);return promise;
+    }
+    function applyResult(data) {
+      var signature=JSON.stringify([data[0],data[1],callF.res]);
+      if(box._resultSignature===signature)return;
+      box._resultSignature=signature;summaryData=data[1];updateSummary();
+      all=data[0].items;callF.total=data[0].total;render();
+    }
+    function load() {
+      var version=++loadVersion,key=queryFor(callF.period);
+      var cached=resultCache.get(key);
+      if(cached){applyResult(cached);updating.hidden=true;}
+      else if(summaryData){updating.hidden=false;}
+      fetchResult(key).then(function(data){
+        if(state.screen!=="calls"||version!==loadVersion||!box.isConnected)return;
+        applyResult(data);updating.hidden=true;
+        if(!prefetched){
+          prefetched=true;
+          ["thisWeek","lastWeek","month"].forEach(function(period){
+            var other=queryFor(period);
+            if(other!==key)fetchResult(other).catch(function(){});
+          });
         }
-        box._resultSignature=signature;
-        summaryData=data[1];
-        updateSummary();
-        all = d.items; callF.total = d.total;
-        if (!periodBar.childNodes.length) buildPeriodBar();
-        if (!bar.childNodes.length) buildBar();
-        render();
-        if (all.some(function (c) { return c.status === "processing"; })) pollTimer = setTimeout(load, 3000);
-      }).catch(function (e) { if(version===loadVersion && box.isConnected){if(!summaryData)fail(box,e);else {var old=box.querySelector(".calls-load-error");if(!old)box.prepend(h("p",{class:"err calls-load-error",role:"status"},["Не удалось обновить звонки: "+e.message]));}} });
+        if(all.some(function(c){return c.status==="processing";}))pollTimer=setTimeout(load,3000);
+      }).catch(function(e){
+        if(version!==loadVersion||!box.isConnected)return;
+        updating.hidden=true;
+        if(!summaryData)fail(box,e);
+        else box.prepend(h("p",{class:"err calls-load-error",role:"status"},["Не удалось обновить звонки: "+e.message]));
+      });
     }
     function buildBar() {
       var q = h("input", { class: "inp", placeholder: "Поиск по записи или менеджеру…", "aria-label": "Поиск", value: callF.q });

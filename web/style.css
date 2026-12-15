@@ -974,3 +974,6 @@ textarea.inp { resize: vertical; font: inherit; }
 
 .calls-summary:empty { display:none; }
 .calls-summary { margin-bottom:6px; }
+
+.calls-updating { color:var(--ink3); font-size:12px; }
+.calls-updating[hidden] { display:none; }
