@@ -1558,53 +1558,58 @@
     var client = trainCfg.client;
     var fill = h("div", { class: "fill" });
     var status = h("p", { class: "sub2", style: "margin-top:10px" }, ["Разрешите доступ к микрофону, чтобы проверить звук."]);
-    var startBtn = h("button", { class: "btn", type: "button", disabled: true }, ["Начать разговор"]);
-    var skipBtn = h("button", { class: "btn ghost sm", type: "button" }, ["Всё равно позвонить"]);
+    var retryBtn = h("button", { class: "btn", type: "button", hidden:true }, ["Повторить проверку"]);
     var backBtn = h("button", { class: "btn ghost sm", type: "button" }, ["Назад"]);
-    var stream = null, ctx = null, raf = null;
+    var stream = null, ctx = null, raf = null, active = true;
     function stopMeter() {
+      active = false;
       if (raf) cancelAnimationFrame(raf); raf = null;
       if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
       if (ctx) { try { ctx.close(); } catch (e) {} ctx = null; }
     }
     function proceed() { stopMeter(); trainCfg.micOk = true; go("train"); }
-    startBtn.addEventListener("click", proceed);
-    skipBtn.addEventListener("click", proceed);
     backBtn.addEventListener("click", function () { stopMeter(); trainCfg = null; go("train"); });
     leaveHook = stopMeter;
     r.appendChild(h("div", { class: "card p" }, [
       h("div", { class: "pcard" }, [avatar(client, true), h("div", {}, [h("b", { style: "font-size:15px" }, ["Проверим микрофон"]), h("div", { class: "sub2" }, ["Прежде чем позвонить " + client.name + ", скажите пару слов — убедимся, что вас хорошо слышно."])])]),
       h("div", { style: "margin-top:18px;max-width:420px" }, [h("div", { class: "miclevel" }, [fill])]),
       status,
-      h("div", { style: "margin-top:16px;display:flex;gap:8px;flex-wrap:wrap" }, [startBtn, skipBtn, backBtn])
+      h("div", { style: "margin-top:16px;display:flex;gap:8px;flex-wrap:wrap" }, [retryBtn, backBtn])
     ]));
     function micFailed(msg) {
       status.textContent = msg;
-      startBtn.disabled = true; startBtn.hidden = true;
-      skipBtn.className = "btn";
+      retryBtn.hidden = false;
     }
-    if (!navigator.mediaDevices) { micFailed("Микрофон доступен только на https или localhost. Можно позвонить без проверки звука."); return; }
+    retryBtn.addEventListener("click",function(){stopMeter();go("train");});
+    if (!navigator.mediaDevices) { micFailed("Микрофон доступен только на HTTPS или localhost."); retryBtn.hidden=true; return; }
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (s) {
+      if(!active){s.getTracks().forEach(function(t){t.stop();});return;}
       stream = s;
       ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if(ctx.state==="suspended") ctx.resume().catch(function(){});
       var src = ctx.createMediaStreamSource(stream);
       var analyser = ctx.createAnalyser(); analyser.fftSize = 512;
       src.connect(analyser);
       var data = new Float32Array(analyser.fftSize);
-      status.textContent = "Микрофон подключён. Скажите что-нибудь — полоска должна двигаться.";
-      startBtn.disabled = false;
+      status.textContent = "Скажите пару слов. Разговор начнётся автоматически, когда мы услышим речь.";
+      var noise=0.003, speechMs=0, last=performance.now(), started=false;
       function tick() {
+        if(!active || started)return;
+        var now=performance.now(), dt=Math.min(100,now-last); last=now;
         analyser.getFloatTimeDomainData(data);
         var sum = 0; for (var i = 0; i < data.length; i++) sum += data[i] * data[i];
         var rms = Math.sqrt(sum / data.length);
         var pct = Math.min(100, Math.round(rms * 400));
         fill.style.width = pct + "%";
-        fill.style.background = pct > 60 ? "var(--warn)" : "var(--good)";
+        fill.style.background = "var(--good)";
+        if(rms>Math.max(0.012,noise*2.8) && rms<0.7) speechMs+=dt;
+        else {speechMs=Math.max(0,speechMs-dt*0.65); if(rms<0.012)noise=noise*0.98+rms*0.02;}
+        if(speechMs>=650){started=true;status.textContent="Речь слышно. Начинаем разговор…";proceed();return;}
         raf = requestAnimationFrame(tick);
       }
       tick();
     }).catch(function () {
-      micFailed("Нет доступа к микрофону: разрешите его в браузере, либо позвоните без проверки звука.");
+      if(active){stopMeter();micFailed("Не удалось подключить микрофон. Проверьте разрешение в браузере и повторите проверку.");}
     });
   }
   function scrTrainCall(r) {
