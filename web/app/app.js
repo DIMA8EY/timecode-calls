@@ -1387,17 +1387,18 @@
     var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]); r.appendChild(box);
     api("/api/calls/" + state.call).then(function (d) {
       var c = d.call; if (c.status === "done") track("first_report"); box.innerHTML = "";
+      var callManagerName = (c.manager_id ? c.manager_name : "") || (c.crm_source ? c.crm_employee_name : "") || "";
       box.appendChild(h("div", { style: "display:flex;gap:9px;align-items:center;flex-wrap:wrap" }, [
         h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("calls"); } }, ["← К списку"]),
         h("b", { style: "font-size:16px" }, ["Звонок от " + when(c.created)]),
-        h("span", { class: "tag mute" }, [c.manager_name || "менеджер не указан"]),
+        h("span", { class: "tag mute" }, [callManagerName || "менеджер не указан"]),
         c.mock ? h("span", { class: "tag warn" }, ["расшифровка тестовая (mock)"]) : null,
         me.role !== "mgr" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-left:auto", onclick: function () {
           if (!confirm("Удалить звонок и его расшифровку безвозвратно?")) return;
           api("/api/calls/" + c.id, { method: "DELETE" }).then(function () { go("calls"); }).catch(function (e) { alert(e.message); });
         } }, ["Удалить"]) : null
       ]));
-      if (me.role !== "mgr" && !c.crm_linked) {
+      if (me.role !== "mgr" && !c.crm_source) {
         var managerBox = h("div", { class: "card p" }, [h("span", { class: "sub2" }, ["Загружаю сотрудников…"])]);
         box.appendChild(managerBox);
         api("/api/users").then(function (d) {
@@ -1455,7 +1456,7 @@
         h("b", {}, ["Запись звонка"]),
         h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Аудиофайл сейчас недоступен. Расшифровка и оценка сохранены. Если исходный файл остался у вас, обратитесь в поддержку."])
       ]));
-      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Проверка по оценочной карте"])]), findingsList(c.findings, c.manager_id ? c.manager_name : "")]));
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Проверка по оценочной карте"])]), findingsList(c.findings, callManagerName)]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), c.loss_at != null ? h("span", { class: "hint" }, ["Таймкод отмечает фрагмент разговора с сигналом риска потери сделки."]) : null]), transcriptBox(c.transcript, c.loss_at)]));
     }).catch(function (e) { fail(box, e); });
   }

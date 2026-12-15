@@ -1169,7 +1169,10 @@ export function getCall(user: User, id: number) {
   const crmLinked=!!(row.crm_source && row.crm_manager_id && row.manager_id && db.prepare(
     "SELECT 1 FROM crm_manager_links WHERE company_id=? AND crm_source=? AND crm_manager_id=? AND manager_id=?"
   ).get(user.company_id,row.crm_source,row.crm_manager_id,row.manager_id));
-  return { ...row, crm_linked:crmLinked, audio: available ? row.audio : null, audio_missing: !!row.audio && !available, transcript: safeParse(row.transcript), findings: safeParse(row.findings) };
+  const crmEmployee=row.crm_source && row.crm_manager_id ? db.prepare(
+    "SELECT display_name FROM crm_employees WHERE company_id=? AND source=? AND employee_id=?"
+  ).get(user.company_id,row.crm_source,row.crm_manager_id) as {display_name:string}|undefined : undefined;
+  return { ...row, crm_employee_name:crmEmployee?.display_name || null, crm_linked:crmLinked, audio: available ? row.audio : null, audio_missing: !!row.audio && !available, transcript: safeParse(row.transcript), findings: safeParse(row.findings) };
 }
 /** Привязка уже загруженного звонка к менеджеру без повторного распознавания. */
 export function assignCallManager(actor: User, callId: number, managerId: number | null) {
