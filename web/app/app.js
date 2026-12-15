@@ -2156,8 +2156,8 @@
     var bar = h("div", { class: "toolbar" });
     var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
     r.appendChild(bar); r.appendChild(box);
-    bar.appendChild(h("div", { class: "chipbar" }, [7, 30, 90].map(function (d) {
-      return h("button", { type: "button", "aria-pressed": String(d === anDays), onclick: function () { anDays = d; go("analytics"); } }, [d + " дней"]);
+    bar.appendChild(h("div", { class: "chipbar" }, [7, 30, 90, 0].map(function (d) {
+      return h("button", { type: "button", "aria-pressed": String(d === anDays), onclick: function () { anDays = d; go("analytics"); } }, [d ? d + " дней" : "Всё время"]);
     })));
     api("/api/analytics?days=" + anDays + (anMgr ? "&manager=" + anMgr : "")).then(function (a) {
       if (me.role !== "mgr") {
@@ -2167,17 +2167,20 @@
       }
       box.innerHTML = "";
       if (!a.calls) { box.appendChild(h("div", { class: "empty" }, ["За этот период нет разобранных звонков. Загрузите записи на экране «Загрузить»."])); return; }
-      box.appendChild(h("div", { class: "kpis" }, [
-        kpi("Средний балл", String(a.avg), a.level.name), kpi("Разобрано звонков", String(a.calls), "за " + a.days + " дней"),
-        kpi("Средняя длительность", a.avgDuration != null ? mmss(a.avgDuration) : "—", "оптимально 4–6 мин")
-      ]));
+      var stats=h("div",{class:"kpis analytics-kpis"},[
+        dashboardValue("Средний балл",a.avg, function(n){return n+" из 100";},a.level.name),
+        dashboardValue("Разобрано звонков",a.calls,String,a.days?"за "+a.days+" дней":"за всё время"),
+        a.avgDuration!=null?dashboardValue("Средняя длительность",a.avgDuration,mmss,"оптимально 4–6 мин"):kpi("Средняя длительность","—","")
+      ]);
+      box.appendChild(stats);
+      animateDashboardValues(stats);
       box.appendChild(h("div", { class: "agrid" }, [
         h("div", { class: "card p" }, [h("b", {}, ["Разбор звонка по этапам"]), h("div", { class: "radarbox" }, [radarChart(a.radar)])]),
         h("div", { class: "card p" }, [h("b", {}, ["Воронка внутри звонка"]), h("p", { class: "sub2", style: "margin:4px 0 12px" }, ["Доля звонков, где менеджер дошёл до этапа и сделал на нём хотя бы что-то из нужного."]),
           h("div", {}, a.funnel.map(function (f) { return barRow(f.block, f.pct, f.pct + "% · " + f.calls + " зв.", f.pct >= 70 ? "good" : f.pct >= 40 ? "warn" : "bad"); }))])
       ]));
+      box.appendChild(weeksChart(a.trend));
       box.appendChild(h("div", { class: "agrid" }, [
-        h("div", { class: "card p" }, [h("b", {}, ["Динамика среднего балла"]), h("div", { style: "margin-top:8px" }, [trendChart(a.trend)])]),
         h("div", { class: "card p" }, [h("b", {}, ["Длительность звонков"]), h("div", { style: "margin-top:12px" }, a.hist.map(function (x) { return barRow(x.label, x.pct, x.pct + "%", x.label === "4–6 мин" ? "good" : ""); }))])
       ]));
       box.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Что западает чаще всего"]), h("p", { class: "sub2", style: "margin:4px 0 12px" }, ["Пункты карты, которые менеджеры чаще всего не выполняют."]),

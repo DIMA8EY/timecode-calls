@@ -1317,7 +1317,7 @@ const server = http.createServer(async (req, res) => {
       const sp = new URL(req.url ?? "", "http://x").searchParams;
       const d = Number(sp.get("days")), mid = Number(sp.get("manager")) || null;
       if (mid && user.role !== "mgr" && !store.managerBelongs(user.company_id, mid)) throw new HttpError(400, "Менеджер не найден");
-      return send(res, 200, store.analytics(user, [7, 30, 90].includes(d) ? d : 30, mid));
+      return send(res, 200, store.analytics(user, [0, 7, 30, 90].includes(d) && sp.has("days") ? d : 30, mid));
     }
     if (req.method === "GET" && url === "/api/ranking") {
       const d = Number(new URL(req.url ?? "", "http://x").searchParams.get("days"));

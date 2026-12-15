@@ -1974,7 +1974,7 @@ export function updateProblem(user: User, id: number, input: {status?:string;rop
 const VERDICT_WEIGHT: Record<string, number> = { ok: 1, warn: 0.5, bad: 0 };
 
 export function analytics(user: User, days: number, managerId: number | null) {
-  const span = days * 24 * 3600 * 1000, since = now() - span;
+  const span = days * 24 * 3600 * 1000, since = days === 0 ? 0 : now() - span;
   const scoped = user.role === "mgr" ? user.id : managerId;
   const rows = db.prepare(
     `SELECT id, manager_id, created, score, duration, findings FROM calls
@@ -2017,10 +2017,12 @@ export function analytics(user: User, days: number, managerId: number | null) {
   for (const h of hist) h.pct = dn ? Math.round((h.calls / dn) * 100) : 0;
 
   // Динамика: средний балл по неделям внутри периода (не больше 13 точек).
-  const weekMs = 7 * 24 * 3600 * 1000, buckets = Math.min(13, Math.max(1, Math.ceil(days / 7)));
+  const weekMs = 7 * 24 * 3600 * 1000, end = now();
+  const interval = days === 0 && rows.length ? Math.max(weekMs, Math.ceil((end - rows[0]!.created) / (52 * weekMs)) * weekMs) : weekMs;
+  const buckets = days === 0 ? Math.max(1, Math.ceil((end - (rows[0]?.created ?? end)) / interval)) : Math.min(13, Math.max(1, Math.ceil(days / 7)));
   const trend: { from: number; calls: number; score: number | null }[] = [];
   for (let i = buckets - 1; i >= 0; i--) {
-    const from = now() - (i + 1) * weekMs, to = now() - i * weekMs;
+    const from = end - (i + 1) * interval, to = end - i * interval;
     const inW = rows.filter((c) => c.created >= from && c.created < to);
     trend.push({ from, calls: inW.length, score: inW.length ? Math.round(inW.reduce((s, c) => s + c.score, 0) / inW.length) : null });
   }
