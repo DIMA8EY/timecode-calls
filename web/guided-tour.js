@@ -61,7 +61,7 @@
       var element = target();
       if (!element || !element.isConnected) { spot.hidden = true; bubble.style.left = "max(12px, calc((100vw - 380px)/2))"; bubble.style.top = "max(12px, calc((100vh - 260px)/2))"; return; }
       spot.hidden = false;
-      var rect = element.getBoundingClientRect(), pad = 5, gap = 14;
+      var rect = element.getBoundingClientRect(), pad = 2, gap = 14;
       spot.style.left = Math.max(0, rect.left - pad) + "px";
       spot.style.top = Math.max(0, rect.top - pad) + "px";
       spot.style.width = rect.width + pad * 2 + "px";

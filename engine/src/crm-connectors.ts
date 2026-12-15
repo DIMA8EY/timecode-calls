@@ -90,6 +90,7 @@ export function createBitrixPairCode(user: User) {
   const code = crypto.randomBytes(5).toString("hex").toUpperCase();
   const stamp = now();
   store.db.prepare("DELETE FROM bitrix_pair_codes WHERE expires<=?").run(stamp);
+  store.db.prepare("DELETE FROM bitrix_pair_codes WHERE company_id=?").run(user.company_id);
   store.db.prepare("INSERT INTO bitrix_pair_codes(code_hash,company_id,user_id,created,expires) VALUES(?,?,?,?,?)")
     .run(bitrixPairHash(code), user.company_id, user.id, stamp, stamp + 15 * 60 * 1000);
   return { code, expiresAt: stamp + 15 * 60 * 1000 };
@@ -197,24 +198,13 @@ export async function bitrixApplicationUrl(companyId: number): Promise<string | 
   if (!saved) return null;
   const current = parseBitrixConfig(saved.config);
   if (current.kind !== "oauth") return null;
+  const applicationCode = String(process.env.BITRIX24_APP_CODE || "timecode.app1").trim();
+  if (!applicationCode || applicationCode.length > 128 || !/^[a-z0-9_.-]+$/i.test(applicationCode)) return null;
   try {
-    let config = await activeBitrixConfig(companyId);
-    if (config.kind !== "oauth") return null;
-    let applicationId = config.applicationId;
-    if (!Number.isSafeInteger(applicationId) || !applicationId || applicationId < 1) {
-      const response = await bitrixRequest(config.clientEndpoint, "app.info", { auth: config.accessToken });
-      const info = response.result as { ID?: unknown; CODE?: unknown; INSTALLED?: unknown } | undefined;
-      const expectedCode = String(process.env.BITRIX24_APP_CODE || "timecode.app1").trim();
-      const id = Number(info?.ID);
-      if (info?.CODE !== expectedCode || info.INSTALLED !== true || !Number.isSafeInteger(id) || id < 1) return null;
-      applicationId = id;
-      config = { ...config, applicationId };
-      saveBitrixOAuth(companyId, config);
-    }
-    return new URL("/marketplace/app/" + applicationId + "/", "https://" + config.portalDomain).toString();
-  } catch {
-    return null;
-  }
+    const portalDomain = cleanBitrixPortal(current.portalDomain);
+    // /marketplace/app/{id}/ is a catalog card. Launch a marketplace app by its code.
+    return new URL("/marketplace/view/" + encodeURIComponent(applicationCode) + "/", "https://" + portalDomain).toString();
+  } catch { return null; }
 }
 export function createBitrixOAuthAuthorization(user: User, portalInput: string, baseUrl: string) {
   if (user.role === "mgr") throw new UserError("Подключение настраивает владелец или РОП");

@@ -23,6 +23,8 @@ Calls are deduplicated by company, CRM source and Bitrix24 call ID. The first sy
 
 The downloader accepts only HTTPS recording links on the connected portal hostname, sends the headers recommended in the Bitrix24 file-download documentation, and does not follow redirects to other hosts. This intentionally rejects unexpected download destinations.
 
+Open the marketplace app directly with `/marketplace/view/{app_code}/`. `/marketplace/app/{numeric_id}/` is a catalog-card route and must not be built from the numeric ID returned by `app.info`.
+
 ## amoCRM
 
 The generic Timecode upload API already supports amoCRM identifiers and duplicate protection. Create an API key in **Integrations → API keys** and configure the telephony integration or automation that owns the audio recording to POST the audio file to `/api/v1/calls` with:
