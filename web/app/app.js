@@ -1072,7 +1072,7 @@
       var names = block.items.map(function (x) { return ruTitle(x.code) + ": " + (x.verdict === "ok" ? "выполнено" : x.verdict === "warn" ? "частично" : "не выполнено"); }).join("; ");
       var complete = ok + warn === block.items.length && !bad;
       var failed = bad === block.items.length;
-      return h("span", { class: "criterion " + (complete ? "ok" : failed ? "bad" : "warn"), title: names }, [STAGE_LABELS[block.key] || block.key, " ", ok + warn, "/", block.items.length]);
+      return h("span", { class: "criterion " + (complete ? "ok" : failed ? "bad" : "warn"), title: names }, [STAGE_LABELS[block.key] || (block.key === "Решение" ? "Презентация" : block.key), " ", ok + warn, "/", block.items.length]);
     });
   }
   function callOutcome(c) {
