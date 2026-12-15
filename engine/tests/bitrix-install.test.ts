@@ -62,4 +62,16 @@ describe("установка приложения Bitrix24", () => {
       application_token: "application-token-test-12345", domain: "b24-test.bitrix24.ru", client_endpoint: "https://b24-test.bitrix24.ru/rest/" }))
       .rejects.toThrow("Bitrix24 не подтвердил принадлежность установки порталу");
   });
+
+  it("не передаёт токен заявленному порталу при несовпадении member_id", async () => {
+    const fetchMock = vi.fn(async (_input: string | URL | Request) => new Response(JSON.stringify({ result: {
+      client_id: "timecode-market-client", install: { installed: true, member_id: "another-member" }
+    } }), { status: 200 }));
+    globalThis.fetch = fetchMock as typeof fetch;
+    await expect(connectors.receiveBitrixInstallation({ access_token: "access", refresh_token: "refresh", member_id: "member-test-3",
+      application_token: "application-token-test-12345", domain: "b24-test.bitrix24.ru", client_endpoint: "https://b24-test.bitrix24.ru/rest/" }))
+      .rejects.toThrow("Bitrix24 не подтвердил принадлежность установки порталу");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("b24-test.bitrix24.ru");
+  });
 });
