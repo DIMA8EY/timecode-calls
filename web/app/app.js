@@ -1322,28 +1322,22 @@
   function highRiskCriterionCodes() {
     return new Set((RUBRIC || []).slice().sort(function (a,b) { return Number(b.weight||0)-Number(a.weight||0) || String(a.code).localeCompare(String(b.code)); }).slice(0,2).map(function (c) { return c.code; }));
   }
-  function riskTitle(code) {
-    var labels = { D1:"не отработал возражение хотя бы вопросом", E1:"не назначил следующий шаг с датой" };
-    return labels[code] || ruTitle(code);
-  }
   function callRiskSignals(c,trainingDetail) {
     var codes=highRiskCriterionCodes(), failed=(c.criteria||[]).filter(function(f){return codes.has(f.code)&&f.verdict==="bad"&&!f.demoted;}), out=[];
     var missingStep=(c.criteria||[]).some(function(f){return f.code==="E1" && f.verdict==="bad" && !f.demoted;});
     if(c.loss_at!=null || (trainingDetail && missingStep)) out.push(h("span",{class:"tag warn mono",title:"Не подтверждены дата и время следующего контакта."},[trainingDetail?"Нет следующего шага":"Нет следующего шага · "+mmss(c.loss_at)]));
-    if(failed.length) out.push(h("span",{class:"tag bad",title:"Провален один из двух самых весомых критериев. Это сигнал риска, а не факт потери сделки."},["Высокий риск: "+failed.map(function(f){return riskTitle(f.code);}).join(", ")]));
+    if(failed.length) out.push(h("span",{class:"tag bad"},["Проблемы в критериях: "+failed.map(function(f){return ruTitle(f.code);}).join(", ")]));
     return out.length?out:["—"];
   }
   function findingsList(findings, managerName) {
-    var highRiskCodes=highRiskCriterionCodes();
     return h("div", { class: "rub" }, findings.map(function (f) {
       var better = managerName !== undefined && f.code === "A1" && (f.verdict === "bad" || f.verdict === "warn")
         ? introExample(managerName)
         : f.better;
-      var highRisk=highRiskCodes.has(f.code)&&f.verdict==="bad"&&!f.demoted;
       return h("div", { class: "find" }, [
         h("span", { class: "st " + VD[f.verdict][0] }, [VD[f.verdict][1]]),
         h("div", {}, [
-          h("b", {}, [f.code + " · " + ruTitle(f.code), highRisk?h("span",{class:"tag bad",style:"margin-left:8px",title:"Один из двух самых весомых критериев провален; это сигнал риска, а не подтверждение потерянной сделки."},["Высокий риск"]):null]),
+          h("b", {}, [f.code + " · " + ruTitle(f.code)]),
           f.quote ? h("div", { class: "sub2", style: "font-style:italic" }, ["«" + f.quote + "»" + (f.at != null ? " · " + mmss(f.at) : "")]) : null,
           h("div", { class: "sub2" }, [f.demoted ? f.demoted : f.why]),
           better ? h("div", { class: "better" }, [h("span", { class: "bl" }, ["Как надо было"]), "«" + better + "»"]) : null
@@ -1370,13 +1364,12 @@
   function talkCard(t, byChars) {
     var mg = talkShare(t, byChars);
     if (mg == null) return null;
-    var tone = mg <= 50 ? "good" : mg <= 65 ? "warn" : "bad";
+    var tone = "mute";
     return h("div", { class: "card p" }, [
       h("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap" }, [
         h("b", {}, ["Доля речи"]), h("span", { class: "tag " + tone + " mono" }, ["менеджер " + mg + "% · клиент " + (100 - mg) + "%"])
       ]),
-      h("div", { class: "tbar" }, [h("span", { class: "tm", style: "width:" + mg + "%" }), h("span", { class: "tc" })]),
-      h("p", { class: "sub2", style: "margin:8px 0 0" }, [mg <= 50 ? "Хороший баланс: клиент говорит не меньше половины." : "Менеджер говорит слишком много. Цель: клиент не меньше половины времени, больше вопросов и пауз."])
+      h("div", { class: "tbar" }, [h("span", { class: "tm", style: "width:" + mg + "%" }), h("span", { class: "tc" })])
     ]);
   }
   function transcriptBox(t, lossAt) {
@@ -1398,14 +1391,13 @@
         h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("calls"); } }, ["← К списку"]),
         h("b", { style: "font-size:16px" }, ["Звонок от " + when(c.created)]),
         h("span", { class: "tag mute" }, [c.manager_name || "менеджер не указан"]),
-        h("span", { class: "tag mute mono" }, [when(c.created)]),
         c.mock ? h("span", { class: "tag warn" }, ["расшифровка тестовая (mock)"]) : null,
         me.role !== "mgr" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-left:auto", onclick: function () {
           if (!confirm("Удалить звонок и его расшифровку безвозвратно?")) return;
           api("/api/calls/" + c.id, { method: "DELETE" }).then(function () { go("calls"); }).catch(function (e) { alert(e.message); });
         } }, ["Удалить"]) : null
       ]));
-      if (me.role !== "mgr") {
+      if (me.role !== "mgr" && !c.crm_linked) {
         var managerBox = h("div", { class: "card p" }, [h("span", { class: "sub2" }, ["Загружаю сотрудников…"])]);
         box.appendChild(managerBox);
         api("/api/users").then(function (d) {
@@ -1429,16 +1421,8 @@
       if (c.kind !== "no_contact") box.appendChild(h("div", { class: "card p", style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
         h("span", { class: "big-score" }, [c.score + " из 100"]),
         c.loss_at != null ? h("span", { class: "tag warn mono", title: "Не подтверждены дата и время следующего контакта. Это сигнал о риске продолжения диалога, а не факт потери сделки." }, ["Риск потери контакта · " + mmss(c.loss_at)]) : null,
-        detailHighRisk.length ? h("span", { class: "tag bad", title: "Провален один из двух самых весомых критериев. Это сигнал риска, а не факт потери сделки." }, ["Высокий риск: "+detailHighRisk.map(function(f){return ruTitle(f.code);}).join(", ")]) : null
+        detailHighRisk.length ? h("span", { class: "tag bad" }, ["Проблемы в критериях: "+detailHighRisk.map(function(f){return ruTitle(f.code);}).join(", ")]) : null
       ]));
-      if (c.kind !== "no_contact") {
-        var evaluated = (c.findings || []).filter(function (f) { return f.verdict !== "na" && !f.demoted; });
-        var evaluatedWeight = evaluated.reduce(function (sum, f) { var criterion = (RUBRIC || []).find(function (x) { return x.code === f.code; }); return sum + (criterion ? criterion.weight : 0); }, 0);
-        var totalWeight = (RUBRIC || []).reduce(function (sum, x) { return sum + x.weight; }, 0);
-        var coverage = totalWeight ? Math.round(evaluatedWeight / totalWeight * 100) : 0;
-        box.appendChild(h("p", { class: "sub2", style: "margin:-8px 0 0" }, ["Оценено " + evaluated.length + " из " + (RUBRIC || []).length + " пунктов карты · учтено " + coverage + "% её веса. Балл рассчитан только по оценённым пунктам; «нет данных» в него не входит."]));
-        if (c.rejected) box.appendChild(h("p", { class: "sub2", style: "margin:-8px 0 0" }, ["Защита не подтвердила " + c.rejected + " выводов модели. Они оставлены в карте как «нет данных» и не вошли в балл; причины показаны у соответствующих пунктов ниже."]));
-      }
       if (c.kind === "no_contact") {
         var back = h("button", { class: "btn", type: "button" }, ["Это был разговор: вернуть в статистику"]);
         back.addEventListener("click", function () {
@@ -1464,7 +1448,7 @@
             h("a", { class: "btn ghost sm", href: "/api/calls/" + c.id + "/audio?download=1", download: "" }, ["Скачать запись"])
           ]),
           h("audio", { controls: "", preload: "metadata", src: "/api/calls/" + c.id + "/audio", style: "width:100%;margin-top:10px" }),
-          h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Аудио новых звонков хранится до 90 дней, транскрипция и отчёт — до 365 дней с даты создания. Доступную запись можно прослушать и скачать."])
+          h("p", { class: "sub2", style: "margin:8px 0 0" }, ["* Аудио новых звонков хранится до 90 дней, транскрипция и отчёт — до 365 дней с даты создания. Доступную запись можно прослушать и скачать."])
         ]));
       }
       else if (c.audio_missing) box.appendChild(h("div", { class: "card p" }, [

@@ -499,6 +499,7 @@ export async function changePassword(userId: number, current: string, next: stri
 
 /* ---------- звонки ---------- */
 type CallRow = {
+  crm_source?: string|null; crm_manager_id?: string|null;
   id: number; manager_id: number | null; manager_name?: string | null; filename: string; created: number; status: string;
   error: string | null; duration: number | null; score: number | null; loss_at: number | null;
   rejected: number | null; model: string | null; mock: number; audio: string | null; transcript: string | null; findings: string | null;
@@ -1165,7 +1166,10 @@ export function getCall(user: User, id: number) {
   if (!row) return null;
   if (user.role === "mgr" && row.manager_id !== user.id) return null;
   const available = audioAvailable(row.audio);
-  return { ...row, audio: available ? row.audio : null, audio_missing: !!row.audio && !available, transcript: safeParse(row.transcript), findings: safeParse(row.findings) };
+  const crmLinked=!!(row.crm_source && row.crm_manager_id && row.manager_id && db.prepare(
+    "SELECT 1 FROM crm_manager_links WHERE company_id=? AND crm_source=? AND crm_manager_id=? AND manager_id=?"
+  ).get(user.company_id,row.crm_source,row.crm_manager_id,row.manager_id));
+  return { ...row, crm_linked:crmLinked, audio: available ? row.audio : null, audio_missing: !!row.audio && !available, transcript: safeParse(row.transcript), findings: safeParse(row.findings) };
 }
 /** Привязка уже загруженного звонка к менеджеру без повторного распознавания. */
 export function assignCallManager(actor: User, callId: number, managerId: number | null) {
