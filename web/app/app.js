@@ -1123,7 +1123,7 @@
           error.textContent="";callF.fromDate=from.value;callF.toDate=to.value;callF.offset=0;load();
         }},["Показать"]);
         periodChildren.push(h("div",{class:"calls-date-range"},[
-          h("label",{},["С ",from]),h("label",{},["По ",to]),apply,error
+          h("label",{},[from]),h("label",{},["По ",to]),apply,error
         ]));
       }
       periodBar.appendChild(h("div", { class: "filters" }, periodChildren));
