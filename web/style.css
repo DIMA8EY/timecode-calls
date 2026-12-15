@@ -684,8 +684,10 @@ textarea.inp { resize: vertical; font: inherit; }
 .crm-config .crm-subsection > .btn,.crm-config .crm-subsection > .btn-link { justify-self:start; }
 .bitrix-history { margin-top:4px; padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--sunk); }
 .bitrix-history summary { cursor:pointer; font-weight:650; }
-.bitrix-history p { margin:0; }
+.bitrix-history p { margin:0 0 16px; line-height:1.55; max-width:76ch; }
 .bitrix-history .integration-period { width:auto; min-width:155px; max-width:100%; margin:0; }
+.bitrix-history .integration-actions { margin-top:8px; }
+.bitrix-pair-actions { gap:12px; flex-wrap:wrap; margin-top:16px; }
 .crm-advanced .integration-actions > * { margin:0 !important; }
 #team-crm-employees { scroll-margin-top:80px; margin-top:16px; }
 #team-crm-employees:focus { outline:none; }

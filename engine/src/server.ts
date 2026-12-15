@@ -1548,7 +1548,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/pair-code") {
           throttle("bitrix-pair-code:" + user.id, 5);
-          return send(res, 200, crmConnectors.createBitrixPairCode(user));
+          return send(res, 200, { ...crmConnectors.createBitrixPairCode(user), applicationUrl: await crmConnectors.bitrixApplicationUrl(user.company_id) });
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/oauth/start") {
           throttle("bitrix-oauth-start:" + user.id, 10);
@@ -1621,7 +1621,9 @@ const server = http.createServer(async (req, res) => {
         if (req.method === "POST" && url === "/api/integrations/bitrix24/sync") {
           throttle("bitrix-sync:" + user.id, 5);
           const b = await json<{ days?: unknown }>(req, 65536);
-          const job=launchBitrixSync(user.company_id,user,Number(b.days||7));
+          const requestedDays=Number(b.days);
+          const days=[0,1,3,7,30].includes(requestedDays)?requestedDays:7;
+          const job=launchBitrixSync(user.company_id,user,days);
           return send(res, 202, job);
         }
         if (req.method === "POST" && url === "/api/integrations/crm-managers") {

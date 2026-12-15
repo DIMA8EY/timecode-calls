@@ -34,7 +34,7 @@ describe("установка приложения Bitrix24", () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.startsWith("https://oauth.bitrix24.tech/rest/app.info.json")) return new Response(JSON.stringify({ result: { client_id: "timecode-market-client", install: { installed: true, member_id: "member-test-1" } } }), { status: 200 });
-      if (url.startsWith("https://b24-test.bitrix24.ru/rest/app.info.json")) return new Response(JSON.stringify({ result: { CODE: "timecode.app1", INSTALLED: true } }), { status: 200 });
+      if (url.startsWith("https://b24-test.bitrix24.ru/rest/app.info.json")) return new Response(JSON.stringify({ result: { ID: 42, CODE: "timecode.app1", INSTALLED: true } }), { status: 200 });
       if (url.includes("voximplant.statistic.get.json")) return new Response(JSON.stringify({ result: [] }), { status: 200 });
       throw new Error("unexpected network call");
     });
@@ -51,9 +51,30 @@ describe("установка приложения Bitrix24", () => {
     const result = await connectors.confirmBitrixInstallation({ auth: installation, data: { pair_code: code } });
     expect(result).toMatchObject({ status: "success", portalDomain: "b24-test.bitrix24.ru", companyId: user.company_id });
     expect(connectors.connectionSummary(user.company_id).connections.bitrix24).toMatchObject({ connected: true, authType: "oauth", portal: "b24-test.bitrix24.ru" });
+    expect(await connectors.bitrixApplicationUrl(user.company_id)).toBe("https://b24-test.bitrix24.ru/marketplace/app/42/");
     await expect(connectors.confirmBitrixInstallation({ auth: installation, data: { pair_code: code } })).rejects.toThrow("Установка Bitrix24 устарела");
     const reopened = await connectors.bitrixInstallWizard({ event: "OnAppSettingsDisplay", auth: installation }, "https://timecode-calls.ru");
     expect(reopened?.steps[0]?.fields[0]?.name).toBe("pair_code");
+  });
+
+  it("импортирует всё время постранично без даты-среза и лимита в 500 звонков", async () => {
+    const starts: number[] = [];
+    const firstPage = Array.from({ length: 50 }, (_, index) => ({ ID: String(index + 1) }));
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("voximplant.statistic.get.json")) {
+        const body = JSON.parse(String(init?.body || "{}")) as { FILTER?: Record<string, unknown>; start?: number };
+        starts.push(Number(body.start));
+        expect(body.FILTER).toEqual({});
+        if (body.start === 0) return new Response(JSON.stringify({ result: firstPage, next: 50, total: 52 }), { status: 200 });
+        if (body.start === 50) return new Response(JSON.stringify({ result: [{ ID: "51" }, { ID: "52" }], total: 52 }), { status: 200 });
+      }
+      throw new Error("unexpected network call");
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+    const result = await connectors.syncBitrix(user, 0, async () => { throw new Error("calls without recordings must not be imported"); });
+    expect(starts).toEqual([0, 50]);
+    expect(result).toMatchObject({ scanned: 52, imported: 0, skipped: 52, duplicates: 0 });
   });
 
   it("отказывает, если app.info сообщает другое приложение или портал", async () => {

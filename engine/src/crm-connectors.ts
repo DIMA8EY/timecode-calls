@@ -31,7 +31,7 @@ function row(companyId: number, source: string) {
 }
 type BitrixOAuthConfig = {
   kind: "oauth"; portalDomain: string; memberId: string; clientEndpoint: string;
-  accessToken: string; refreshToken: string; expiresAt: number; scope: string;
+  accessToken: string; refreshToken: string; expiresAt: number; scope: string; applicationId?: number;
 };
 type BitrixWebhookConfig = { kind: "webhook"; url: string; portalDomain: string };
 type BitrixConnectionConfig = BitrixOAuthConfig | BitrixWebhookConfig;
@@ -116,11 +116,13 @@ export async function receiveBitrixInstallation(auth: Record<string, unknown>) {
   const appInfoUrl = new URL("app.info.json", endpoint);
   appInfoUrl.searchParams.set("auth", accessToken);
   const response = await fetch(appInfoUrl, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(20000) });
-  const info = await response.json().catch(() => null) as { result?: { CODE?: string; INSTALLED?: boolean }; error?: string } | null;
+  const info = await response.json().catch(() => null) as { result?: { ID?: number | string; CODE?: string; INSTALLED?: boolean }; error?: string } | null;
   const expectedCode = String(process.env.BITRIX24_APP_CODE || "timecode.app1").trim();
   if (!response.ok || info?.result?.CODE !== expectedCode || info.result.INSTALLED !== true) throw new UserError("Bitrix24 не подтвердил установку приложения Таймкода");
+  const localApplicationId = Number(info.result.ID);
   const config: BitrixOAuthConfig = { kind: "oauth", portalDomain, memberId, clientEndpoint: endpoint.toString(), accessToken, refreshToken,
-    expiresAt: now() + Math.max(60, Number(auth.expires_in) || 3600) * 1000, scope: String(auth.scope || "").toLowerCase().split(/[ ,]+/).filter(Boolean).join(" ") };
+    expiresAt: now() + Math.max(60, Number(auth.expires_in) || 3600) * 1000, scope: String(auth.scope || "").toLowerCase().split(/[ ,]+/).filter(Boolean).join(" "),
+    ...(Number.isSafeInteger(localApplicationId) && localApplicationId > 0 ? { applicationId: localApplicationId } : {}) };
   const stamp = now();
   store.db.prepare("DELETE FROM bitrix_pending_installs WHERE expires<=?").run(stamp);
   store.db.prepare(`INSERT INTO bitrix_pending_installs(member_id,portal_domain,client_endpoint,credentials,application_token_hash,created,expires)
@@ -189,6 +191,30 @@ export function connectionSummary(companyId: number, baseUrl = "") {
     bitrixOAuth: { configured: !!bitrixOAuthCredentials().clientId && !!bitrixOAuthCredentials().clientSecret,
       callbackUrl: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/oauth/callback", requiredScopes: ["telephony", "user_brief"] },
     bitrixEvent: bitrixEventInfo(companyId, baseUrl) };
+}
+export async function bitrixApplicationUrl(companyId: number): Promise<string | null> {
+  const saved = row(companyId, "bitrix24");
+  if (!saved) return null;
+  const current = parseBitrixConfig(saved.config);
+  if (current.kind !== "oauth") return null;
+  try {
+    let config = await activeBitrixConfig(companyId);
+    if (config.kind !== "oauth") return null;
+    let applicationId = config.applicationId;
+    if (!Number.isSafeInteger(applicationId) || !applicationId || applicationId < 1) {
+      const response = await bitrixRequest(config.clientEndpoint, "app.info", { auth: config.accessToken });
+      const info = response.result as { ID?: unknown; CODE?: unknown; INSTALLED?: unknown } | undefined;
+      const expectedCode = String(process.env.BITRIX24_APP_CODE || "timecode.app1").trim();
+      const id = Number(info?.ID);
+      if (info?.CODE !== expectedCode || info.INSTALLED !== true || !Number.isSafeInteger(id) || id < 1) return null;
+      applicationId = id;
+      config = { ...config, applicationId };
+      saveBitrixOAuth(companyId, config);
+    }
+    return new URL("/marketplace/app/" + applicationId + "/", "https://" + config.portalDomain).toString();
+  } catch {
+    return null;
+  }
 }
 export function createBitrixOAuthAuthorization(user: User, portalInput: string, baseUrl: string) {
   if (user.role === "mgr") throw new UserError("Подключение настраивает владелец или РОП");
@@ -371,18 +397,20 @@ function fileExtension(url: URL, contentType: string) {
   const type = contentType.split(";")[0]!.toLowerCase();
   return ({ "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/ogg": ".ogg", "audio/mp4": ".m4a", "audio/aac": ".aac", "audio/webm": ".webm" } as Record<string, string>)[type] || ".mp3";
 }
-export type BitrixSyncProgress = { scanned: number; imported: number; skipped: number; duplicates: number; truncated?: boolean };
+export type BitrixSyncProgress = { scanned: number; imported: number; skipped: number; duplicates: number };
 export async function syncBitrix(user: User, days: number, importAudio: (stream: IncomingMessage, user: User, filename: string, managerId: number | null, externalId: string | undefined, crm: { source: string; employeeId: string; callId: string }) => Promise<number>, progress: (value: BitrixSyncProgress) => void = () => {}) {
   if (user.role === "mgr") throw new UserError("Синхронизацию запускает владелец или РОП");
   const saved = row(user.company_id, "bitrix24");
   if (!saved) throw new UserError("Сначала подключите Битрикс24");
   const config = parseBitrixConfig(saved.config), portalHost = config.portalDomain;
-  const since = new Date(now() - Math.max(1, Math.min(30, Math.floor(days) || 7)) * 86400000).toISOString();
+  const requestedDays = Number.isFinite(days) ? Math.floor(days) : 7;
+  const historyDays = requestedDays === 0 ? 0 : Math.max(1, Math.min(30, requestedDays || 7));
+  const filter: Record<string, string> = historyDays ? { ">=CALL_START_DATE": new Date(now() - historyDays * 86400000).toISOString() } : {};
   let start = 0, scanned = 0, imported = 0, skipped = 0, duplicates = 0;
   const lookedUpEmployees=new Set<string>();
   try {
-    while (start < 500) {
-      const data = await bitrixApiRequest(user.company_id, config, "voximplant.statistic.get", { FILTER: { ">=CALL_START_DATE": since }, SORT: "ID", ORDER: "ASC", start });
+    while (true) {
+      const data = await bitrixApiRequest(user.company_id, config, "voximplant.statistic.get", { FILTER: filter, SORT: "ID", ORDER: "ASC", start });
       const calls = Array.isArray(data.result) ? data.result as BitrixCall[] : [];
       scanned += calls.length;
       progress({ scanned, imported, skipped, duplicates });
@@ -417,11 +445,12 @@ export async function syncBitrix(user: User, days: number, importAudio: (stream:
         progress({ scanned, imported, skipped, duplicates });
       }
       if (calls.length < 50 || !calls.length || data.next == null) break;
-      start = data.next;
+      const next = Number(data.next);
+      if (!Number.isSafeInteger(next) || next <= start) throw new UserError("Битрикс24 вернул некорректную страницу истории звонков. Повторите импорт позже.");
+      start = next;
     }
-    const truncated = start >= 500;
     store.db.prepare("UPDATE crm_connections SET last_sync=?,last_error=NULL,status='connected',updated=? WHERE company_id=? AND source='bitrix24'").run(now(), now(), user.company_id);
-    return { scanned, imported, skipped, duplicates, ...(truncated ? { truncated: true } : {}) };
+    return { scanned, imported, skipped, duplicates };
   } catch (e) {
     const message = (e instanceof Error ? e.message : "Ошибка синхронизации").replace(/https?:\/\/\S+/g, "[ссылка скрыта]").slice(0, 300);
     store.db.prepare("UPDATE crm_connections SET last_error=?,status='error',updated=? WHERE company_id=? AND source='bitrix24'").run(message, now(), user.company_id);
