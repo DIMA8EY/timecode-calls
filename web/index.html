@@ -140,7 +140,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 header.nav { position: sticky; top: 0; z-index: 40; background: rgba(11, 10, 9, .94); border-bottom: 1px solid var(--line); }
 .nav .wrap { display: flex; align-items: center; gap: 32px; height: 68px; }
 .logo { display: flex; align-items: center; gap: 11px; text-decoration: none; font-family: var(--serif); font-weight: 600; font-size: 26px; letter-spacing: -.01em; margin-right: auto; line-height: 1; color: var(--ash); }
-.logo i { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line2); display: grid; place-items: center; }
+.logo i { position: relative; flex: none; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line2); display: grid; place-items: center; }
+.logo i::after {
+  content: ""; position: absolute; z-index: 3; pointer-events: none;
+  width: 37px; height: 27px; top: -17px; left: -7px;
+  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 42 32'%3E%3Cpath d='M5 23C8 13 13 5 23 4c7-1 12 3 14 10-5-3-9-3-12 0l-2 8z' fill='%23c93627' stroke='%238e241c' stroke-width='1.2'/%3E%3Cpath d='M9 19c4-8 9-12 16-13' fill='none' stroke='%23f36a50' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M4 23c6-3 15-5 23-5 3 0 5 3 4 6-9 0-17 2-25 5-3 0-5-4-2-6z' fill='%23fff4e5' stroke='%23d7c6b5' stroke-width='1'/%3E%3Ccircle cx='37' cy='15' r='4.5' fill='%23fff4e5' stroke='%23d7c6b5'/%3E%3C/svg%3E");
+}
 .logo svg { width: 16px; height: 16px; stroke: var(--ember); }
 .nav nav { display: flex; gap: 28px; font-size: 15px; color: var(--smoke); }
 .nav nav a { text-decoration: none; transition: color .2s; }
