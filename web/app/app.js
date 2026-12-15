@@ -1526,6 +1526,15 @@
     }
     r.appendChild(drop); r.appendChild(inp);
     r.appendChild(h("div", { class: "card", hidden: false }, [h("div", { class: "ch" }, [h("h2", {}, ["Загруженные сейчас"]), h("button", { class: "lnk", type: "button", onclick: function () { go("calls"); } }, ["Все звонки"])]), results]));
+    if (me.role === "owner" || me.role === "rop") {
+      r.appendChild(h("div", { class: "card p", style: "display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap" }, [
+        h("div", { style: "flex:1 1 260px" }, [
+          h("h2", { style: "margin:0 0 6px" }, ["Подключить CRM или телефонию"]),
+          h("p", { class: "sub2", style: "margin:0" }, ["Настройте автоматическую передачу записей из подключённой системы."])
+        ]),
+        h("button", { class: "btn ghost sm", type: "button", onclick: function () { go("integr"); } }, ["Перейти к интеграциям"])
+      ]));
+    }
   }
 
   /* ===================== тренажёр ===================== */
