@@ -897,7 +897,7 @@
       h("span",{class:"audit-stat-note"},[note])
     ]);
   }
-  function animateCountUp(el,target,format) {
+  function animateCountUp(el,target,format,duration) {
     if(window.matchMedia("(prefers-reduced-motion: reduce)").matches || !Number.isFinite(target) || !target)return;
     var start=null, version=(el._animationVersion||0)+1;
     el._animationVersion=version;
@@ -905,7 +905,7 @@
     function frame(time){
       if(!el.isConnected || el._animationVersion!==version)return;
       if(start===null)start=time;
-      var progress=Math.min(1,(time-start)/550);
+      var progress=Math.min(1,(time-start)/(duration||550));
       el.textContent=format(Math.round(target*(1-Math.pow(1-progress,3))));
       if(progress<1)requestAnimationFrame(frame);
       else el.textContent=format(target);
@@ -991,7 +991,7 @@
     root.querySelectorAll(".dashboard-value").forEach(function(el){
       var target=Number(el.dataset.target);
       if(previousValues && previousValues.get(el.dataset.metric)===target)return;
-      animateCountUp(el,target,el._format);
+      animateCountUp(el,target,el._format,1500);
     });
   }
   function moneyCard(m) {
