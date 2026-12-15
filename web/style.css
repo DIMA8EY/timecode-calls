@@ -627,12 +627,13 @@ textarea.inp { resize: vertical; font: inherit; }
 /* CRM integrations: recognizable choices first, technical settings on demand. */
 .crm-integrations { min-width:0; max-width:100%; padding: clamp(16px, 2.2vw, 24px); container-type:inline-size; }
 .crm-choice-grid { display:grid; width:100%; min-width:0; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:10px; }
-.crm-choice { min-width:0; max-width:100%; min-height:82px; display:grid; grid-template-columns:max-content minmax(0,1fr) max-content; align-items:center; gap:10px; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--card); color:var(--ink); text-align:left; -webkit-tap-highlight-color:transparent; }
+.crm-choice { min-width:0; max-width:100%; min-height:82px; display:grid; grid-template-columns:max-content minmax(0,1fr); grid-template-areas:"mark copy" "mark state"; grid-template-rows:1fr auto; align-items:center; gap:4px 10px; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--card); color:var(--ink); text-align:left; -webkit-tap-highlight-color:transparent; }
+.crm-choice > .crm-mark { grid-area:mark; }
 .crm-choice[aria-pressed="true"] { border-color:var(--acc); background:var(--acc-soft); }
-.crm-choice-copy { min-width:0; flex:1; display:grid; gap:3px; }
-.crm-choice-copy b { min-width:0; font-size:15px; overflow-wrap:anywhere; }
+.crm-choice-copy { grid-area:copy; min-width:0; display:grid; gap:3px; }
+.crm-choice-copy b { min-width:0; font-size:15px; overflow-wrap:normal; word-break:normal; }
 .crm-choice-copy .sub2 { min-width:0; font-size:12px; line-height:1.35; overflow-wrap:anywhere; }
-.crm-choice-state { min-width:0; max-width:104px; color:var(--ink3); font-size:11px; text-align:end; overflow-wrap:anywhere; }
+.crm-choice-state { grid-area:state; min-width:0; color:var(--ink3); font-size:11px; text-align:start; overflow-wrap:anywhere; }
 .crm-choice[aria-pressed="true"] .crm-choice-state { color:var(--acc); font-weight:600; }
 .crm-mark { position:relative; isolation:isolate; box-sizing:border-box; inline-size:42px; block-size:42px; min-inline-size:42px; max-inline-size:68px; flex:none; display:grid; place-items:center; overflow:hidden; contain:paint; border-radius:12px; background:#fff; border:1px solid var(--line,#e6ddd2); }
 .crm-mark img { position:relative; display:block; inline-size:100%; block-size:100%; max-inline-size:100%; max-block-size:100%; object-fit:contain; }
@@ -681,8 +682,6 @@ textarea.inp { resize: vertical; font: inherit; }
 }
 @container (max-width: 560px) {
   .crm-choice-grid { grid-template-columns:minmax(0,1fr); }
-  .crm-choice { grid-template-columns:max-content minmax(0,1fr) minmax(0,auto); }
-  .crm-choice-state { max-width:82px; }
   .crm-config .row-flex { align-items:stretch; }
   .crm-config .row-flex > .inp { width:100%; min-width:0 !important; max-width:100% !important; flex:1 1 100% !important; }
   .crm-config .row-flex > .btn { flex:1 1 100%; white-space:normal; }
