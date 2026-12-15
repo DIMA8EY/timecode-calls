@@ -583,7 +583,7 @@
         var problemSummary=h("div",{class:"card p"},[loading()]);box.appendChild(problemSummary);
         api("/api/problems").then(function(d){if(state.screen!=="dash")return;var ps=(d.problems||[]).filter(function(x){return x.status!=="closed";});problemSummary.innerHTML="";
           problemSummary.appendChild(h("div",{class:"ch"},[h("h2",{},["Проблемы отдела"]),h("span",{class:"tag "+(ps.length?"warn":"mute")},[ps.length+" активных"])]));
-          if(ps.length)problemSummary.appendChild(h("p",{},["Главная проблема: "+ps[0].title+" · "+ps[0].frequency+"% звонков"]));
+          if(ps.length)problemSummary.appendChild(h("p",{},["Чаще всего не выполняется критерий «"+(ps[0].title==="Представился: компания и имя"?"Представление компании и себя":ps[0].title)+"» · "+ps[0].frequency+"% звонков"]));
           else problemSummary.appendChild(h("p",{class:"sub2"},["Активных повторяющихся проблем нет."]));
           problemSummary.appendChild(h("button",{class:"btn ghost sm",type:"button",onclick:function(){go("problems");}},["Посмотреть проблемы"]));
         }).catch(function(){problemSummary.remove();});
