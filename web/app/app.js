@@ -2550,11 +2550,24 @@
       var bitrixPairCode = h("code", { class:"mono", style:"font-size:20px;letter-spacing:.12em;padding:12px 16px;border:1px solid var(--line,#e6ddd2);border-radius:12px;background:var(--surface,#fffdfa)" }, [""]);
       var bitrixPairBox = h("div", { hidden:true, class:"crm-subsection" });
       var bitrixPairButton = h("button", { class:"btn", type:"button", disabled:!bitrixOAuth.configured || !d.crmConnections || !d.crmConnections.configured }, ["Создать код подключения"]);
-      var bitrixMarketLink = h("a", { class:"btn ghost", href:"https://www.bitrix24.ru/apps/app/timecode.app1/", target:"_blank", rel:"noopener noreferrer" }, ["Открыть приложение в Bitrix24"]);
+      var portalHost = String(bitrix.portal || "").toLowerCase();
+      var bitrixMarketUrl = /^(?:[a-z0-9-]+\.)+bitrix24\.(?:ru|com|by|kz|eu|de|in|es|fr|pl|ua|it|br|jp|cn)$/.test(portalHost)
+        ? "https://" + portalHost + "/marketplace/" : "https://www.bitrix24.ru/apps/";
+      var bitrixMarketLink = h("a", { class:"btn ghost", href:bitrixMarketUrl, target:"_blank", rel:"noopener noreferrer" }, ["Открыть Маркетплейс Битрикс24"]);
+      var bitrixStaffButton = h("button", {class:"btn ghost sm",type:"button",onclick:function(){
+        advancedDetails.open=true;
+        crmStaffSection.scrollIntoView({behavior:"smooth",block:"start"});
+      }}, ["Сопоставить сотрудников"]);
+      var bitrixStaffNotice = bitrix.connected && (crm.unknown || []).some(function(x){return x.source==="bitrix24";})
+        ? h("div",{class:"crm-subsection"},[
+          h("b",{},["Нужно сопоставить сотрудников"]),
+          h("p",{class:"sub2"},["Выберите менеджеров Таймкода для сотрудников Битрикса. Связь применится к уже загруженным и новым звонкам."]),
+          bitrixStaffButton
+        ]) : null;
       var bitrixPairCopy = h("button", { class:"btn ghost", type:"button" }, ["Скопировать код"]);
       bitrixPairButton.addEventListener("click",function(){bitrixPairButton.disabled=true;bitrixMsg.hidden=true;jpost("/api/integrations/bitrix24/pair-code",{}).then(function(result){bitrixPairCode.textContent=result.code;bitrixPairBox.hidden=false;bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Код создан на 15 минут. Откройте приложение в Bitrix24 и введите его в мастере установки.";}).catch(function(e){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent=e.message;}).finally(function(){bitrixPairButton.disabled=false;});});
       bitrixPairCopy.addEventListener("click",function(){if(!bitrixPairCode.textContent||!navigator.clipboard)return;navigator.clipboard.writeText(bitrixPairCode.textContent).then(function(){bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Одноразовый код скопирован.";}).catch(function(){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent="Не удалось скопировать код. Выделите его и скопируйте вручную.";});});
-      bitrixPairBox.replaceChildren(h("b",{},["Одноразовый код подключения"]),h("p",{class:"sub2"},["Действует 15 минут и связывает установленный портал только с этим кабинетом Таймкода."]),bitrixPairCode,h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:12px"},[bitrixPairCopy,bitrixMarketLink]));
+      bitrixPairBox.replaceChildren(h("b",{},["Одноразовый код подключения"]),h("p",{class:"sub2"},["Действует 15 минут. В Маркетплейсе портала откройте «Установленные приложения», найдите Таймкод и перейдите в настройки приложения."]),bitrixPairCode,h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap;margin-top:12px"},[bitrixPairCopy,bitrixMarketLink]));
       var bitrixDisconnect = h("button", { class: "btn-link danger", type: "button", style: "margin-left:10px" }, ["отключить"]);
       var bitrixDays = h("select", { class: "inp", style: "max-width:180px;margin-right:8px" }, [
         h("option", { value: "1" }, ["За 1 день"]), h("option", { value: "3" }, ["За 3 дня"]), h("option", { value: "7", selected: "" }, ["За 7 дней"]), h("option", { value: "30" }, ["За 30 дней"])
@@ -2624,8 +2637,8 @@
       }
       crmPanelNodes.bitrix24 = h("div", { class: "card p crm-config" }, [
         h("b", { style: "font-size:16px" }, ["Подключение Битрикс24"]),
-        h("p", { class: "sub2", style: "margin:6px 0 12px" }, ["Создайте код, откройте приложение Таймкода в Bitrix24 и введите код в мастере установки. После подтверждения звонки начнут проверяться автоматически каждые три минуты. Пароль от Bitrix24 Таймкоду не передаётся."]),
-        bitrixStatus, bitrixMsg, bitrixPairButton, bitrixPairBox,
+        h("p", { class: "sub2", style: "margin:6px 0 12px" }, [bitrix.connected ? "Портал уже подключён. Для учёта звонков в отчётах сопоставьте сотрудников CRM с менеджерами Таймкода в дополнительных настройках." : "Создайте код, откройте приложение Таймкода в Bitrix24 и введите код в мастере установки. После подтверждения звонки начнут проверяться автоматически каждые три минуты. Пароль от Bitrix24 Таймкоду не передаётся."]),
+        bitrixStatus, bitrixMsg, bitrixStaffNotice, bitrixPairButton, bitrixPairBox,
         h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap;margin-top:10px" }, [bitrixDisconnect, bitrixDays, bitrixSync]),
         h("details", { class:"crm-subsection", style:"margin-top:14px" }, [h("summary",{},["Старый способ подключения"]),h("p",{class:"sub2"},["Для порталов, где приложение Таймкода не установлено из каталога."]),bitrixPortal,h("div",{class:"row-flex",style:"gap:8px;flex-wrap:wrap"},[bitrixConnect])]),
         bitrixEventPanel
@@ -2803,12 +2816,14 @@
       }
       var crmRows = (crm.unknown || []).map(function (x) {
         var sel = crmSelect(), btn = h("button", { class: "btn sm", type: "button", onclick: function () { saveCrm(x.source, x.employeeId, sel, btn); } }, ["Связать"]);
-        return h("div", { class: "row-flex", style: "gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0" }, [h("code", { class: "mono" }, [x.source + " · " + x.employeeId]), h("span", { class: "sub2" }, [x.calls + " звонков"]), sel, btn]);
+        var employee = (d.crmEmployees || []).find(function (e) { return e.source === x.source && e.employeeId === x.employeeId; });
+        var label = employee && employee.name !== x.employeeId ? employee.name + " · " : "";
+        return h("div", { class: "row-flex", style: "gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0" }, [h("span", {}, [label + x.source + " · ID " + x.employeeId]), h("span", { class: "sub2" }, ["Звонков: " + x.calls]), sel, btn]);
       });
       var sourceI = h("input", { class: "inp", placeholder: "CRM, например amocrm", style: "max-width:190px" });
       var employeeI = h("input", { class: "inp", placeholder: "ID сотрудника в CRM", style: "max-width:220px" });
       var manualSel = crmSelect(), manualBtn = h("button", { class: "btn sm", type: "button", onclick: function () { saveCrm(sourceI.value, employeeI.value, manualSel, manualBtn); } }, ["Добавить связь"]);
-      advancedBody.appendChild(h("div", { class: "crm-subsection" }, [
+      var crmStaffSection=h("div", { class: "crm-subsection" }, [
         h("b", { style: "font-size:15px" }, ["Сотрудники CRM"]),
         h("p", { class: "sub2", style: "margin:8px 0" }, ["Свяжите ID сотрудника из CRM с менеджером Таймкода один раз. Новые записи будут назначаться автоматически; уже загруженные без менеджера тоже обновятся."]),
         crmMsg,
@@ -2817,7 +2832,8 @@
         h("b", {}, ["Добавить или исправить связь"]),
         h("div", { class: "row-flex", style: "gap:8px;flex-wrap:wrap;margin:8px 0" }, [sourceI, employeeI, manualSel, manualBtn]),
         h("p", { class: "sub2" }, ["Текущие связи: " + ((crm.links || []).map(function (x) { return x.source + " · " + x.employeeId + " → " + x.managerName; }).join("; ") || "нет")])
-      ]));
+      ]);
+      advancedBody.appendChild(crmStaffSection);
 
       /* --- Вебхук --- */
       var whMsg = h("div", { hidden: true });
