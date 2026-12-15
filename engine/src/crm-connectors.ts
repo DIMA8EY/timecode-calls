@@ -64,13 +64,14 @@ function cleanBitrixPortal(input: string): string {
   return host;
 }
 function oauthStateHash(state: string) { return crypto.createHash("sha256").update(state).digest("hex"); }
-function tokenEndpoint(query: Record<string, string>) {
-  const url = new URL("https://oauth.bitrix.info/oauth/token/");
+function tokenEndpoint(query: Record<string, string>, portalDomain: string) {
+  const regional = /\.bitrix24\.(?:ru|by|kz)$/i.test(portalDomain);
+  const url = new URL(regional ? "https://oauth.bitrix24.tech/oauth/token/" : "https://oauth.bitrix.info/oauth/token/");
   for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
   return url;
 }
-async function exchangeBitrixToken(query: Record<string, string>) {
-  const response = await fetch(tokenEndpoint(query), { method: "GET", headers: { accept: "application/json" }, signal: AbortSignal.timeout(20000) });
+async function exchangeBitrixToken(query: Record<string, string>, portalDomain: string) {
+  const response = await fetch(tokenEndpoint(query, portalDomain), { method: "GET", headers: { accept: "application/json" }, signal: AbortSignal.timeout(20000) });
   const data = await response.json().catch(() => null) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string; error_description?: string; scope?: string; client_endpoint?: string; member_id?: string } | null;
   if (!response.ok || !data?.access_token || !data.refresh_token) throw new UserError("Bitrix24 не завершил авторизацию. Проверьте настройки приложения и попробуйте ещё раз.");
   return data;
@@ -124,7 +125,7 @@ export async function completeBitrixOAuth(codeRaw: string, stateRaw: string) {
   if (!actor || !actor.active || actor.blocked || actor.role === "mgr" || !store.isEmailVerified(actor.id)) throw new UserError("Кабинет изменился во время подключения. Войдите и начните ещё раз.");
   const { clientId, clientSecret } = bitrixOAuthCredentials();
   if (!clientId || !clientSecret) throw new UserError("Приложение OAuth для Bitrix24 ещё не настроено на сервере");
-  const exchanged = await exchangeBitrixToken({ grant_type: "authorization_code", client_id: clientId, client_secret: clientSecret, code });
+  const exchanged = await exchangeBitrixToken({ grant_type: "authorization_code", client_id: clientId, client_secret: clientSecret, code }, pending.portal_domain);
   let endpoint: URL;
   try { endpoint = new URL(String(exchanged.client_endpoint || "")); }
   catch { throw new UserError("Bitrix24 не вернул адрес REST API. Начните подключение ещё раз."); }
@@ -133,7 +134,7 @@ export async function completeBitrixOAuth(codeRaw: string, stateRaw: string) {
   const memberId = String(exchanged.member_id || "").trim();
   if (domain !== pending.portal_domain || !memberId || memberId.length > 200) throw new UserError("Bitrix24 вернул другой портал. Начните подключение ещё раз.");
   const scope = String(exchanged.scope || "").toLowerCase().split(/[ ,]+/).filter(Boolean);
-  if (scope.length && !scope.includes("telephony")) throw new UserError("Bitrix24 не выдал право «Телефония». Проверьте разрешения приложения и подключите его заново.");
+  if (scope.length && !scope.includes("telephony")) console.warn("Bitrix24 OAuth scope does not list telephony; verifying the required statistics method", { portalDomain: domain, scope });
   const config: BitrixOAuthConfig = {
     kind: "oauth", portalDomain: domain, memberId, clientEndpoint: endpoint.toString(),
     accessToken: exchanged.access_token!, refreshToken: exchanged.refresh_token!,
@@ -246,7 +247,7 @@ async function activeBitrixConfig(companyId: number): Promise<BitrixConnectionCo
   const { clientId, clientSecret } = bitrixOAuthCredentials();
   if (!clientId || !clientSecret) throw new UserError("Не настроены параметры OAuth-приложения Bitrix24. Переподключите портал через администратора.");
   try {
-    const renewed = await exchangeBitrixToken({ grant_type: "refresh_token", client_id: clientId, client_secret: clientSecret, refresh_token: config.refreshToken });
+    const renewed = await exchangeBitrixToken({ grant_type: "refresh_token", client_id: clientId, client_secret: clientSecret, refresh_token: config.refreshToken }, config.portalDomain);
     const next: BitrixOAuthConfig = { ...config, accessToken: renewed.access_token!, refreshToken: renewed.refresh_token!, expiresAt: now() + Math.max(60, Number(renewed.expires_in) || 3600) * 1000 };
     saveBitrixOAuth(companyId, next);
     return next;
