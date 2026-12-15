@@ -2202,8 +2202,8 @@
   var rankDays = 30;
   function scrRank(r) {
     var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
-    var bar = h("div", { class: "chipbar", style: "align-self:flex-start" }, [7, 30, 90].map(function (d) {
-      return h("button", { type: "button", "aria-pressed": String(d === rankDays), onclick: function () { rankDays = d; go("rank"); } }, [d + " дней"]);
+    var bar = h("div", { class: "chipbar", style: "align-self:flex-start" }, [7, 30, 90, 0].map(function (d) {
+      return h("button", { type: "button", "aria-pressed": String(d === rankDays), onclick: function () { rankDays = d; go("rank"); } }, [d ? d + " дней" : "Всё время"]);
     }));
     r.appendChild(bar); r.appendChild(box);
     api("/api/ranking?days=" + rankDays).then(function (d) {
@@ -2211,7 +2211,7 @@
       var mine = d.meId ? d.list.filter(function (x) { return x.id === d.meId; })[0] : null;
       if (mine) {
         box.appendChild(h("div", { class: "card p" }, [
-          h("div", { class: "sub2" }, ["Ваше место за " + d.days + " дней"]),
+          h("div", { class: "sub2" }, ["Ваше место за " + (d.days ? d.days + " дней" : "всё время")]),
           h("div", { style: "display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-top:6px" }, [
             h("span", { style: "font-family:var(--serif);font-size:52px;font-weight:600;line-height:1" }, [mine.place ? String(mine.place) : "—"]),
             h("span", { class: "sub2" }, [mine.place ? "из " + d.ranked + " менеджеров" : "пока нет разобранных звонков за период"]),
@@ -2513,12 +2513,12 @@
       function selectCrm(id) {
         activeCrm = id;
         crmPanel.hidden = !id;
-        Object.keys(crmChoiceNodes).forEach(function (key) { crmChoiceNodes[key].setAttribute("aria-pressed", String(key === id)); });
-        Object.keys(crmPanelNodes).forEach(function (key) { crmPanelNodes[key].hidden = key !== id; });
+        Object.keys(crmChoiceNodes).forEach(function (key) { crmChoiceNodes[key].setAttribute("aria-pressed", String(!!id && key === id)); });
+        Object.keys(crmPanelNodes).forEach(function (key) { crmPanelNodes[key].hidden = !id || key !== id; });
       }
       crmChoices.forEach(function (choice) {
         var state = choice.apiKey ? (choice.ready ? "Ключ выдан" : "API-коннектор") : choice.ready ? "Подключено" : "Настроить";
-        var tile = h("button", { class:"crm-choice", type:"button", "aria-pressed":String(activeCrm === choice.id), onclick:function () { selectCrm(choice.id); } }, [
+        var tile = h("button", { class:"crm-choice", type:"button", "aria-pressed":String(activeCrm === choice.id), onclick:function () { selectCrm(activeCrm===choice.id?"":choice.id); } }, [
           crmLogo(choice.id),
           h("span", { class:"crm-choice-copy" }, [h("b", {}, [choice.name]), h("span", { class:"sub2" }, [choice.desc])]),
           h("span", { class:"crm-choice-state" }, [state])
@@ -2526,12 +2526,14 @@
         crmChoiceNodes[choice.id] = tile;
         crmChoiceGrid.appendChild(tile);
       });
-      box.appendChild(h("div", { class:"card p crm-integrations" }, [
+      var integrationShell=h("div", { class:"card p crm-integrations" }, [
         h("b", { style:"font-size:17px" }, ["Подключите CRM или телефонию"]),
         h("p", { class:"sub2", style:"margin:5px 0 16px" }, ["Выберите систему — откроются подходящие настройки подключения."]),
         crmChoiceGrid,
         crmPanel
-      ]));
+      ]);
+      integrationShell.addEventListener("click",function(e){if(e.target===integrationShell||e.target===crmChoiceGrid)selectCrm("");});
+      box.appendChild(integrationShell);
       crmPanel.hidden = !activeCrm;
       var advancedBody = h("div", { class:"crm-advanced-body" });
 
@@ -2831,7 +2833,7 @@
         return h("div", { class:"card p crm-config" }, [
           h("b", { style:"font-size:16px" }, [title]),
           h("p", { class:"sub2", style:"margin:6px 0 12px" }, [copy]),
-          msg, createBtn, keyResult,
+          msg, h("div", { class:"crm-api-key-action" }, [createBtn]), keyResult,
           h("div", { class:"crm-endpoint" }, [h("span", { class:"sub2" }, ["URL загрузки"]), h("code", { class:"mono" }, [d.base + "/api/v1/calls"])]),
           h("div", { class:"crm-api-fields" }, [
             h("div", {}, [h("span", { class:"sub2" }, ["Авторизация"]), h("code", { class:"mono" }, ["Authorization: Bearer <API-ключ>"])]),

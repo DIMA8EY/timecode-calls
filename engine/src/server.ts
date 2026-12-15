@@ -1321,7 +1321,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url === "/api/ranking") {
       const d = Number(new URL(req.url ?? "", "http://x").searchParams.get("days"));
-      return send(res, 200, store.ranking(user, [7, 30, 90].includes(d) ? d : 30));
+      return send(res, 200, [0, 7, 30, 90].includes(d) ? store.ranking(user, d) : store.ranking(user, 30));
     }
     if (req.method === "GET" && url === "/api/admin") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");

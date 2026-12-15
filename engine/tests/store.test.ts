@@ -354,6 +354,15 @@ describe("рейтинг менеджеров", () => {
     expect(r.list[1]!.level.key).toBe("grow");
     expect(r.list[2]!.level.key).toBe("none");
   });
+  it("поддерживает рейтинг за всё время", async () => {
+    const o = await s.registerCompany("Рейтинг за всё время", "Олег", "oleg-all@rank.ru", "password123");
+    const a = await s.addUser(o.company_id, "Анна", "anna-all@rank.ru", "mgr", "password123");
+    const id = s.createCall(o.company_id, o.id, a.id, "old.mp3");
+    s.finishCall(id, { duration: 60, score: 82, lossAt: null, rejected: 0, model: "t", mock: false, transcript: {}, findings: [] });
+    s.db.prepare("UPDATE calls SET created=? WHERE id=?").run(Date.now()-200*24*60*60*1000,id);
+    expect(s.ranking(o,30).list[0]!.calls).toBe(0);
+    expect(s.ranking(o,0).list[0]).toMatchObject({ calls: 1, avg: 82, delta: null, place: 1 });
+  });
 });
 
 describe("смена пароля", () => {

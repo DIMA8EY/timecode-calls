@@ -1707,15 +1707,15 @@ export const levelOf = (score: number | null): Level =>
 
 /** Места по среднему баллу разобранных звонков за период. Менеджеры без звонков идут в конце без места. */
 export function ranking(user: User, days: number) {
-  const span = days * 24 * 3600 * 1000, t = now();
+  const allTime=days===0, span = days * 24 * 3600 * 1000, t = now(), cutoff=allTime?0:t-span;
   const rows = db.prepare(
     `SELECT u.id, u.name,
        (SELECT COUNT(*) FROM calls c WHERE c.manager_id = u.id AND c.status = 'done' AND COALESCE(c.kind,'talk') = 'talk' AND c.created >= ?) AS calls,
        (SELECT AVG(c.score) FROM calls c WHERE c.manager_id = u.id AND c.status = 'done' AND COALESCE(c.kind,'talk') = 'talk' AND c.created >= ?) AS avg,
-       (SELECT AVG(c.score) FROM calls c WHERE c.manager_id = u.id AND c.status = 'done' AND COALESCE(c.kind,'talk') = 'talk' AND c.created >= ? AND c.created < ?) AS prev,
+       CASE WHEN ?=0 THEN NULL ELSE (SELECT AVG(c.score) FROM calls c WHERE c.manager_id = u.id AND c.status = 'done' AND COALESCE(c.kind,'talk') = 'talk' AND c.created >= ? AND c.created < ?) END AS prev,
        (SELECT COUNT(*) FROM trainings x WHERE x.user_id = u.id AND x.created >= ?) AS trainings
      FROM users u WHERE u.company_id = ? AND u.role = 'mgr'`
-  ).all(t - span, t - span, t - 2 * span, t - span, t - span, user.company_id) as
+  ).all(cutoff, cutoff, days, t - 2 * span, t - span, cutoff, user.company_id) as
     { id: number; name: string; calls: number; avg: number | null; prev: number | null; trainings: number }[];
   const list = rows.map((r) => {
     const avg = r.avg == null ? null : Math.round(r.avg);

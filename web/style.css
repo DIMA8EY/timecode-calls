@@ -664,6 +664,8 @@ textarea.inp { resize: vertical; font: inherit; }
 .crm-endpoint code,.crm-api-fields code,.crm-key-value code { min-width:0; overflow-wrap:anywhere; white-space:normal; }
 .crm-api-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:8px; margin-top:8px; }
 .crm-key-result { margin:10px 0; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--sunk); }
+.crm-api-key-action { display:flex; margin:12px 0 16px; }
+.crm-api-key-action .btn { flex:none; }
 .crm-key-result[hidden] { display:none; }
 .crm-key-value { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .crm-key-value code { flex:1 1 220px; }
