@@ -152,6 +152,8 @@ header.nav { position: sticky; top: 0; z-index: 40; background: rgba(11, 10, 9, 
 
 /* первый экран */
 .hero { position: relative; padding: 96px 0 0; text-align: center; overflow: hidden; }
+.winter-snow { position:fixed; inset:0; width:100%; height:100%; z-index:2; pointer-events:none; opacity:.72; }
+@media (prefers-reduced-motion:reduce), print { .winter-snow { display:none !important; } }
 .hero h1 { margin: 0 auto; max-width: 960px; font-weight: 500; line-height: 1.08; letter-spacing: -.02em; }
 .eyebrow { display: block; font-family: var(--m); font-size: 12.5px; letter-spacing: .22em; text-transform: uppercase; color: var(--smoke); }
 .h1t { display: block; margin-top: 26px; font-family: var(--serif); font-size: clamp(46px, 8vw, 104px); line-height: .98; letter-spacing: -.025em; text-wrap: balance; }
@@ -466,6 +468,7 @@ footer a:hover { color: var(--ash); }
 
 <main id="main">
 <!-- ============ ПЕРВЫЙ ЭКРАН ============ -->
+<canvas class="winter-snow" id="winter-snow" aria-hidden="true"></canvas>
 <section class="hero" style="padding-bottom:0" aria-labelledby="hero-title">
   <div class="wrap">
     <h1 id="hero-title">
@@ -944,6 +947,48 @@ footer a:hover { color: var(--ash); }
     exitDialog.addEventListener("click", function (e) { if (e.target === exitDialog) exitDialog.close(); });
     exitDialog.addEventListener("close", function () { if (exitDialogTrigger && exitDialogTrigger.isConnected) exitDialogTrigger.focus(); });
   }
+})();
+</script>
+<script>
+(function () {
+  var canvas = document.getElementById("winter-snow");
+  if (!canvas || !canvas.getContext) return;
+  var ctx = canvas.getContext("2d"), motion = matchMedia("(prefers-reduced-motion: reduce)");
+  if (!ctx) return;
+  var width = 0, height = 0, flakes = [], frame = 0, last = 0;
+  function resize() {
+    width = innerWidth; height = innerHeight;
+    var ratio = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    flakes = Array.from({length:Math.min(65, Math.round(width * height / 22000))}, function () {
+      return {x:Math.random()*width,y:Math.random()*height,r:0.7+Math.random()*1.7,
+        speed:12+Math.random()*22,phase:Math.random()*Math.PI*2,alpha:0.25+Math.random()*0.45};
+    });
+  }
+  function draw(time) {
+    frame = 0;
+    if (document.hidden || motion.matches) { ctx.clearRect(0,0,width,height); last=0; return; }
+    var dt = last ? Math.min((time-last)/1000,0.05) : 0; last=time;
+    ctx.clearRect(0,0,width,height);
+    flakes.forEach(function (f) {
+      f.y += f.speed*dt; f.x += Math.sin(time/1300+f.phase)*9*dt;
+      if (f.y>height+5) {f.y=-5;f.x=Math.random()*width;}
+      if (f.x< -5) f.x=width+5; if (f.x>width+5) f.x=-5;
+      ctx.beginPath(); ctx.arc(f.x,f.y,f.r,0,Math.PI*2);
+      ctx.fillStyle="rgba(255,255,255,"+f.alpha+")"; ctx.fill();
+    });
+    frame=requestAnimationFrame(draw);
+  }
+  function sync() {
+    if (frame) cancelAnimationFrame(frame);
+    frame=0; last=0;
+    if (!document.hidden && !motion.matches) frame=requestAnimationFrame(draw);
+    else ctx.clearRect(0,0,width,height);
+  }
+  resize(); sync();
+  addEventListener("resize",resize); document.addEventListener("visibilitychange",sync);
+  if (motion.addEventListener) motion.addEventListener("change",sync);
 })();
 </script>
 </body>
