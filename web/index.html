@@ -142,8 +142,9 @@ header.nav { position: sticky; top: 0; z-index: 40; background: rgba(11, 10, 9, 
 @media print, (prefers-reduced-motion: reduce) { .page-progress { display: none; } }
 .nav .wrap { display: flex; align-items: center; gap: 32px; height: 68px; }
 .logo { display: flex; align-items: center; gap: 11px; text-decoration: none; font-family: var(--serif); font-weight: 600; font-size: 26px; letter-spacing: -.01em; margin-right: auto; line-height: 1; color: var(--ash); }
-.logo i { position: relative; flex: none; width: 36px; height: 30px; }
-.logo .brand-mark { position: absolute; width: 44px; height: 44px; left: -2px; top: -10px; overflow: visible; }
+.logo i { position: relative; flex: none; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line2); display: grid; place-items: center; }
+.logo i > svg { width: 16px; height: 16px; stroke: var(--ember); }
+.logo i .festive-hat { position: absolute; width: 47.1429px; height: 34.2857px; max-width: none; left: -6.4286px; top: -12.8571px; pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,.65)); }
 .nav nav { display: flex; gap: 28px; font-size: 15px; color: var(--smoke); }
 .nav nav a { text-decoration: none; transition: color .2s; }
 .nav nav a:hover { color: var(--ash); }
@@ -455,12 +456,7 @@ footer a:hover { color: var(--ash); }
 <header class="nav">
   <div class="wrap">
     <a class="logo" href="/" aria-label="Таймкод, на главную">
-      <i aria-hidden="true"><svg class="brand-mark" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="20" cy="26" r="14" fill="#10100f" stroke="#48443f" stroke-width="1.5"/>
-        <path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21" transform="translate(12 18) scale(0.6666667)" stroke="#ff6a2b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M8.5 18.02 A14 14 0 0 1 31.5 18.02" transform="translate(0 1)" stroke="#000" stroke-opacity=".8" stroke-width="2.5" stroke-linecap="round"/>
-        <image href="/assets/santa-hat-aligned.webp?v=2" x="0" y="0" width="44" height="32" preserveAspectRatio="xMidYMid meet"/>
-      </svg></i>
+      <i class="festive-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg><img class="festive-hat" src="/assets/santa-hat-refined.webp" alt=""></i>
       Таймкод
     </a>
     <nav aria-label="Разделы">
@@ -756,12 +752,7 @@ footer a:hover { color: var(--ash); }
   <div class="wrap">
     <div class="ft-grid">
       <div class="ft-brand">
-        <a class="logo" href="/"><i aria-hidden="true"><svg class="brand-mark" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="20" cy="26" r="14" fill="#10100f" stroke="#48443f" stroke-width="1.5"/>
-        <path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21" transform="translate(12 18) scale(0.6666667)" stroke="#ff6a2b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M8.5 18.02 A14 14 0 0 1 31.5 18.02" transform="translate(0 1)" stroke="#000" stroke-opacity=".8" stroke-width="2.5" stroke-linecap="round"/>
-        <image href="/assets/santa-hat-aligned.webp?v=2" x="0" y="0" width="44" height="32" preserveAspectRatio="xMidYMid meet"/>
-      </svg></i>Таймкод</a>
+        <a class="logo" href="/"><i class="festive-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.5-7 4 14 2.5-9 1.8 4H21"/></svg><img class="festive-hat" src="/assets/santa-hat-refined.webp" alt=""></i>Таймкод</a>
         <p>Контроль качества звонков отдела продаж: секунда, цитата и что сделать иначе.</p>
       </div>
       <nav class="ft-col" aria-label="Продукт"><b>Продукт</b><a href="#how">Как работает</a><a href="#trainer">Тренажёр</a><a href="#map">Оценочная карта</a><a href="/app/">Войти в кабинет</a></nav>
