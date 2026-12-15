@@ -695,6 +695,7 @@
         auditStat("Без следующего шага",a.withoutNextStep==null?"—":a.withoutNextStep+"%",auditPlural(Number(a.withoutNextStepCalls)||0,"звонок","звонка","звонков"), "risk")
       ]);
       box.appendChild(stats);
+      animateAuditStats(stats);
       var insightGrid=h("div",{class:"audit-insight-grid"},[auditTrendChart(a.trend||[],a.trendUnit)]);
       box.appendChild(insightGrid);
 
@@ -808,14 +809,21 @@
     function x(i){return left+(width-left-right)*(points.length===1?.5:i/(points.length-1));}
     function y(score){return top+(height-top-bottom)*(1-Math.max(0,Math.min(100,score))/100);}
     var grid=[0,25,50,75,100].map(function(v){return '<path d="M'+left+' '+y(v)+' H'+(width-right)+'" stroke="var(--line)"/><text x="0" y="'+(y(v)+4)+'" fill="var(--ink3)" font-size="11">'+v+'</text>';}).join("");
-    var line="",previous=false,marks="";
+    var line="",gaps="",previous=null,marks="";
     points.forEach(function(p,i){
-      if(p.score==null){previous=false;return;}
-      line+=(previous?" L":" M")+x(i).toFixed(1)+" "+y(p.score).toFixed(1);previous=true;
-      marks+='<circle cx="'+x(i)+'" cy="'+y(p.score)+'" r="4" fill="var(--card)" stroke="var(--acc)" stroke-width="2"/><text x="'+x(i)+'" y="'+(y(p.score)-8)+'" text-anchor="middle" fill="var(--ink2)" font-size="11">'+Number(p.score)+'</text>';
+      if(p.score==null)return;
+      var px=x(i).toFixed(1), py=y(p.score).toFixed(1);
+      if(previous!=null && i===previous+1) line+=" L"+px+" "+py;
+      else {
+        line+=" M"+px+" "+py;
+        if(previous!=null) gaps+=" M"+x(previous).toFixed(1)+" "+y(points[previous].score).toFixed(1)+" L"+px+" "+py;
+      }
+      previous=i;
+      marks+='<g class="audit-trend-point"><title>'+new Date(p.from).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})+': '+Number(p.score)+' из 100</title><circle cx="'+px+'" cy="'+py+'" r="4" fill="var(--card)" stroke="var(--acc)" stroke-width="2"/><text x="'+px+'" y="'+(y(p.score)-8)+'" text-anchor="middle" fill="var(--ink2)" font-size="11">'+Number(p.score)+'</text></g>';
     });
     var labels=points.map(function(p,i){if(i%Math.max(1,Math.ceil(points.length/7))!==0)return "";var label=new Date(p.from).toLocaleDateString("ru-RU",{day:"numeric",month:"short",timeZone:"Europe/Moscow"});return '<text x="'+x(i)+'" y="'+(height-5)+'" text-anchor="middle" fill="var(--ink3)" font-size="10">'+label+'</text>';}).join("");
-    card.appendChild(h("div",{class:"audit-trend-plot",html:'<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="Динамика средней оценки">'+grid+'<path d="'+line+'" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round"/>'+marks+labels+'</svg>'}));
+    card.appendChild(h("div",{class:"audit-trend-plot",html:'<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="Динамика средней оценки. Пунктир соединяет периоды без оценок.">'+grid+'<path d="'+gaps+'" class="audit-trend-gap" fill="none" stroke="var(--acc)" stroke-width="2" stroke-dasharray="5 5"/><path class="audit-trend-line" pathLength="1" d="'+line+'" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>'+marks+labels+'</svg>'}));
+    if(gaps)card.appendChild(h("p",{class:"audit-trend-note"},["Пунктир соединяет оценки через периоды без звонков."]));
     return card;
   }
   function auditStat(label,value,note,kind){
@@ -824,6 +832,25 @@
       h("strong",{class:"audit-stat-value"},[value]),
       h("span",{class:"audit-stat-note"},[note])
     ]);
+  }
+  function animateAuditStats(stats) {
+    if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+    stats.querySelectorAll(".audit-stat-value").forEach(function(el){
+      var final=el.textContent;
+      if(!/^\d+%?$/.test(final))return;
+      var target=parseInt(final,10),suffix=final.endsWith("%")?"%":"";
+      if(!target)return;
+      var start=null;
+      function frame(time){
+        if(!el.isConnected)return;
+        if(start===null)start=time;
+        var progress=Math.min(1,(time-start)/550);
+        el.textContent=Math.round(target*(1-Math.pow(1-progress,3)))+suffix;
+        if(progress<1)requestAnimationFrame(frame);
+        else el.textContent=final;
+      }
+      requestAnimationFrame(frame);
+    });
   }
   function auditDuration(seconds){
     var total=Math.max(0,Math.round(Number(seconds)||0)), minutes=Math.floor(total/60), rest=total%60;

@@ -720,6 +720,16 @@ textarea.inp { resize: vertical; font: inherit; }
 .audit-date-popover .inp { width:100%; min-width:0; }
 .audit-trend-plot { padding:14px 18px; }
 .audit-trend-plot svg { display:block; width:100%; height:auto; max-height:290px; }
+.audit-trend-note { margin:0; padding:0 18px 12px; color:var(--ink3); font-size:11px; }
+@media screen and (prefers-reduced-motion:no-preference) {
+  .audit-trend-line { stroke-dasharray:1; stroke-dashoffset:0; animation:audit-line-draw 850ms ease-out both; }
+  .audit-trend-point { animation:audit-point-in 450ms ease-out 350ms both; }
+}
+@keyframes audit-line-draw { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
+@keyframes audit-point-in { from { opacity:0; } to { opacity:1; } }
+@media print {
+  .audit-trend-line,.audit-trend-point { animation:none !important; }
+}
 .audit-insight-grid { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(0,1fr); gap:12px; }
 .audit-insight-grid .audit-focus { grid-template-columns:minmax(0,1fr); }
 .audit-insight-grid .audit-risk { border-left:0; border-top:1px solid var(--line); }
