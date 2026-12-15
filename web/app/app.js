@@ -1015,7 +1015,7 @@
       var avgScore = scored.length ? Math.round(scored.reduce(function (s, c) { return s + c.score; }, 0) / scored.length) : null;
       var lostN = list.filter(function (c) { return c.loss_at != null; }).length;
       box.appendChild(h("p", { class: "sub2", style: "margin:10px 0 0" }, [
-        "Показано " + list.length + " из " + callF.total + (avgScore != null ? " · средняя оценка на странице " + avgScore + " из 100" : "") + (lostN ? " · без подтверждённого следующего шага: " + lostN : "") + ". Это сигнал риска, не подтверждение потерянной сделки. Звонки «не дозвонился до ЛПР» не влияют на оценки, рейтинг и аналитику."
+        "Показано " + list.length + " из " + callF.total + (avgScore != null ? " · средняя оценка на странице " + avgScore + " из 100" : "") + (lostN ? " · без подтверждённого следующего шага: " + lostN : "") + ""
       ]));
       box.appendChild(h("div", { class: "pager" }, [
         h("button", { class: "btn ghost sm", type: "button", disabled: callF.offset <= 0, onclick: function () { callF.offset = Math.max(0, callF.offset - callF.limit); load(); } }, ["Назад"]),
