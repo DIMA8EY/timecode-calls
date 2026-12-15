@@ -39,6 +39,11 @@ header.nav { position: sticky; top: 0; z-index: 40; background: rgba(11, 10, 9, 
 .nav nav a { text-decoration: none; }
 .nav nav a:hover, .nav nav a[aria-current] { color: var(--ash); }
 @media (max-width: 860px) { .nav nav { display: none; } }
+@media (max-width: 520px) {
+  .nav .wrap { height: auto; min-height: 60px; padding-block: 10px; gap: 8px 12px; flex-wrap: wrap; }
+  .nav .logo { min-width: 0; }
+  .nav .btn { max-width: 100%; white-space: normal; text-align: center; }
+}
 
 /* хлебные крошки */
 .crumbs { font-size: 13.5px; color: var(--smoke2); padding-top: 36px; }
