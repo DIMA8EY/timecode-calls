@@ -1,0 +1,19 @@
+{
+  "name": "timecode-dashboard-ui",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "build": "esbuild index.js --bundle --minify --define:process.env.NODE_ENV='production' --outfile=../web/app/dashboard-ui.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "private": true
+}

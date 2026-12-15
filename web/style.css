@@ -928,3 +928,17 @@ textarea.inp { resize: vertical; font: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .admin-partner-card.admin-row-deleting { animation:none; }
 }
+
+/* Dashboard figures and responsive weekly chart */
+.kpi .dashboard-value, .dashboard-trend text { font-family:var(--f); font-variant-numeric:tabular-nums; }
+.dashboard-trend-plot { padding:14px 18px; min-width:0; }
+.dashboard-trend-plot svg { display:block; width:100%; height:auto; overflow:visible; }
+@media screen and (prefers-reduced-motion:no-preference) {
+  .dashboard-trend-line { stroke-dasharray:1; stroke-dashoffset:0; animation:audit-line-draw 900ms ease-out both; }
+  .dashboard-trend-area { animation:dashboard-area-in 850ms ease-out both; }
+  .dashboard-trend-point { animation:audit-point-in 350ms ease-out both; }
+}
+@keyframes dashboard-area-in { from { opacity:0; } to { opacity:.09; } }
+@media print, (prefers-reduced-motion:reduce) {
+  .dashboard-trend-line, .dashboard-trend-area, .dashboard-trend-point { animation:none !important; }
+}

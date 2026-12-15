@@ -614,6 +614,7 @@
         s.noContact ? kpi("Дозвон до ЛПР", s.total + " из " + s.attempts, "Без разговора: " + s.noContact) : null
       ]));
       if (me.role !== "mgr") box.appendChild(moneyCard(s.money));
+      animateDashboardValues(box);
       box.appendChild(weeksChart(s.weeks));
       if (me.role !== "mgr") { var fc = forecastLine(s.weeks); if (fc) box.appendChild(fc); }
       var g = h("div", { class: "grid g2" }, []);
@@ -914,40 +915,55 @@
     }).catch(function(e){fail(box,e);});
   }
   function money(n) { return Number(n).toLocaleString("ru-RU") + " ₽"; }
+  function dashboardValue(label, value, format, note) {
+    var el=kpi(label,format(value),note||"");
+    var number=el.querySelector(".v");
+    number.classList.add("dashboard-value");
+    number.dataset.target=String(value);
+    number._format=format;
+    return el;
+  }
+  function animateDashboardValues(root) {
+    if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+    root.querySelectorAll(".dashboard-value").forEach(function(el,i){
+      var target=Number(el.dataset.target);
+      if(!Number.isFinite(target)||target===0)return;
+      var start=null, format=el._format;
+      function frame(t){
+        if(!el.isConnected)return;
+        if(start===null)start=t;
+        var p=Math.max(0,Math.min(1,(t-start-i*70)/650));
+        el.textContent=format(Math.round(target*(1-Math.pow(1-p,3))));
+        if(p<1)requestAnimationFrame(frame);else el.textContent=format(target);
+      }
+      requestAnimationFrame(frame);
+    });
+  }
   function moneyCard(m) {
     var body;
     if (!m.avgCheck) {
       body = h("div", { style: "padding:15px 17px" }, [
-        h("p", { class: "sub2", style: "margin:0 0 12px" }, ["Укажите средний чек — и здесь появится условный ориентир риска по звонкам с провалом одного из двух самых весомых критериев. Это не означает, что каждая такая сделка потеряна. За 30 дней таких звонков: " + m.lostCalls + "."]),
+        h("p", { class: "sub2", style: "margin:0 0 12px" }, ["Укажите средний чек, чтобы увидеть оценку риска потерь."]),
         me.role === "owner" ? h("button", { class: "btn", type: "button", onclick: function () { go("settings"); } }, ["Указать средний чек"]) : h("span", { class: "sub2" }, ["Средний чек задаёт владелец."])
       ]);
     } else {
-      body = h("div", { class: "kpis", style: "padding:15px 17px" }, [
-        kpi("Оценка риска потерь за 30 дней", money(m.potentialLoss), "по звонкам с провалом одного из двух самых весомых критериев"),
-        kpi("Звонков с сильным сигналом риска", String(m.lostCalls), ""),
-        kpi("Средний чек", money(m.avgCheck), "")
+      body = h("div", { class: "kpis dashboard-money", style: "padding:15px 17px" }, [
+        dashboardValue("Оценка риска потерь за 30 дней",Number(m.potentialLoss)||0,money),
+        dashboardValue("Звонков с высоким сигналом риска",Number(m.lostCalls)||0,String),
+        dashboardValue("Средний чек",Number(m.avgCheck)||0,money)
       ]);
     }
-    return h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Деньги"]), m.avgCheck ? h("span", { class: "hint" }, ["риск × чек"]) : null]), body]);
+    return h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Деньги"])]), body]);
   }
   function weeksChart(weeks) {
-    var w = 700, ht = 220, pad = 32, pts = [], vals = weeks.filter(function (x) { return x.score != null; });
-    weeks.forEach(function (x, i) { if (x.score != null) pts.push([pad + i * (w - pad * 2) / Math.max(1,weeks.length - 1), ht - 32 - x.score / 100 * (ht - 56), x.score]); });
-    var d = pts.map(function (p, i) { return (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1); }).join(" ");
-    var svg = '<svg viewBox="0 0 ' + w + " " + ht + '" style="display:block;width:100%;height:auto;max-height:300px" role="img" aria-label="Средняя оценка по неделям">' +
-      [0,25,50,75,100].map(function(v){var y=ht-32-v/100*(ht-56);return '<path d="M'+pad+' '+y+' H'+(w-pad)+'" stroke="var(--line)" stroke-dasharray="4 5"/><text x="2" y="'+(y+4)+'" font-size="10" fill="var(--ink3)">'+v+'</text>';}).join("") +
-      (pts.length>1?'<path d="'+d+' L'+pts[pts.length-1][0]+' '+(ht-32)+' L'+pts[0][0]+' '+(ht-32)+' Z" fill="var(--acc)" opacity=".09"/>':"") +
-      (pts.length > 1 ? '<path d="' + d + '" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round"/>' : "") +
-      pts.map(function (p) {
-        return '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="4" fill="var(--acc)" stroke="var(--card)" stroke-width="2"/>' +
-          '<text x="' + p[0].toFixed(1) + '" y="' + (p[1] - 10).toFixed(1) + '" text-anchor="middle" font-family="var(--m)" font-size="11" fill="var(--ink2)">' + Number(p[2]) + "</text>";
-      }).join("") +
-      '<text x="' + pad + '" y="' + (ht - 4) + '" font-family="var(--m)" font-size="11" fill="var(--ink3)">Начало периода</text>' +
-      '<text x="' + (w - pad) + '" y="' + (ht - 4) + '" text-anchor="end" font-family="var(--m)" font-size="11" fill="var(--ink3)">эта неделя</text></svg>';
-    return h("div", { class: "card" }, [
-      h("div", { class: "ch" }, [h("h2", {}, ["Средняя оценка по неделям"]), h("span", { class: "hint" }, ["из 100"])]),
-      vals.length ? h("div", { style: "padding:14px 17px", html: svg }) : h("div", { class: "empty" }, ["Пока мало данных для графика"])
-    ]);
+    var mount=h("div",{class:"dashboard-chart-mount"});
+    if(window.TimecodeDashboard){
+      var unmount=window.TimecodeDashboard.mountWeeklyChart(mount,weeks);
+      leaveHook=unmount;
+    } else {
+      mount.appendChild(h("div",{class:"empty"},["График временно недоступен"]));
+    }
+    return mount;
   }
   function managersCard(list) {
     return h("div", { class: "card" }, [
