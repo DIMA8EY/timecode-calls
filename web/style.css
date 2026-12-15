@@ -942,3 +942,14 @@ textarea.inp { resize: vertical; font: inherit; }
 @media print, (prefers-reduced-motion:reduce) {
   .dashboard-trend-line, .dashboard-trend-area, .dashboard-trend-point { animation:none !important; }
 }
+.dashboard-trend-canvas { position:relative; min-width:0; }
+.dashboard-trend-canvas svg { touch-action:pan-y; }
+.dashboard-trend-point { outline:none; cursor:crosshair; }
+.dashboard-trend-point:focus-visible circle:not(:first-child) { stroke:var(--ink); }
+.dashboard-trend-tooltip {
+  position:absolute; z-index:2; pointer-events:none; width:160px; max-width:calc(100% - 8px);
+  display:grid; gap:4px; padding:9px 10px; border:1px solid var(--line); border-radius:9px;
+  background:var(--card); color:var(--ink); box-shadow:0 4px 16px #0002; font-size:11px; line-height:1.35;
+}
+.dashboard-trend-tooltip span { display:flex; justify-content:space-between; gap:4px; color:var(--ink2); }
+@media print { .dashboard-trend-tooltip { display:none; } }

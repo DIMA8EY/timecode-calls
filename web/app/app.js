@@ -932,8 +932,8 @@
       function frame(t){
         if(!el.isConnected)return;
         if(start===null)start=t;
-        var p=Math.max(0,Math.min(1,(t-start-i*70)/650));
-        el.textContent=format(Math.round(target*(1-Math.pow(1-p,3))));
+        var p=Math.max(0,Math.min(1,(t-start-i*80)/1450));
+        el.textContent=format(Math.round(target*(p*p*(3-2*p))));
         if(p<1)requestAnimationFrame(frame);else el.textContent=format(target);
       }
       requestAnimationFrame(frame);
