@@ -593,7 +593,13 @@
     }
     var cached=dashboardCache;
     var box=cached?cached.box:h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
-    if(cached)box.classList.add("dashboard-settled");
+    if(cached){
+      box.classList.add("dashboard-settled");
+      box.querySelectorAll(".dashboard-value").forEach(function(el){
+        el._animationVersion=(el._animationVersion||0)+1;
+        if(el._format)el.textContent=el._format(Number(el.dataset.target));
+      });
+    }
     r.appendChild(box);
     api("/api/stats").then(function (s) {
       if(!box.isConnected || state.screen!=="dash")return;
@@ -601,10 +607,13 @@
       if(cached && cached.signature===signature){
         var summary=box.querySelector(".problem-summary");
         if(summary)refreshDashboardProblems(summary);
-        animateDashboardValues(box);
         return;
       }
       var previousSummary=cached?box.querySelector(".problem-summary"):null;
+      var previousValues=new Map();
+      if(cached)box.querySelectorAll(".dashboard-value").forEach(function(el){
+        previousValues.set(el.dataset.metric,Number(el.dataset.target));
+      });
       if(cached && cached.unmount)cached.unmount();
       if(!cached)box.classList.remove("dashboard-settled");
       box.innerHTML = "";
@@ -656,7 +665,7 @@
         s.noContact ? dashboardValue("Дозвон до ЛПР",Number(s.total)||0,function(n){return n+" из "+s.attempts;},"Без разговора: "+s.noContact) : null
       ]));
       if (me.role !== "mgr") box.appendChild(moneyCard(s.money));
-      animateDashboardValues(box);
+      animateDashboardValues(box,cached?previousValues:null);
       var chartMount=weeksChart(s.weeks);
       dashboardCache.unmount=chartMount._unmount;
       box.appendChild(chartMount);
@@ -968,21 +977,28 @@
     var number=el.querySelector(".v");
     number.classList.add("dashboard-value");
     number.dataset.target=String(value);
+    number.dataset.metric=label;
     number._format=format;
     return el;
   }
-  function animateDashboardValues(root) {
-    if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+  function animateDashboardValues(root,previousValues) {
+    var reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     root.querySelectorAll(".dashboard-value").forEach(function(el,i){
-      var target=Number(el.dataset.target);
-      if(!Number.isFinite(target)||target===0)return;
-      var start=null, format=el._format, version=(el._animationVersion||0)+1;
+      var target=Number(el.dataset.target), format=el._format;
+      var from=previousValues ? previousValues.get(el.dataset.metric) : 0;
+      // Returning to the dashboard keeps existing values. Only changes animate.
+      if(reduced || !Number.isFinite(target) || !Number.isFinite(from) || from===target){
+        if(Number.isFinite(target))el.textContent=format(target);
+        return;
+      }
+      var start=null, version=(el._animationVersion||0)+1;
       el._animationVersion=version;
+      el.textContent=format(from);
       function frame(t){
         if(!el.isConnected || el._animationVersion!==version)return;
         if(start===null)start=t;
-        var p=Math.max(0,Math.min(1,(t-start-i*80)/1450));
-        el.textContent=format(Math.round(target*(p*p*(3-2*p))));
+        var p=Math.max(0,Math.min(1,(t-start-(previousValues?0:i*80))/1450));
+        el.textContent=format(Math.round(from+(target-from)*(p*p*(3-2*p))));
         if(p<1)requestAnimationFrame(frame);else el.textContent=format(target);
       }
       requestAnimationFrame(frame);
