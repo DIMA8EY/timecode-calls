@@ -795,7 +795,7 @@ footer a:hover { color: var(--ash); }
   var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   /* ---------- окно кабинета: настоящий звук, перемотка, разбор ---------- */
-  fetch("/assets/demo-call.json").then(function (r) { if (!r.ok) throw new Error("Не удалось загрузить демонстрационный пример"); return r.json(); }).then(function (demoCall) {
+  fetch("/assets/demo-call.json?v=criteria-2").then(function (r) { if (!r.ok) throw new Error("Не удалось загрузить демонстрационный пример"); return r.json(); }).then(function (demoCall) {
   var LINES = demoCall.transcript.map(function (line) { return { s: line.at, w: line.speaker, m: line.manager ? 1 : 0, loss: line.loss ? 1 : 0, x: line.text }; });
   var PEAKS = demoCall.waveform, LOSS = demoCall.lossAt, BARS = PEAKS.length, SRC = demoCall.audio, dur = demoCall.duration;
   var app = $("player"), stage = $("stage"), wave = $("plWave"), flag = $("plFlag"), linesBox = $("plLines"),
