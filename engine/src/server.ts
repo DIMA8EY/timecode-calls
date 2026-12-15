@@ -1284,7 +1284,10 @@ const server = http.createServer(async (req, res) => {
       if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");
       const params = new URL(req.url || "", "http://x").searchParams;
       const fromRaw = params.get("from"), toRaw = params.get("to");
-      if (!fromRaw && !toRaw) return send(res, 200, store.auditReport(user));
+      const managerRaw=params.get("manager");
+      if (managerRaw && (!/^\d+$/.test(managerRaw) || !Number.isSafeInteger(Number(managerRaw)) || Number(managerRaw)<1)) throw new HttpError(400,"Некорректный менеджер");
+      const managerId=managerRaw?Number(managerRaw):undefined;
+      if (!fromRaw && !toRaw) return send(res, 200, store.auditReport(user,undefined,undefined,managerId));
       const parseDate = (value: string | null) => {
         if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new HttpError(400, "Укажите даты начала и конца периода");
         const calendarDate = new Date(value + "T00:00:00Z");
@@ -1293,7 +1296,7 @@ const server = http.createServer(async (req, res) => {
       };
       const from = parseDate(fromRaw), to = parseDate(toRaw) + 24 * 60 * 60 * 1000;
       if (from >= to) throw new HttpError(400, "Дата начала должна быть не позже даты конца");
-      return send(res, 200, store.auditReport(user, from, to));
+      return send(res, 200, store.auditReport(user, from, to, managerId));
     }
     if (req.method === "GET" && url === "/api/problems") {
       if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");

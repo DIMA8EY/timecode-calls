@@ -258,6 +258,21 @@ describe("управленческий аудит", () => {
     expect(a.averageScore).toBeNull(); expect(a.withoutNextStep).toBeNull();
     expect(a.potentialLoss).toBeNull(); expect(a.recommendations).toEqual([]);
   });
+  it("фильтрует отчёт и динамику по менеджеру своей компании", async () => {
+    const owner=await s.registerCompany("Фильтры","Оля","audit-filter@example.test","password123");
+    const manager=await s.addUser(owner.company_id,"Иван","audit-filter-m@example.test","mgr","password123");
+    const other=await s.registerCompany("Другая","Оля","audit-filter-other@example.test","password123");
+    const foreign=await s.addUser(other.company_id,"Другой","audit-filter-foreign@example.test","mgr","password123");
+    const id=s.createCall(owner.company_id,owner.id,manager.id,"filter.mp3");
+    s.finishCall(id,{duration:90,score:75,lossAt:null,rejected:0,model:"test",mock:false,transcript:{lines:[]},findings:[]});
+    const from=Date.now()-86400000,to=Date.now()+86400000;
+    const report=s.auditReport(owner,from,to,manager.id);
+    expect(report.calls).toBe(1);
+    expect(report.trend.reduce((n,p)=>n+p.calls,0)).toBe(1);
+    expect(report.trend.find(p=>p.calls)?.score).toBe(75);
+    expect(report.managers).toEqual([{id:manager.id,name:"Иван"}]);
+    expect(()=>s.auditReport(owner,from,to,foreign.id)).toThrow(/Менеджер не найден/);
+  });
 });
 
 describe("трекер проблем", () => {

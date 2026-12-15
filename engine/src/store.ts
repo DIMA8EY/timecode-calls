@@ -1697,11 +1697,14 @@ export function stats(user: User) {
 }
 
 /** Управленческий аудит строится только на завершённых реальных разговорах с подтверждённым разбором. */
-export function auditReport(user: User, from?: number, to?: number) {
+export function auditReport(user: User, from?: number, to?: number, managerId?: number) {
   if (user.role === "mgr") throw new UserError("Нет доступа");
   const explicitRange = from != null && to != null;
-  const dateFilter = explicitRange ? " AND created >= ? AND created < ?" : "";
+  const managers = db.prepare("SELECT id,name FROM users WHERE company_id=? AND role='mgr' ORDER BY name").all(user.company_id) as {id:number;name:string}[];
+  if (managerId != null && !managers.some(m=>m.id===managerId)) throw new UserError("Менеджер не найден");
+  const dateFilter = (explicitRange ? " AND created >= ? AND created < ?" : "") + (managerId != null ? " AND manager_id = ?" : "");
   const queryArgs: number[] = explicitRange ? [user.company_id, from!, to!] : [user.company_id];
+  if (managerId != null) queryArgs.push(managerId);
   const candidates = db.prepare(`SELECT id, created, duration, score, loss_at, findings, transcript FROM calls
     WHERE company_id = ?${dateFilter} AND status='done' AND kind='talk' AND mock=0 AND duration > 0 AND score IS NOT NULL
     ORDER BY created DESC LIMIT 5001`).all(...queryArgs) as { id:number; created:number; duration:number|null; score:number; loss_at:number|null; findings:string|null; transcript:string|null }[];
@@ -1743,7 +1746,18 @@ export function auditReport(user: User, from?: number, to?: number) {
   const avgCheck = getAvgCheck(user.company_id);
   const lostCalls = rows.filter(c=>c.loss_at!==null).length;
   const selectedDates = rows.map(c=>c.created).sort((a,b)=>a-b);
+  const trend: {from:number; score:number|null; calls:number}[] = [];
+  const trendFrom = explicitRange ? from! : selectedDates[0];
+  const trendTo = explicitRange ? to! : (selectedDates.length ? selectedDates[selectedDates.length-1]!+1 : undefined);
+  if (trendFrom != null && trendTo != null && trendTo > trendFrom) {
+    const bucket = trendTo-trendFrom<=14*86400000 ? 86400000 : Math.max(7*86400000, Math.ceil((trendTo-trendFrom)/ (52*7*86400000))*7*86400000);
+    for (let start=trendFrom;start<trendTo;start+=bucket) {
+      const points=rows.filter(c=>c.created>=start&&c.created<start+bucket);
+      trend.push({from:start,calls:points.length,score:points.length?Math.round(points.reduce((sum,c)=>sum+c.score,0)/points.length):null});
+    }
+  }
   return {ready, minimumCalls:3, calls:rows.length, duration, truncated, volumeLimitSeconds:AUDIT_VOLUME_LIMIT_SECONDS,
+    managers, managerId:managerId??null, trend, trendUnit: explicitRange && to!-from!<=14*86400000 ? "day" : "week",
     periodFrom:explicitRange?from:selectedDates[0]??null, periodTo:explicitRange?to!-1:selectedDates[selectedDates.length-1]??null,
     averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,
     topErrors:top, withoutNextStep:rows.length?Math.round(withoutStep/rows.length*100):null, withoutNextStepCalls:withoutStep,
