@@ -526,6 +526,12 @@ textarea.inp { resize: vertical; font: inherit; }
 .agrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 16px; }
 .radarbox { max-width: 380px; margin: 6px auto 0; }
 .radar { width: 100%; height: auto; overflow: visible; }
+.radar-shape { transition:fill-opacity .25s, stroke-width .25s; }
+.radarbox:has(.radar-point:hover) .radar-shape, .radarbox:has(.radar-point:focus-visible) .radar-shape { fill-opacity:.32; stroke-width:2.5; }
+.radar-point { cursor:crosshair; outline:none; }
+.radar-point circle:last-child { transform-box:fill-box; transform-origin:center; transition:transform .2s, filter .2s; }
+.radar-point:hover circle:last-child, .radar-point:focus-visible circle:last-child { transform:scale(1.7); filter:drop-shadow(0 0 4px var(--acc)); }
+@media (prefers-reduced-motion:reduce) { .radar-shape,.radar-point circle:last-child { transition:none; } }
 .trend { width: 100%; height: auto; }
 .hbar { margin-bottom: 11px; }
 .hbar .bar-l { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; margin-bottom: 5px; }

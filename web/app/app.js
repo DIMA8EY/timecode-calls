@@ -2121,10 +2121,14 @@
     });
     items.forEach(function (_, i) { var p = pt(i, 1); root.appendChild(svg("line", { x1: C, y1: C, x2: p[0], y2: p[1], stroke: "var(--line)" })); });
     var poly = items.map(function (x, i) { return pt(i, (x.pct || 0) / 100).join(","); }).join(" ");
-    root.appendChild(svg("polygon", { points: poly, fill: "var(--acc)", "fill-opacity": ".22", stroke: "var(--acc)", "stroke-width": "2" }));
+    root.appendChild(svg("polygon", { points: poly, class:"radar-shape", fill: "var(--acc)", "fill-opacity": ".22", stroke: "var(--acc)", "stroke-width": "2" }));
     items.forEach(function (x, i) {
       var d = pt(i, (x.pct || 0) / 100), l = pt(i, 1.2);
-      root.appendChild(svg("circle", { cx: d[0], cy: d[1], r: 3.5, fill: "var(--acc)" }));
+      var point=svg("g",{class:"radar-point",tabindex:"0",role:"img","aria-label":x.block+": "+(x.pct==null?"нет данных":x.pct+"%")});
+      point.appendChild(svg("title",{},[x.block+": "+(x.pct==null?"нет данных":x.pct+"%")]));
+      point.appendChild(svg("circle",{cx:d[0],cy:d[1],r:12,fill:"transparent"}));
+      point.appendChild(svg("circle",{cx:d[0],cy:d[1],r:4,fill:"var(--acc)"}));
+      root.appendChild(point);
       var anchor = l[0] < C - 8 ? "end" : l[0] > C + 8 ? "start" : "middle";
       root.appendChild(svg("text", { x: l[0], y: l[1] - 2, "text-anchor": anchor, "font-size": "11.5", fill: "var(--ink2)" }, [x.block]));
       root.appendChild(svg("text", { x: l[0], y: l[1] + 12, "text-anchor": anchor, "font-size": "12.5", "font-weight": "700", fill: "var(--ink)" }, [x.pct == null ? "—" : x.pct + "%"]));
@@ -2183,14 +2187,14 @@
       box.appendChild(h("div", { class: "agrid" }, [
         h("div", { class: "card p" }, [h("b", {}, ["Разбор звонка по этапам"]), h("div", { class: "radarbox" }, [radarChart(a.radar)])]),
         h("div", { class: "card p" }, [h("b", {}, ["Воронка внутри звонка"]), h("p", { class: "sub2", style: "margin:4px 0 12px" }, ["Доля звонков, где менеджер дошёл до этапа и сделал на нём хотя бы что-то из нужного."]),
-          h("div", {}, a.funnel.map(function (f) { return barRow(f.block, f.pct, f.pct + "% · " + f.calls + " зв.", f.pct >= 70 ? "good" : f.pct >= 40 ? "warn" : "bad"); }))])
+          h("div", {}, a.funnel.map(function (f) { return barRow(STAGE_LABELS[f.block] || (f.block==="Решение"?"Презентация":f.block), f.pct, f.pct + "% · " + auditPlural(f.calls,"звонок","звонка","звонков"), f.pct >= 70 ? "good" : f.pct >= 40 ? "warn" : "bad"); }))])
       ]));
       box.appendChild(weeksChart(a.trend));
       box.appendChild(h("div", { class: "agrid" }, [
         h("div", { class: "card p" }, [h("b", {}, ["Длительность звонков"]), h("div", { style: "margin-top:12px" }, a.hist.map(function (x) { return barRow(x.label, x.pct, x.pct + "%", x.label === "4–6 мин" ? "good" : ""); }))])
       ]));
       box.appendChild(h("div", { class: "card p" }, [h("b", {}, ["Что западает чаще всего"]), h("p", { class: "sub2", style: "margin:4px 0 12px" }, ["Пункты карты, которые менеджеры чаще всего не выполняют."]),
-        a.weakest.length ? h("div", {}, a.weakest.map(function (w) { return barRow(w.code + " · " + w.title, w.share, w.share + "% · " + w.seen + " зв.", "bad"); })) : h("div", { class: "sub2" }, ["Пока нечего показать."])]));
+        a.weakest.length ? h("div", {}, a.weakest.map(function (w) { return barRow(w.code + " · " + w.title, w.share, w.share + "% · " + auditPlural(w.failed,"звонок","звонка","звонков") + " из " + w.seen, "bad"); })) : h("div", { class: "sub2" }, ["Пока нечего показать."])]));
     }).catch(function (e) { fail(box, e); });
   }
 

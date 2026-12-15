@@ -2026,7 +2026,7 @@ export function analytics(user: User, days: number, managerId: number | null) {
     const inW = rows.filter((c) => c.created >= from && c.created < to);
     trend.push({ from, calls: inW.length, score: inW.length ? Math.round(inW.reduce((s, c) => s + c.score, 0) / inW.length) : null });
   }
-  const weakest = [...crit.entries()].map(([code, e]) => ({ code, title: byCode.get(code)?.title ?? code, share: Math.round((e.bad / e.seen) * 100), seen: e.seen }))
+  const weakest = [...crit.entries()].map(([code, e]) => ({ code, title: byCode.get(code)?.title ?? code, share: Math.round((e.bad / e.seen) * 100), seen: e.seen, failed:e.bad }))
     .sort((a, b) => b.share - a.share || b.seen - a.seen).slice(0, 5);
   const avg = n ? Math.round(rows.reduce((s, c) => s + c.score, 0) / n) : null;
   const managers = user.role === "mgr" ? [] : (db.prepare("SELECT id, name FROM users WHERE company_id = ? AND role = 'mgr' ORDER BY name").all(user.company_id) as { id: number; name: string }[]);
