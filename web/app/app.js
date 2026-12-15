@@ -2206,7 +2206,6 @@
       return h("button", { type: "button", "aria-pressed": String(d === rankDays), onclick: function () { rankDays = d; go("rank"); } }, [d ? d + " дней" : "Всё время"]);
     }));
     r.appendChild(bar);
-    r.appendChild(h("p", { class: "sub2 rank-explainer" }, ["Место считается по среднему баллу оценённых завершённых разговоров с ЛПР. Если за выбранный период таких звонков нет, место не присваивается."]));
     r.appendChild(box);
     api("/api/ranking?days=" + rankDays).then(function (d) {
       box.innerHTML = "";
@@ -2610,6 +2609,21 @@
       var bitrixPairBox = h("div", { hidden:true, class:"crm-subsection" });
       var bitrixPairButton = h("button", { class:"btn", type:"button", disabled:!bitrixOAuth.configured || !d.crmConnections || !d.crmConnections.configured }, ["Создать код подключения"]);
       var bitrixPairOpen = h("a", { class:"btn ghost", target:"_blank", rel:"noopener", hidden:true }, ["Открыть Таймкод в Битрикс24"]);
+      var bitrixAppOpen = h("a", { class:"btn ghost", target:"_blank", rel:"noopener", hidden:true }, ["Открыть Таймкод в Битрикс24"]);
+      function setBitrixApplicationUrl(applicationUrl) {
+        var available = typeof applicationUrl === "string" && /^https:\/\//i.test(applicationUrl);
+        bitrixAppOpen.hidden = !available;
+        bitrixPairOpen.hidden = !available;
+        if (available) {
+          bitrixAppOpen.href = applicationUrl;
+          bitrixPairOpen.href = applicationUrl;
+        }
+      }
+      if (bitrix.connected && bitrix.authType === "oauth") {
+        api("/api/integrations/bitrix24/application-url").then(function (result) {
+          setBitrixApplicationUrl(result.applicationUrl);
+        }).catch(function () {});
+      }
       var bitrixStaffButton = h("button", {class:"btn ghost sm",type:"button",onclick:function(){
         state.focusCrmTeam=true;
         go("team");
@@ -2621,7 +2635,7 @@
           bitrixStaffButton
         ]) : null;
       var bitrixPairCopy = h("button", { class:"btn ghost", type:"button" }, ["Скопировать код"]);
-      bitrixPairButton.addEventListener("click",function(){bitrixPairButton.disabled=true;bitrixMsg.hidden=true;jpost("/api/integrations/bitrix24/pair-code",{}).then(function(result){bitrixPairCode.textContent=result.code;bitrixPairOpen.hidden=!result.applicationUrl;if(result.applicationUrl)bitrixPairOpen.href=result.applicationUrl;bitrixPairBox.hidden=false;bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent=result.applicationUrl?"Скопируйте код, откройте приложение Таймкод в Битрикс24 и вставьте его в настройку подключения.":"Код действует 15 минут. Откройте установленное приложение Таймкод в Битрикс24 и вставьте код в настройку подключения.";}).catch(function(e){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent=e.message;}).finally(function(){bitrixPairButton.disabled=false;});});
+      bitrixPairButton.addEventListener("click",function(){bitrixPairButton.disabled=true;bitrixMsg.hidden=true;jpost("/api/integrations/bitrix24/pair-code",{}).then(function(result){bitrixPairCode.textContent=result.code;setBitrixApplicationUrl(result.applicationUrl);bitrixPairBox.hidden=false;bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent=result.applicationUrl?"Скопируйте код, откройте приложение Таймкод в Битрикс24 и вставьте его в настройку подключения.":"Код действует 15 минут. Откройте установленное приложение Таймкод в Битрикс24 и вставьте код в настройку подключения.";}).catch(function(e){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent=e.message;}).finally(function(){bitrixPairButton.disabled=false;});});
       bitrixPairCopy.addEventListener("click",function(){if(!bitrixPairCode.textContent||!navigator.clipboard)return;navigator.clipboard.writeText(bitrixPairCode.textContent).then(function(){bitrixMsg.hidden=false;bitrixMsg.className="ok-msg";bitrixMsg.textContent="Одноразовый код скопирован.";}).catch(function(){bitrixMsg.hidden=false;bitrixMsg.className="err";bitrixMsg.textContent="Не удалось скопировать код. Выделите его и скопируйте вручную.";});});
       bitrixPairBox.replaceChildren(h("b",{},["Одноразовый код подключения"]),h("p",{class:"sub2"},["Действует 15 минут. Сначала скопируйте код, затем откройте приложение в Битрикс24 и вставьте его в настройку подключения."]),bitrixPairCode,h("div",{class:"row-flex bitrix-pair-actions"},[bitrixPairCopy,bitrixPairOpen]));
       var bitrixDisconnect = h("button", { class: "btn ghost sm integration-danger", type: "button" }, ["Отключить"]);
@@ -2701,7 +2715,7 @@
         h("p", { class: "sub2", style: "margin:6px 0 12px" }, [bitrix.connected ? "Портал подключён. Новые звонки проверяются автоматически." : "Нажмите «Подключить через Bitrix24» и подтвердите доступ. Адрес портала нужен для входа в ваш Битрикс24."]),
         bitrixStatus, bitrixMsg,
         !bitrix.connected ? bitrixPortal : null,
-        h("div",{class:"row-flex integration-actions",style:"margin:8px 0"},[bitrixConnect,bitrix.connected?bitrixDisconnect:null]),
+        h("div",{class:"row-flex integration-actions",style:"margin:8px 0"},[bitrixConnect,bitrix.connected?bitrixAppOpen:null,bitrix.connected?bitrixDisconnect:null]),
         bitrixStaffNotice,
         bitrix.connected ? bitrixHistory : null,
         h("details", { class:"crm-subsection", style:"margin-top:14px" }, [h("summary",{},["Подключение установленного приложения по коду"]),bitrixPairButton,bitrixPairBox]),

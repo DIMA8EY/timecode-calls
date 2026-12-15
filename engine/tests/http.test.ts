@@ -519,6 +519,7 @@ describe("статика", () => {
     const mgr2 = await addStaff(owner, "mgr", "crm-http-mgr2@h.ru");
     const actor = store.userBySession(owner.cookie.split("=")[1]!)!;
     const key = integ.createKey(actor, "CRM").key;
+    expect(await call("GET", "/api/integrations/bitrix24/application-url", { cookie: owner.cookie })).toMatchObject({ status: 200, json: { applicationUrl: null } });
     const id = store.createCall(actor.company_id, actor.id, null, "first.mp3", 0, {source:"amocrm",employeeId:"42",callId:"abc-1"});
     expect((await call("GET", "/api/integrations", {cookie:owner.cookie})).json.crm.unknown[0].employeeId).toBe("42");
     expect((await call("POST", "/api/integrations/crm-managers", {cookie:owner.cookie,body:{source:"amocrm",employeeId:"42",managerId:mgr.id}})).status).toBe(200);
