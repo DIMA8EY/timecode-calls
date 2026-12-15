@@ -33,7 +33,7 @@ describe("установка приложения Bitrix24", () => {
   it("проверяет install через app.info и связывает портал только одноразовым кодом", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.includes("app.info.json")) return new Response(JSON.stringify({ result: { client_id: "timecode-market-client", install: { member_id: "member-test-1" } } }), { status: 200 });
+      if (url.startsWith("https://b24-test.bitrix24.ru/rest/app.info.json")) return new Response(JSON.stringify({ result: { CODE: "timecode-market-client", INSTALLED: true } }), { status: 200 });
       if (url.includes("voximplant.statistic.get.json")) return new Response(JSON.stringify({ result: [] }), { status: 200 });
       throw new Error("unexpected network call");
     });
@@ -51,10 +51,12 @@ describe("установка приложения Bitrix24", () => {
     expect(result).toMatchObject({ status: "success", portalDomain: "b24-test.bitrix24.ru", companyId: user.company_id });
     expect(connectors.connectionSummary(user.company_id).connections.bitrix24).toMatchObject({ connected: true, authType: "oauth", portal: "b24-test.bitrix24.ru" });
     await expect(connectors.confirmBitrixInstallation({ auth: installation, data: { pair_code: code } })).rejects.toThrow("Установка Bitrix24 устарела");
+    const reopened = await connectors.bitrixInstallWizard({ event: "OnAppSettingsDisplay", auth: installation }, "https://timecode-calls.ru");
+    expect(reopened?.steps[0]?.fields[0]?.name).toBe("pair_code");
   });
 
   it("отказывает, если app.info сообщает другое приложение или портал", async () => {
-    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ result: { client_id: "other-app", install: { member_id: "member-test-2" } } }), { status: 200 })) as typeof fetch;
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ result: { CODE: "other-app", INSTALLED: true } }), { status: 200 })) as typeof fetch;
     await expect(connectors.receiveBitrixInstallation({ access_token: "access", refresh_token: "refresh", member_id: "member-test-2",
       application_token: "application-token-test-12345", domain: "b24-test.bitrix24.ru", client_endpoint: "https://b24-test.bitrix24.ru/rest/" }))
       .rejects.toThrow("Bitrix24 не подтвердил установку");

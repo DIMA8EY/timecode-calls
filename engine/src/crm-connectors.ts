@@ -82,10 +82,6 @@ function saveBitrixOAuth(companyId: number, config: BitrixOAuthConfig) {
     VALUES(?,'bitrix24',?,'connected',?,?) ON CONFLICT(company_id,source) DO UPDATE SET config=excluded.config,status='connected',last_error=NULL,updated=excluded.updated`)
     .run(companyId, seal(JSON.stringify(config)), stamp, stamp);
 }
-function bitrixAppInfoEndpoint(portalDomain: string) {
-  const regional = /\.bitrix24\.(?:ru|by|kz)$/i.test(portalDomain);
-  return regional ? "https://oauth.bitrix24.tech/rest/app.info.json" : "https://oauth.bitrix.info/rest/app.info.json";
-}
 function bitrixTokenHash(token: string) { return crypto.createHash("sha256").update(token).digest("hex"); }
 function bitrixPairHash(code: string) { return crypto.createHash("sha256").update(code.trim().toUpperCase()).digest("hex"); }
 export function createBitrixPairCode(user: User) {
@@ -110,11 +106,12 @@ export async function receiveBitrixInstallation(auth: Record<string, unknown>) {
   catch { throw new UserError("Bitrix24 не передал адрес REST API портала"); }
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.port || endpoint.pathname !== "/rest/" || endpoint.search || endpoint.hash || cleanBitrixPortal(endpoint.hostname) !== portalDomain) throw new UserError("Bitrix24 передал некорректный адрес портала");
   if (!clientId || !accessToken || !refreshToken || !memberId || memberId.length > 200 || applicationToken.length < 16 || applicationToken.length > 200) throw new UserError("Bitrix24 передал неполные данные установки");
-  const appInfoUrl = new URL(bitrixAppInfoEndpoint(portalDomain));
+  // Verify against the claimed portal so the token is also bound to that host.
+  const appInfoUrl = new URL("app.info.json", endpoint);
   appInfoUrl.searchParams.set("auth", accessToken);
-  const response = await fetch(appInfoUrl, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20000) });
-  const info = await response.json().catch(() => null) as { result?: { client_id?: string; install?: { member_id?: string } }; error?: string } | null;
-  if (!response.ok || info?.result?.client_id !== clientId || info.result.install?.member_id !== memberId) throw new UserError("Bitrix24 не подтвердил установку приложения Таймкода");
+  const response = await fetch(appInfoUrl, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(20000) });
+  const info = await response.json().catch(() => null) as { result?: { CODE?: string; INSTALLED?: boolean }; error?: string } | null;
+  if (!response.ok || info?.result?.CODE !== clientId || info.result.INSTALLED !== true) throw new UserError("Bitrix24 не подтвердил установку приложения Таймкода");
   const config: BitrixOAuthConfig = { kind: "oauth", portalDomain, memberId, clientEndpoint: endpoint.toString(), accessToken, refreshToken,
     expiresAt: now() + Math.max(60, Number(auth.expires_in) || 3600) * 1000, scope: String(auth.scope || "").toLowerCase().split(/[ ,]+/).filter(Boolean).join(" ") };
   const stamp = now();
@@ -129,7 +126,13 @@ export async function bitrixInstallWizard(payload: Record<string, any>, baseUrl:
   const auth = payload.auth && typeof payload.auth === "object" ? payload.auth as Record<string, unknown> : {};
   const memberId = String(auth.member_id || "").trim();
   const appToken = String(auth.application_token || "").trim();
-  const pending = memberId ? store.db.prepare("SELECT application_token_hash,expires FROM bitrix_pending_installs WHERE member_id=?").get(memberId) as {application_token_hash:string;expires:number}|undefined : undefined;
+  let pending = memberId ? store.db.prepare("SELECT application_token_hash,expires FROM bitrix_pending_installs WHERE member_id=?").get(memberId) as {application_token_hash:string;expires:number}|undefined : undefined;
+  // Existing installations can open settings long after the install callback.
+  // Revalidate the fresh OAuth credentials before restoring the pending session.
+  if ((!pending || pending.expires <= now()) && (event === "OnAppSettingsDisplay" || event === "OnAppSettingsInstall") && memberId) {
+    await receiveBitrixInstallation(auth);
+    pending = store.db.prepare("SELECT application_token_hash,expires FROM bitrix_pending_installs WHERE member_id=?").get(memberId) as {application_token_hash:string;expires:number}|undefined;
+  }
   if (!pending || pending.expires <= now() || !appToken || !crypto.timingSafeEqual(Buffer.from(pending.application_token_hash,"hex"),Buffer.from(bitrixTokenHash(appToken),"hex"))) throw new UserError("Сначала установите приложение Таймкода из Bitrix24");
   if (event === "OnAppSettingsInstall" || event === "OnAppSettingsDisplay" || event === "OnAppSettingsChange") {
     const config = { title: "Подключение Таймкода", version: "1", steps: [{ id: "link", title: "Связать с кабинетом Таймкода", description: "Создайте одноразовый код в Таймкоде и введите его здесь. Код подтверждает, к какой компании подключить портал.", fields: [{ id: "pair-code", name: "pair_code", type: "input", label: "Одноразовый код", placeholder: "Например, A1B2C3D4E5" }] }], form: { id: "timecode-link", action: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/install/confirm", clientId: bitrixOAuthCredentials().clientId, redirect: "/", saveCaption: "Подключить Таймкод", cancelCaption: "Отмена" } };
