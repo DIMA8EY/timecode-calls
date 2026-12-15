@@ -655,7 +655,7 @@ const server = http.createServer(async (req, res) => {
       if (url.includes("/_")) { if (!serveStatic(req, res, WEB, "/404.html", 404)) send(res, 404, {}); return; }
       if (url === "/demo" || url === "/demo/") { if (serveStatic(req, res, DEMO, "/kabinet.html")) return; }
       else if (url === "/primer-otcheta") { if (serveStatic(req, res, DEMO, "/primer-otcheta.html")) return; }
-      else if (["/privacy", "/consent", "/partner-terms", "/service-agreement", "/tariff-specification", "/data-processing-agreement"].includes(url)) { if (serveStatic(req, res, WEB, url + ".html")) return; }
+        else if (["/privacy", "/consent", "/partner-terms", "/service-agreement", "/tariff-specification", "/data-processing-agreement", "/license"].includes(url)) { if (serveStatic(req, res, WEB, url + ".html")) return; }
       else if (url === "/partners") { if (serveStatic(req, res, WEB, "/partners.html")) return; }
       else if (url === "/partner") { if (serveStatic(req, res, WEB, "/partner.html")) return; }
       else if (url === "/partner/academy") { if (serveStatic(req, res, WEB, "/partner-academy.html")) return; }
