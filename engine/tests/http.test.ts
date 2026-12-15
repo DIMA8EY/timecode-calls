@@ -171,6 +171,10 @@ describe("роли", () => {
     const rop = await addStaff(owner, "rop", "audit-rop@h.ru");
     const mgr = await addStaff(owner, "mgr", "audit-mgr@h.ru");
     expect((await call("GET", "/api/audit", { cookie: owner.cookie })).status).toBe(200);
+    const allTime=await call("GET", "/api/audit?period=all", { cookie: owner.cookie });
+    expect(allTime.status).toBe(200);
+    expect(allTime.json.allTime).toBe(true);
+    expect((await call("GET", "/api/audit?period=all&from=2026-01-01", { cookie: owner.cookie })).status).toBe(400);
     expect((await call("GET", "/api/audit", { cookie: rop.cookie })).status).toBe(200);
     expect((await call("GET", "/api/audit", { cookie: mgr.cookie })).status).toBe(403);
   });

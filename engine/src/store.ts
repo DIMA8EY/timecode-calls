@@ -1833,7 +1833,7 @@ export function stats(user: User) {
 }
 
 /** Управленческий аудит строится только на завершённых реальных разговорах с подтверждённым разбором. */
-export function auditReport(user: User, from?: number, to?: number, managerId?: number) {
+export function auditReport(user: User, from?: number, to?: number, managerId?: number, allTime = false) {
   if (user.role === "mgr") throw new UserError("Нет доступа");
   const explicitRange = from != null && to != null;
   const managers = db.prepare("SELECT id,name FROM users WHERE company_id=? AND role='mgr' ORDER BY name").all(user.company_id) as {id:number;name:string}[];
@@ -1849,7 +1849,7 @@ export function auditReport(user: User, from?: number, to?: number, managerId?: 
   let selectedSeconds = 0;
   for (const c of candidates.slice(0, 5000)) {
     const seconds = c.duration ?? 0;
-    if (!explicitRange && (seconds > AUDIT_VOLUME_LIMIT_SECONDS || selectedSeconds + seconds > AUDIT_VOLUME_LIMIT_SECONDS)) continue;
+    if (!explicitRange && !allTime && (seconds > AUDIT_VOLUME_LIMIT_SECONDS || selectedSeconds + seconds > AUDIT_VOLUME_LIMIT_SECONDS)) continue;
     rows.push(c);
     selectedSeconds += seconds;
   }
@@ -1892,7 +1892,7 @@ export function auditReport(user: User, from?: number, to?: number, managerId?: 
       trend.push({from:start,calls:points.length,score:points.length?Math.round(points.reduce((sum,c)=>sum+c.score,0)/points.length):null});
     }
   }
-  return {ready, minimumCalls:3, calls:rows.length, duration, truncated, volumeLimitSeconds:AUDIT_VOLUME_LIMIT_SECONDS,
+  return {ready, minimumCalls:3, calls:rows.length, duration, truncated, volumeLimitSeconds:AUDIT_VOLUME_LIMIT_SECONDS, allTime,
     managers, managerId:managerId??null, trend, trendUnit: explicitRange && to!-from!<=14*86400000 ? "day" : "week",
     periodFrom:explicitRange?from:selectedDates[0]??null, periodTo:explicitRange?to!-1:selectedDates[selectedDates.length-1]??null,
     averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,

@@ -273,6 +273,10 @@ describe("управленческий аудит", () => {
     expect(volume.volumeLimitSeconds).toBe(6000);
     expect(volume.duration).toBe(6000);
     expect(volume.calls).toBe(4);
+    const allTime=s.auditReport(o,undefined,undefined,undefined,true);
+    expect(allTime.allTime).toBe(true);
+    expect(allTime.calls).toBe(5);
+    expect(allTime.duration).toBe(12001);
     const m=await s.addUser(o.company_id,"Менеджер","audit-m@a.ru","mgr","password123");
     expect(()=>s.auditReport(m)).toThrow(/Нет доступа/);
   });

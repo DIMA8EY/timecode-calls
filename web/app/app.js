@@ -732,10 +732,11 @@
     function dateValue(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
     var fromInput=h("input",{class:"inp",type:"date",value:dateValue(startDate),"aria-label":"Дата начала периода"});
     var toInput=h("input",{class:"inp",type:"date",value:dateValue(today),"aria-label":"Дата конца периода"});
+    var periodMode="30";
     var rangeMessage=h("span",{class:"sub2",hidden:true});
     function shortDate(value){return new Date(value+"T12:00:00").toLocaleDateString("ru-RU",{day:"numeric",month:"short"});}
     function rangeLabel(){return shortDate(fromInput.value)+" — "+shortDate(toInput.value);}
-    var rangeSummary=h("summary",{},[rangeLabel()]);
+    var rangeSummary=h("summary",{},["Выбрать даты"]);
     var applyPeriod=h("button",{class:"btn sm",type:"button"},["Применить"]);
     var rangeMenu=h("details",{class:"audit-date-menu"},[
       rangeSummary,h("div",{class:"audit-date-popover"},[
@@ -744,43 +745,74 @@
       ])
     ]);
     var managerSelect=h("select",{class:"audit-manager-select","aria-label":"Менеджер"},[h("option",{value:""},["Все менеджеры"])]);
-    var periodControls=h("div",{class:"audit-filters","aria-label":"Фильтры отчёта"},[rangeMenu,managerSelect]);
+    var periodButtons=[
+      ["7","7 дней"],["30","30 дней"],["90","90 дней"],["all","За всё время"]
+    ].map(function(item){return h("button",{class:"audit-period-button",type:"button","data-period":item[0],"aria-pressed":item[0]==="30"?"true":"false",onclick:function(){
+      periodMode=item[0];
+      if(periodMode!=="all"){
+        var days=Number(periodMode),end=new Date(),start=new Date(end);
+        start.setDate(start.getDate()-days+1);
+        fromInput.value=dateValue(start);toInput.value=dateValue(end);
+      }
+      updatePeriodControls();loadAudit();
+    }},[item[1]]);});
+    function updatePeriodControls(){
+      periodButtons.forEach(function(button){button.setAttribute("aria-pressed",button.getAttribute("data-period")===periodMode?"true":"false");});
+      rangeSummary.textContent=periodMode==="custom"?rangeLabel():"Выбрать даты";
+      rangeMessage.hidden=true;
+    }
+    var periodControls=h("div",{class:"audit-filters","aria-label":"Период отчёта"},periodButtons.concat(rangeMenu));
     var requestVersion=0, selectedManager="";
     var box=h("div",{class:"audit-report-loading"},[loading()]);
-    r.appendChild(periodControls); r.appendChild(box);
+    var printPeriod=h("strong",{},["—"]),printManager=h("span",{},["Все менеджеры"]),printDuration=h("span",{},["0 минут"]);
+    var printBrand=h("header",{class:"audit-print-brand"},[
+      h("div",{class:"audit-print-brand-main"},[
+        h("span",{class:"audit-print-logo",html:'<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#df4b0d"/><path d="M4 16h4l2.4-7 4 14 3.2-10 2.2 6H28" fill="none" stroke="#fff8ef" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'}),
+        h("div",{},[h("strong",{},["Таймкод"]),h("span",{},["Управленческий отчёт по звонкам"])])
+      ]),
+      h("div",{class:"audit-print-brand-details"},[h("span",{},["Период отчёта"]),printPeriod,printManager,printDuration]),
+      h("div",{class:"audit-print-qr"},[h("img",{src:"/assets/timecode-report-qr.svg",alt:"QR-код сайта Таймкод"}),h("span",{},["timecode-calls.ru"])])
+    ]);
+    var heading=h("header",{class:"audit-head audit-page-head"},[
+      h("div",{class:"audit-heading"},[
+        h("span",{class:"audit-eyebrow"},["Управленческий отчёт"]),
+        h("h2",{},["Сводка отдела"]),
+        h("p",{class:"audit-description"},["Завершённые реальные разговоры компании с разбором."])
+      ]),
+      h("div",{class:"audit-toolbar"},[
+        periodControls,
+        h("label",{class:"audit-manager-filter"},[h("span",{},["Менеджер"]),managerSelect]),
+        h("button",{class:"btn ghost sm audit-print",type:"button",onclick:function(){window.print();}},["Сохранить PDF"])
+      ])
+    ]);
+    r.appendChild(printBrand);r.appendChild(heading);r.appendChild(box);
     function loadAudit(){
       var from=fromInput.value,to=toInput.value;
-      if(!from||!to||from>to){rangeMessage.hidden=false;rangeMessage.className="err";rangeMessage.textContent="Укажите обе даты; начало периода должно быть не позже конца.";return;}
-      rangeMessage.hidden=true; applyPeriod.disabled=true; rangeMenu.open=false; rangeSummary.textContent=rangeLabel();
+      if(periodMode!=="all"&&(!from||!to||from>to)){rangeMessage.hidden=false;rangeMessage.className="err";rangeMessage.textContent="Укажите обе даты; начало периода должно быть не позже конца.";return;}
+      rangeMessage.hidden=true; applyPeriod.disabled=true; rangeMenu.open=false;
+      if(periodMode==="custom")rangeSummary.textContent=rangeLabel();
       var version=++requestVersion;
       box.className="audit-report-loading"; box.replaceChildren(loading());
-      api("/api/audit?from="+encodeURIComponent(from)+"&to="+encodeURIComponent(to)+(selectedManager?"&manager="+encodeURIComponent(selectedManager):"")).then(function(a){
+      var query=periodMode==="all"?"?period=all":"?from="+encodeURIComponent(from)+"&to="+encodeURIComponent(to);
+      if(selectedManager)query+="&manager="+encodeURIComponent(selectedManager);
+      api("/api/audit"+query).then(function(a){
       if(version!==requestVersion)return;
       managerSelect.replaceChildren(h("option",{value:""},["Все менеджеры"]));
       (a.managers||[]).forEach(function(m){managerSelect.appendChild(h("option",{value:String(m.id)},[m.name]));});
       managerSelect.value=selectedManager;
       box.innerHTML=""; box.className="audit-report";
-      var period = a.periodFrom!=null&&a.periodTo!=null
+      var period = a.allTime?"За всё время":a.periodFrom!=null&&a.periodTo!=null
         ? new Date(a.periodFrom).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})+" — "+new Date(a.periodTo).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})
-        : "Последние завершённые звонки";
+        : rangeLabel();
       var volume = auditDuration(a.duration);
-      var head = h("header",{class:"audit-head"},[
-        h("div",{class:"audit-heading"},[
-          h("span",{class:"audit-eyebrow"},["Управленческий отчёт"]),
-          h("h2",{},["Сводка отдела"]),
-          h("p",{class:"audit-description"},["Завершённые реальные разговоры компании с разбором."])
-        ]),
-        h("div",{class:"audit-head-tools"},[
-          h("div",{class:"audit-period"},[
-            h("span",{class:"audit-period-label"},["Период"]),
-            h("strong",{},[period]),
-            selectedManager ? h("span",{class:"audit-volume"},["Менеджер: "+((a.managers||[]).find(function(m){return String(m.id)===selectedManager;})||{}).name]) : null,
-            h("span",{class:"audit-volume"},["Суммарная длительность звонков: "+volume])
-          ]),
-          h("button",{class:"btn ghost sm audit-print",type:"button",onclick:function(){window.print();}},["Сохранить PDF"])
-        ])
-      ]);
-      box.appendChild(head);
+      var managerName=selectedManager?((a.managers||[]).find(function(m){return String(m.id)===selectedManager;})||{}).name:"Все менеджеры";
+      printPeriod.textContent=period;printManager.textContent="Менеджер: "+(managerName||"Все менеджеры");printDuration.textContent="Суммарная длительность: "+volume;
+      box.appendChild(h("div",{class:"audit-period"},[
+        h("span",{class:"audit-period-label"},["Выбранная выборка"]),
+        h("strong",{},[period]),
+        h("span",{class:"audit-volume"},[managerName?"Менеджер: "+managerName:"Все менеджеры"]),
+        h("span",{class:"audit-volume"},["Суммарная длительность звонков: "+volume])
+      ]));
       if(!a.ready){
         var minimum=a.minimumCalls||3, currentCalls=Number(a.calls)||0;
         box.appendChild(h("section",{class:"audit-empty"},[
@@ -825,9 +857,7 @@
         h("div",{class:"audit-risk"},[
           h("span",{class:"audit-section-kicker"},[a.avgCheck>0?"Оценка риска потерь":"Сильный сигнал"]),
           h("strong",{class:"audit-risk-value"},[a.avgCheck>0?money(a.potentialLoss):auditPlural(highRiskCalls,"звонок","звонка","звонков")]),
-          h("p",{},[a.avgCheck>0
-            ? auditPlural(highRiskCalls,"звонок с провалом одного из двух самых весомых критериев","звонка с провалом одного из двух самых весомых критериев","звонков с провалом одного из двух самых весомых критериев")
-            : "С провалом одного из двух самых весомых критериев. Средний чек не указан, поэтому денежная оценка не рассчитывается."]),
+          a.avgCheck>0?null:h("p",{},["Сильный сигнал риска найден в "+auditPlural(highRiskCalls,"звонке","звонках","звонках")+". Средний чек не указан, поэтому денежная оценка не рассчитывается."]),
           a.avgCheck>0?h("span",{class:"audit-risk-foot"},["Средний чек: "+money(a.avgCheck)]):null
         ])
       ]);
@@ -897,15 +927,15 @@
           ]);} ))
         ]));
       }
-      if(a.truncated) box.appendChild(h("p",{class:"audit-period-warning"},["В выбранном диапазоне больше 5 000 звонков. В отчёт вошли последние 5 000; сузьте даты, чтобы увидеть остальные отдельно."]));
+      if(a.truncated) box.appendChild(h("p",{class:"audit-period-warning"},[a.allTime?"За всё время найдено больше 5 000 звонков. В отчёт вошли последние 5 000 записей.":"В выбранном диапазоне больше 5 000 звонков. В отчёт вошли последние 5 000; сузьте даты, чтобы увидеть остальные отдельно."]));
       box.appendChild(h("p",{class:"audit-disclaimer"},[
         "В отчёт входят завершённые реальные разговоры с разбором; тренировки, демо, ошибки и недозвоны исключены. Денежная оценка, если она рассчитана, — условный ориентир, а не подтверждение потерянных сделок."
       ]));
       }).catch(function(e){if(version===requestVersion)fail(box,e);}).finally(function(){if(version===requestVersion)applyPeriod.disabled=false;});
     }
-    applyPeriod.addEventListener("click",loadAudit);
+    applyPeriod.addEventListener("click",function(){periodMode="custom";updatePeriodControls();loadAudit();});
     managerSelect.addEventListener("change",function(){selectedManager=managerSelect.value;loadAudit();});
-    [fromInput,toInput].forEach(function(input){input.addEventListener("keydown",function(e){if(e.key==="Enter")loadAudit();});});
+    [fromInput,toInput].forEach(function(input){input.addEventListener("keydown",function(e){if(e.key==="Enter"){periodMode="custom";updatePeriodControls();loadAudit();}});});
     loadAudit();
   }
   function auditTrendChart(points,unit) {
@@ -917,21 +947,51 @@
     var width=700,height=210,left=36,right=18,top=18,bottom=32;
     function x(i){return left+(width-left-right)*(points.length===1?.5:i/(points.length-1));}
     function y(score){return top+(height-top-bottom)*(1-Math.max(0,Math.min(100,score))/100);}
-    var grid=[0,25,50,75,100].map(function(v){return '<path d="M'+left+' '+y(v)+' H'+(width-right)+'" stroke="var(--line)"/><text x="0" y="'+(y(v)+4)+'" fill="var(--ink3)" font-size="11">'+v+'</text>';}).join("");
-    var line="",gaps="",previous=null,marks="";
+    var grid=[0,25,50,75,100].map(function(v){return '<path d="M'+left+' '+y(v)+' H'+(width-right)+'" stroke="var(--line)" stroke-dasharray="4 5"/><text x="0" y="'+(y(v)+4)+'" fill="var(--ink3)" font-size="11">'+v+'</text>';}).join("");
+    var segments=[],segment=[],gaps="";
     points.forEach(function(p,i){
-      if(p.score==null)return;
-      var px=x(i).toFixed(1), py=y(p.score).toFixed(1);
-      if(previous!=null && i===previous+1) line+=" L"+px+" "+py;
-      else {
-        line+=" M"+px+" "+py;
-        if(previous!=null) gaps+=" M"+x(previous).toFixed(1)+" "+y(points[previous].score).toFixed(1)+" L"+px+" "+py;
-      }
-      previous=i;
-      marks+='<g class="audit-trend-point"><title>'+new Date(p.from).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})+': '+Number(p.score)+' из 100</title><circle cx="'+px+'" cy="'+py+'" r="4" fill="var(--card)" stroke="var(--acc)" stroke-width="2"/><text x="'+px+'" y="'+(y(p.score)-8)+'" text-anchor="middle" fill="var(--ink2)" font-size="11">'+Number(p.score)+'</text></g>';
+      if(p.score==null){if(segment.length){segments.push(segment);segment=[];}return;}
+      segment.push({x:x(i),y:y(Number(p.score))});
     });
-    var labels=points.map(function(p,i){if(i%Math.max(1,Math.ceil(points.length/7))!==0)return "";var label=new Date(p.from).toLocaleDateString("ru-RU",{day:"numeric",month:"short",timeZone:"Europe/Moscow"});return '<text x="'+x(i)+'" y="'+(height-5)+'" text-anchor="middle" fill="var(--ink3)" font-size="10">'+label+'</text>';}).join("");
-    card.appendChild(h("div",{class:"audit-trend-plot",html:'<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="Динамика средней оценки. Пунктир соединяет периоды без оценок.">'+grid+'<path d="'+gaps+'" class="audit-trend-gap" fill="none" stroke="var(--acc)" stroke-width="2" stroke-dasharray="5 5"/><path class="audit-trend-line" pathLength="1" d="'+line+'" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>'+marks+labels+'</svg>'}));
+    if(segment.length)segments.push(segment);
+    segments.forEach(function(items,index){if(index)gaps+=' M'+items[0].x.toFixed(1)+' '+items[0].y.toFixed(1)+' L'+segments[index-1].at(-1).x.toFixed(1)+' '+segments[index-1].at(-1).y.toFixed(1);});
+    var series=segments.map(function(items){
+      var d=items.map(function(p,index){return (index?"L":"M")+p.x.toFixed(1)+" "+p.y.toFixed(1);}).join(" ");
+      var area=d+" L"+items[items.length-1].x.toFixed(1)+" "+(height-bottom)+" L"+items[0].x.toFixed(1)+" "+(height-bottom)+" Z";
+      return (items.length>1?'<path class="dashboard-trend-area audit-trend-area" d="'+area+'" fill="var(--acc)" opacity=".09"/><path class="dashboard-trend-line audit-trend-line" pathLength="1" d="'+d+'" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>':"");
+    }).join("");
+    var every=Math.max(1,Math.ceil(points.length/7));
+    var labels=points.map(function(p,i){if(i!==0&&i!==points.length-1&&i%every!==0)return "";var label=new Date(p.from).toLocaleDateString("ru-RU",{day:"numeric",month:"short",timeZone:"Europe/Moscow"});return '<text x="'+x(i)+'" y="'+(height-5)+'" text-anchor="'+(i===0?"start":i===points.length-1?"end":"middle")+'" fill="var(--ink3)" font-size="10">'+label+'</text>';}).join("");
+    var pointMarkup=valid.map(function(p,index){var i=points.indexOf(p),px=x(i),py=y(Number(p.score)),date=new Date(p.from).toLocaleDateString("ru-RU",{day:"numeric",month:"long",year:"numeric",timeZone:"Europe/Moscow"});return '<g class="dashboard-trend-point audit-trend-point" data-point="'+i+'" tabindex="0" role="button" aria-label="'+date+', '+Number(p.score)+' из 100, '+auditPlural(Number(p.calls)||0,"звонок","звонка","звонков")+'" style="animation-delay:'+(180+index*85)+'ms"><circle cx="'+px+'" cy="'+py+'" r="12" fill="transparent"/><circle class="audit-trend-halo" cx="'+px+'" cy="'+py+'" r="9" fill="var(--acc)" opacity="0"/><circle class="audit-trend-dot" cx="'+px+'" cy="'+py+'" r="4.5" fill="var(--acc)" stroke="var(--card)" stroke-width="2"/><text x="'+px+'" y="'+(py-11)+'" text-anchor="middle" fill="var(--ink2)" font-size="11">'+Number(p.score)+'</text></g>';}).join("");
+    var cursor='<line class="audit-trend-cursor" x1="'+left+'" x2="'+left+'" y1="'+top+'" y2="'+(height-bottom)+'" stroke="var(--acc)" stroke-dasharray="4 4" opacity="0"/>';
+    var canvas=h("div",{class:"dashboard-trend-canvas audit-trend-canvas",html:'<svg class="dashboard-trend audit-trend-svg" viewBox="0 0 '+width+' '+height+'" role="group" aria-label="Динамика средней оценки. Наведите курсор на график или выберите точку с клавиатуры.">'+grid+series+(gaps?'<path d="'+gaps+'" fill="none" stroke="var(--acc)" stroke-width="2" stroke-dasharray="5 5" opacity=".65"/>':"")+cursor+pointMarkup+labels+'</svg>'});
+    var tooltip=h("div",{class:"dashboard-trend-tooltip audit-trend-tooltip",role:"status",hidden:true});
+    canvas.appendChild(tooltip);
+    var cursorLine=canvas.querySelector(".audit-trend-cursor"),focusedPoint=null;
+    function showPoint(index){
+      var item=valid.find(function(p){return points.indexOf(p)===index;});if(!item)return;
+      var px=x(index),py=y(Number(item.score)),rect=canvas.querySelector("svg").getBoundingClientRect();
+      cursorLine.setAttribute("x1",px);cursorLine.setAttribute("x2",px);cursorLine.setAttribute("opacity",".7");
+      canvas.querySelectorAll(".audit-trend-point").forEach(function(node){node.classList.toggle("is-active",Number(node.getAttribute("data-point"))===index);});
+      tooltip.replaceChildren(
+        h("strong",{},[new Date(item.from).toLocaleDateString("ru-RU",{day:"numeric",month:"long",year:"numeric",timeZone:"Europe/Moscow"})]),
+        h("span",{},["Средняя оценка",h("b",{},[Number(item.score)+" / 100"])]),
+        h("span",{},["Звонки",h("b",{},[auditPlural(Number(item.calls)||0,"звонок","звонка","звонков")])])
+      );
+      tooltip.hidden=false;
+      var leftPx=px/width*rect.width,topPx=py/height*rect.height;
+      tooltip.style.left=Math.max(4,Math.min(canvas.clientWidth-176,leftPx+12))+"px";
+      tooltip.style.top=Math.max(4,Math.min(canvas.clientHeight-tooltip.offsetHeight-4,topPx-tooltip.offsetHeight-12))+"px";
+    }
+    function hidePoint(){if(focusedPoint!=null)return;tooltip.hidden=true;cursorLine.setAttribute("opacity","0");canvas.querySelectorAll(".audit-trend-point").forEach(function(node){node.classList.remove("is-active");});}
+    canvas.addEventListener("pointermove",function(event){var rect=canvas.querySelector("svg").getBoundingClientRect(),targetX=(event.clientX-rect.left)/rect.width*width,nearest=valid.reduce(function(best,p){var index=points.indexOf(p);return Math.abs(x(index)-targetX)<Math.abs(x(best)-targetX)?p:best;},valid[0]);showPoint(points.indexOf(nearest));});
+    canvas.addEventListener("pointerleave",hidePoint);
+    canvas.querySelectorAll(".audit-trend-point").forEach(function(node){
+      node.addEventListener("focus",function(){focusedPoint=Number(node.getAttribute("data-point"));showPoint(focusedPoint);});
+      node.addEventListener("blur",function(){focusedPoint=null;hidePoint();});
+      node.addEventListener("keydown",function(event){if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight")return;event.preventDefault();var current=valid.findIndex(function(p){return points.indexOf(p)===Number(node.getAttribute("data-point"));}),next=valid[Math.max(0,Math.min(valid.length-1,current+(event.key==="ArrowRight"?1:-1)))];canvas.querySelector('[data-point="'+points.indexOf(next)+'"]').focus();});
+    });
+    card.appendChild(h("div",{class:"audit-trend-plot"},[canvas]));
     if(gaps)card.appendChild(h("p",{class:"audit-trend-note"},["Пунктир соединяет оценки через периоды без звонков."]));
     return card;
   }

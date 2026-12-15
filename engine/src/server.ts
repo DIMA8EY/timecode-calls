@@ -1284,9 +1284,14 @@ const server = http.createServer(async (req, res) => {
       if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");
       const params = new URL(req.url || "", "http://x").searchParams;
       const fromRaw = params.get("from"), toRaw = params.get("to");
+      const allTime = params.get("period") === "all";
       const managerRaw=params.get("manager");
       if (managerRaw && (!/^\d+$/.test(managerRaw) || !Number.isSafeInteger(Number(managerRaw)) || Number(managerRaw)<1)) throw new HttpError(400,"Некорректный менеджер");
       const managerId=managerRaw?Number(managerRaw):undefined;
+      if (allTime) {
+        if (fromRaw || toRaw) throw new HttpError(400, "Для отчёта за всё время даты указывать не нужно");
+        return send(res, 200, store.auditReport(user,undefined,undefined,managerId,true));
+      }
       if (!fromRaw && !toRaw) return send(res, 200, store.auditReport(user,undefined,undefined,managerId));
       const parseDate = (value: string | null) => {
         if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new HttpError(400, "Укажите даты начала и конца периода");
