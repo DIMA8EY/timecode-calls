@@ -33,8 +33,15 @@ export async function buildCompanyExport(companyId: number) {
       }
       return { id:c.id,managerId:c.manager_id,uploadedBy:c.uploaded_by,filename:c.filename,created:c.created,status:c.status,duration:c.duration,score:c.score,lossAt:c.loss_at,rejected:c.rejected,model:c.model,kind:c.kind,reason:c.reason,transcript:parsed(c.transcript),findings:parsed(c.findings),audioPath,audioMissing:typeof c.audio==="string"&&!audioPath };
     });
-    const trainings = (store.db.prepare(`SELECT id,user_id,created,duration,score,model,transcript,findings FROM trainings WHERE company_id=? ORDER BY created,id`).all(companyId) as Array<Record<string,any>>)
-      .map((t) => ({ id:t.id,userId:t.user_id,created:t.created,duration:t.duration,score:t.score,model:t.model,transcript:parsed(t.transcript),findings:parsed(t.findings) }));
+    const trainings = (store.db.prepare(`SELECT id,user_id,created,duration,score,model,transcript,findings,audio FROM trainings WHERE company_id=? ORDER BY created,id`).all(companyId) as Array<Record<string,any>>)
+      .map((t) => {
+        let audioPath:string|null=null;
+        if(typeof t.audio==="string" && fs.existsSync(store.audioFile(t.audio))) {
+          audioPath=`audio/training-${t.id}.webm`;
+          fs.copyFileSync(store.audioFile(t.audio),path.join(audioRoot,`training-${t.id}.webm`),fs.constants.COPYFILE_EXCL);
+        }
+        return { id:t.id,userId:t.user_id,created:t.created,duration:t.duration,score:t.score,model:t.model,transcript:parsed(t.transcript),findings:parsed(t.findings),audioPath };
+      });
     fs.writeFileSync(path.join(payload,"calls.json"),JSON.stringify(callRecords),{mode:0o600});
     fs.writeFileSync(path.join(payload,"trainings.json"),JSON.stringify(trainings),{mode:0o600});
     fs.writeFileSync(path.join(payload,"manifest.json"),JSON.stringify({format:"Timecode Calls export v1",created:new Date().toISOString(),companyId,callCount:callRecords.length,trainingCount:trainings.length,missingAudioCallIds:missingAudio},null,2),{mode:0o600});

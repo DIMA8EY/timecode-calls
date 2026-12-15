@@ -1023,6 +1023,8 @@ for (const ddl of [
   "ALTER TABLE calls ADD COLUMN legal_hold INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE trainings ADD COLUMN transcript_created_at INTEGER",
   "ALTER TABLE trainings ADD COLUMN findings_created_at INTEGER",
+  "ALTER TABLE trainings ADD COLUMN audio TEXT",
+  "ALTER TABLE trainings ADD COLUMN audio_created_at INTEGER",
   "ALTER TABLE trainings ADD COLUMN retention_legacy_hold INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE trainings ADD COLUMN legal_hold INTEGER NOT NULL DEFAULT 0",
 ]) { try { db.exec(ddl); } catch { /* already migrated */ } }
@@ -1068,7 +1070,7 @@ export function replayDeletionTombstones() {
     if(!line) continue;
     const t=JSON.parse(line) as DeletionTombstone;
     if(t.version!==1||!Number.isInteger(t.entityId)||!Number.isInteger(t.companyId)||!Number.isFinite(t.created)||!Number.isFinite(t.at)) throw new Error("Некорректная запись журнала запретов удаления");
-    const validScope=t.entity==="call"?["all","audio","transcript","analysis"].includes(t.scope):t.entity==="training"?["all","transcript","result"].includes(t.scope):false;
+    const validScope=t.entity==="call"?["all","audio","transcript","analysis"].includes(t.scope):t.entity==="training"?["all","audio","transcript","result"].includes(t.scope):false;
     if(!validScope) throw new Error("Неизвестный тип объекта или область удаления в журнале запретов");
     if(t.entity==="call") {
       const row=db.prepare("SELECT audio FROM calls WHERE id=? AND company_id=? AND created=?").get(t.entityId,t.companyId,t.created) as {audio:string|null}|undefined;
@@ -1078,9 +1080,10 @@ export function replayDeletionTombstones() {
       else if(t.scope==="transcript") db.prepare("UPDATE calls SET transcript=NULL,transcript_created_at=NULL WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created);
       else if(t.scope==="analysis") db.prepare("UPDATE calls SET findings=NULL,findings_created_at=NULL,score=NULL,loss_at=NULL,rejected=NULL,model=NULL WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created);
     } else if(t.entity==="training") {
-      const row=db.prepare("SELECT 1 FROM trainings WHERE id=? AND company_id=? AND created=?").get(t.entityId,t.companyId,t.created);
+      const row=db.prepare("SELECT audio FROM trainings WHERE id=? AND company_id=? AND created=?").get(t.entityId,t.companyId,t.created) as {audio:string|null}|undefined;
       if(!row) continue;
-      if(t.scope==="all") db.prepare("DELETE FROM trainings WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created);
+      if(t.scope==="all") { if(row.audio) fs.rmSync(audioFile(row.audio),{force:true}); db.prepare("DELETE FROM trainings WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created); }
+      else if(t.scope==="audio") { if(row.audio) fs.rmSync(audioFile(row.audio),{force:true}); db.prepare("UPDATE trainings SET audio=NULL,audio_created_at=NULL WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created); }
       else if(t.scope==="transcript") db.prepare("UPDATE trainings SET transcript=NULL,transcript_created_at=NULL WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created);
       else if(t.scope==="result") db.prepare("UPDATE trainings SET findings=NULL,score=NULL,model=NULL,findings_created_at=NULL WHERE id=? AND company_id=? AND created=?").run(t.entityId,t.companyId,t.created);
     }
@@ -1211,11 +1214,11 @@ export function storageIntegrityInventory(offset=0,limit=100) {
     SUM(CASE WHEN c.retention_legacy_hold=1 THEN 1 ELSE 0 END) legacy_held_rows,
     SUM(CASE WHEN c.legal_hold=1 THEN 1 ELSE 0 END) legal_held_rows
     FROM companies co LEFT JOIN calls c ON c.company_id=co.id GROUP BY co.id ORDER BY co.id`).all() as Array<Record<string,unknown>>;
-  const referenced = new Set((db.prepare("SELECT audio FROM calls WHERE audio IS NOT NULL").all() as {audio:string}[]).map(r=>path.basename(r.audio)));
+  const referenced = new Set((db.prepare("SELECT audio FROM calls WHERE audio IS NOT NULL UNION ALL SELECT audio FROM trainings WHERE audio IS NOT NULL").all() as {audio:string}[]).map(r=>path.basename(r.audio)));
   let audioFiles=0, orphanFiles=0;
   try { for(const name of fs.readdirSync(audioDir)) { const p=audioFile(name); if(!fs.statSync(p).isFile()) continue; audioFiles++; if(!referenced.has(path.basename(name))) orphanFiles++; } } catch { /* route will expose an unavailable flag */ }
   let missingReferences=0;
-  const refs=db.prepare("SELECT audio FROM calls WHERE audio IS NOT NULL").all() as {audio:string}[];
+  const refs=db.prepare("SELECT audio FROM calls WHERE audio IS NOT NULL UNION ALL SELECT audio FROM trainings WHERE audio IS NOT NULL").all() as {audio:string}[];
   for(const r of refs) if(!audioAvailable(r.audio)) missingReferences++;
   const totalObjects=Number((db.prepare("SELECT (SELECT COUNT(*) FROM calls)+(SELECT COUNT(*) FROM trainings) n").get() as {n:number}).n);
   const items=db.prepare(`SELECT entity_type,entity_id,company_id,created,source,audio_ref,audio_exists,
@@ -1228,7 +1231,7 @@ export function storageIntegrityInventory(offset=0,limit=100) {
         c.retention_legacy_hold legacy_hold,c.legal_hold
       FROM calls c
       UNION ALL
-      SELECT 'training',t.id,t.company_id,t.created,'trainer',NULL,0,
+      SELECT 'training',t.id,t.company_id,t.created,'trainer',t.audio,CASE WHEN t.audio IS NOT NULL THEN 1 ELSE 0 END,
         CASE WHEN t.transcript IS NOT NULL THEN 1 ELSE 0 END,t.transcript_created_at,
         CASE WHEN t.findings IS NOT NULL THEN 1 ELSE 0 END,t.findings_created_at,t.retention_legacy_hold,t.legal_hold
       FROM trainings t
@@ -1274,9 +1277,17 @@ export function runRetentionSweep(at = now()) {
       counts.reports++;
     }
   }
-  const trainings = db.prepare(`SELECT id,company_id,created,transcript,findings,transcript_created_at,findings_created_at
-    FROM trainings WHERE retention_legacy_hold=0 AND legal_hold=0`).all() as Array<{id:number;company_id:number;created:number;transcript:string|null;findings:string|null;transcript_created_at:number|null;findings_created_at:number|null}>;
+  const trainings = db.prepare(`SELECT id,company_id,created,audio,audio_created_at,transcript,findings,transcript_created_at,findings_created_at
+    FROM trainings WHERE retention_legacy_hold=0 AND legal_hold=0`).all() as Array<{id:number;company_id:number;created:number;audio:string|null;audio_created_at:number|null;transcript:string|null;findings:string|null;transcript_created_at:number|null;findings_created_at:number|null}>;
   for (const t of trainings) {
+    if(t.audio && t.audio_created_at!=null && t.audio_created_at<=cutoffAudio) {
+      try {
+        appendDeletionTombstone({version:1,entity:"training",entityId:t.id,companyId:t.company_id,created:t.created,scope:"audio",at});
+        fs.rmSync(audioFile(t.audio),{force:true});
+        db.prepare("UPDATE trainings SET audio=NULL,audio_created_at=NULL WHERE id=? AND company_id=?").run(t.id,t.company_id);
+        counts.audio++;
+      } catch { counts.errors++; }
+    }
     if (t.transcript && t.transcript_created_at != null && t.transcript_created_at <= cutoffTrainingText) {
       appendDeletionTombstone({version:1,entity:"training",entityId:t.id,companyId:t.company_id,created:t.created,scope:"transcript",at});
       db.prepare("UPDATE trainings SET transcript=NULL,transcript_created_at=NULL WHERE id=? AND company_id=?").run(t.id,t.company_id);
@@ -1554,6 +1565,8 @@ export function deleteUser(actor: User, targetId: number) {
     db.prepare("DELETE FROM crm_manager_links WHERE manager_id = ?").run(targetId);
     db.prepare("UPDATE calls SET uploaded_by = NULL WHERE uploaded_by = ?").run(targetId);
     db.prepare("UPDATE clients SET created_by = ? WHERE created_by = ?").run(actor.id, targetId);
+    const trainingAudio=db.prepare("SELECT audio FROM trainings WHERE user_id=? AND audio IS NOT NULL").all(targetId) as {audio:string}[];
+    for(const t of trainingAudio) fs.rmSync(audioFile(t.audio),{force:true});
     db.prepare("DELETE FROM trainings WHERE user_id = ?").run(targetId);
     db.prepare("DELETE FROM user_settings WHERE user_id = ?").run(targetId);
     db.prepare("DELETE FROM sessions WHERE user_id = ?").run(targetId);
@@ -1577,10 +1590,10 @@ export function saveTraining(user: User, d: { score: number; model: string; tran
     const created = now();
     const billable = companyPlan(user.company_id).plan ? requested : Math.min(requested, quotaSecondsLeft(user.company_id));
     if (billable <= 0) throw new UserError("Пробные минуты закончились. Минуты общие для загрузки звонков и тренажёра.");
-    db.prepare("INSERT INTO trainings (company_id, user_id, created, score, model, transcript, findings, duration, transcript_created_at, findings_created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    const inserted = db.prepare("INSERT INTO trainings (company_id, user_id, created, score, model, transcript, findings, duration, transcript_created_at, findings_created_at, retention_legacy_hold) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)")
       .run(user.company_id, user.id, created, d.score, d.model, JSON.stringify(d.transcript), JSON.stringify(d.findings), billable, created, created);
     db.exec("COMMIT");
-    return billable;
+    return Number(inserted.lastInsertRowid);
   } catch (e) { db.exec("ROLLBACK"); throw e; }
 }
 export function listTrainings(user: User) {
@@ -1594,7 +1607,25 @@ export function listTrainings(user: User) {
 export function trainingDetail(user:User,id:number) {
   const row=db.prepare("SELECT t.*,u.name user_name FROM trainings t JOIN users u ON u.id=t.user_id WHERE t.id=? AND t.company_id=? AND (?<>'mgr' OR t.user_id=?)")
     .get(id,user.company_id,user.role,user.id) as {transcript:string|null;findings:string|null;[key:string]:unknown}|undefined;
-  return row ? {...row,transcript:safeParse(row.transcript),findings:safeParse(row.findings)} : null;
+  return row ? {...row,audio:undefined,has_audio:audioAvailable(row.audio as string|null),transcript:safeParse(row.transcript),findings:safeParse(row.findings)} : null;
+}
+
+export function saveTrainingAudio(user:User,id:number,data:Buffer) {
+  const row=db.prepare("SELECT id,audio FROM trainings WHERE id=? AND company_id=? AND user_id=?").get(id,user.company_id,user.id) as {id:number;audio:string|null}|undefined;
+  if(!row || row.audio) throw new UserError("Запись недоступна или уже сохранена");
+  if(data.length<4 || !data.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3]))) throw new UserError("Ожидается запись WebM");
+  const name=`training-${id}-${crypto.randomBytes(8).toString("hex")}.webm`;
+  const file=audioFile(name);
+  fs.writeFileSync(file,data,{flag:"wx",mode:0o600});
+  try {
+    const changed=db.prepare("UPDATE trainings SET audio=?,audio_created_at=? WHERE id=? AND company_id=? AND user_id=? AND audio IS NULL").run(name,now(),id,user.company_id,user.id).changes;
+    if(!changed) throw new UserError("Запись уже сохранена");
+  } catch(e) { fs.rmSync(file,{force:true}); throw e; }
+}
+
+export function trainingAudioOf(user:User,id:number) {
+  const row=db.prepare("SELECT audio FROM trainings WHERE id=? AND company_id=? AND (?<>'mgr' OR user_id=?)").get(id,user.company_id,user.role,user.id) as {audio:string|null}|undefined;
+  return row?.audio && audioAvailable(row.audio) ? {file:audioFile(row.audio),name:row.audio,filename:"training.webm"} : null;
 }
 export function conversationIndex(user:User, f:CallFilters, type:string, offset:number,limit:number) {
   const {where,args}=callWhere(user,f);
@@ -2248,14 +2279,14 @@ export function setCompanyBlocked(id: number, blocked: boolean): boolean {
 export function deleteCompany(id: number): boolean {
   if (!db.prepare("SELECT 1 FROM companies WHERE id=?").get(id)) return false;
   if (db.prepare("SELECT 1 FROM users WHERE company_id=? AND lower(email)=lower(?)").get(id,ADMIN_EMAIL)) throw new UserError("Нельзя удалить компанию с административной учётной записью");
-  const audio = db.prepare("SELECT filename FROM calls WHERE company_id=?").all(id) as {filename:string}[];
+  const audio = db.prepare("SELECT audio filename FROM calls WHERE company_id=? AND audio IS NOT NULL UNION ALL SELECT audio filename FROM trainings WHERE company_id=? AND audio IS NOT NULL").all(id,id) as {filename:string}[];
   db.exec("BEGIN IMMEDIATE");
   try {
     deleteAdminTree("companies","id=?",id);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   for (const item of audio) {
-    const stillReferenced = db.prepare("SELECT 1 FROM calls WHERE filename=? LIMIT 1").get(item.filename);
+    const stillReferenced = db.prepare("SELECT 1 FROM calls WHERE audio=? UNION ALL SELECT 1 FROM trainings WHERE audio=? LIMIT 1").get(item.filename,item.filename);
     if (!stillReferenced) { try { fs.rmSync(audioFile(item.filename),{force:true}); } catch { /* следующий проход инвентаризации покажет остаток */ } }
   }
   return true;

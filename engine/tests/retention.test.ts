@@ -15,6 +15,21 @@ describe("retention policy", () => {
   });
   afterAll(() => { store.db.close(); delete process.env.DATA_DIR; fs.rmSync(dir, { recursive: true, force: true }); });
 
+  it("restricts training audio to its owner or company leaders and expires it after 90 days", async () => {
+    const mgr=await store.addUser(company.company_id,"Manager",`training-${Date.now()}@example.test`,"mgr","password-123");
+    const other=await store.registerCompany("Other","Owner",`other-${Date.now()}@example.test`,"password-123");
+    const id=store.saveTraining(mgr,{score:50,model:"test",transcript:{duration:10,lines:[]},findings:[]});
+    store.saveTrainingAudio(mgr,id,Buffer.from([0x1a,0x45,0xdf,0xa3,1,2,3]));
+    const audio=store.trainingAudioOf(mgr,id)!;
+    expect(store.trainingAudioOf(company,id)).not.toBeNull();
+    expect(store.trainingAudioOf(other,id)).toBeNull();
+    expect(()=>store.saveTrainingAudio(mgr,id,Buffer.from([0x1a,0x45,0xdf,0xa3]))).toThrow();
+    store.db.prepare("UPDATE trainings SET audio_created_at=? WHERE id=?").run(Date.now()-91*86400000,id);
+    store.runRetentionSweep();
+    expect(store.trainingAudioOf(mgr,id)).toBeNull();
+    expect(fs.existsSync(audio.file)).toBe(false);
+  });
+
   it("keeps legacy rows held until inventory approval, then applies independent object deadlines", () => {
     const id = store.createCall(company.company_id, company.id, company.id, "synthetic.mp3", 10);
     const audio = store.audioFile(`${id}.mp3`);

@@ -1652,6 +1652,18 @@ const server = http.createServer(async (req, res) => {
         from:num("from"),to:num("to"),q:p.get("q")||undefined};
       return send(res,200,store.conversationIndex(user,filters,type,num("offset")||0,num("limit")||50));
     }
+    const trainingAudio=url.match(/^\/api\/trainings\/(\d+)\/audio$/);
+    if(trainingAudio && req.method==="GET") {
+      const a=store.trainingAudioOf(user,Number(trainingAudio[1]));
+      if(!a) throw new HttpError(404,"Аудиозапись недоступна");
+      store.logDataAccess(user.company_id,user.id,"training",Number(trainingAudio[1]),"audio_stream","authorized");
+      return serveAudio(req,res,a,false);
+    }
+    if(trainingAudio && req.method==="POST") {
+      const data=await body(req,32*1048576);
+      store.saveTrainingAudio(user,Number(trainingAudio[1]),data);
+      return send(res,200,{ok:true});
+    }
     const trainingDetail=url.match(/^\/api\/trainings\/(\d+)$/);
     if(req.method==="GET"&&trainingDetail){
       const training=store.trainingDetail(user,Number(trainingDetail[1]));
@@ -1877,9 +1889,10 @@ const server = http.createServer(async (req, res) => {
       const h = cleanHistory(history);
       if (!llmName()) throw new HttpError(503, "Не задан ключ модели YandexGPT");
       const a = shapeAnalysis(await gradeTraining(h));
-      try { store.saveTraining(user, { score: a.score, model: a.model, transcript: a.transcript, findings: a.findings }); }
+      let trainingId:number;
+      try { trainingId=store.saveTraining(user, { score: a.score, model: a.model, transcript: a.transcript, findings: a.findings }); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось сохранить разбор тренировки")); }
-      return send(res, 200, { ...a, trialQuota: store.quota(user.company_id) });
+      return send(res, 200, { ...a, trainingId, trialQuota: store.quota(user.company_id) });
     }
     if (req.method === "GET" && url === "/api/trainings") return send(res, 200, { trainings: store.listTrainings(user) });
 

@@ -1058,7 +1058,7 @@
     if (c.kind === "no_contact") return h("span", { class: "tag mute", title: NC_REASON[c.reason] || "" }, ["не дозвонился до ЛПР"]);
     return c.status === "done" ? h("span", { class: "tag good" }, ["разобран"]) : null;
   }
-  var STAGE_LABELS = { "Начало": "Установление контакта", "Потребность": "Потребность", "Презентация": "Решение", "Возражения": "Возражения", "Закрытие": "Следующий шаг" };
+  var STAGE_LABELS = { "Начало": "Установление контакта", "Потребность": "Потребность", "Презентация": "Презентация", "Возражения": "Возражения", "Закрытие": "Следующий шаг" };
   function stageSummary(criteria) {
     var blocks = [];
     (RUBRIC || []).forEach(function (criterion) { if (!blocks.some(function (x) { return x.key === criterion.block; })) blocks.push({ key: criterion.block, items: [] }); });
@@ -1093,6 +1093,7 @@
         body.appendChild(h("div",{class:"risk-signals"},callRiskSignals({criteria:findings,loss_at:next?0:null},true)));
       }
       var lines=t.transcript&&Array.isArray(t.transcript.lines)?t.transcript.lines:[];
+      if(t.has_audio) body.appendChild(h("audio",{controls:"",preload:"none",src:"/api/trainings/"+id+"/audio",style:"width:100%" }));
       lines.forEach(function(l){body.appendChild(h("p",{},[(l.who==="manager"?"Менеджер":"Клиент")+": "+l.text]));});
     }).catch(function(e){fail(body,e);});
   }
@@ -1600,7 +1601,7 @@
     });
   }
   function scrTrainCall(r) {
-    var hist = [], done = false, busy = false, call = null, hangup = false;
+    var hist = [], done = false, busy = false, call = null, hangup = false, recordingPromise = null;
     var client = trainCfg.client, cat = trainCfg.cat;
     var character = cat.characters.filter(function (x) { return x.id === client.character; })[0] || { opening: info.scenario.opening };
     var start = cat.starts[client.difficulty] || { trust: 4, patience: 6 };
@@ -1697,7 +1698,7 @@
     r.appendChild(after);
     paintClock();
     hint.textContent = "ответьте клиенту в течение минуты";
-    note.textContent = info.tts ? "клиент говорит голосом Яндекса" : "клиент говорит голосом браузера";
+    note.textContent = info.tts ? "Клиент говорит голосом Яндекса. Голосовой разговор записывается для прослушивания." : "Клиент говорит голосом браузера. Записывается микрофон, голос браузера может отсутствовать в записи.";
 
     function scroll() { chat.scrollTop = chat.scrollHeight; }
     function clientSays(txt) { chat.appendChild(h("div", { class: "msg cli" }, [h("span", { class: "who" }, ["Клиент"]), txt])); hist.push({ role: "assistant", text: txt }); scroll(); }
@@ -1709,6 +1710,10 @@
       endCall(false);
       input.disabled = true; send.disabled = true; callBtn.disabled = true; hangBtn.disabled = true; hint.textContent = "проверяю разговор…";
       jpost("/api/trainer/grade", { history: hist }).then(function (a) {
+        if(recordingPromise) recordingPromise.then(function(blob){
+          if(!blob || !a.trainingId) return;
+          return api("/api/trainings/"+a.trainingId+"/audio",{method:"POST",body:blob});
+        }).catch(function(){ after.appendChild(h("p",{class:"sub2"},["Не удалось сохранить аудиозапись тренировки."])); });
         if (a.trialQuota && info.plan && info.plan.trial) {
           info.plan.limit = a.trialQuota.limit; info.plan.used = a.trialQuota.used; info.plan.left = a.trialQuota.left;
           info.trainerQuota = { limit: a.trialQuota.limit, left: a.trialQuota.left };
@@ -1770,7 +1775,7 @@
         }
         if (!info.tts) return browserVoice();
         ttsUrl(text)
-          .then(function (u) { if (finished || (c && call !== c)) { URL.revokeObjectURL(u); return ok(); } var a = new Audio(u); var rel = function () { URL.revokeObjectURL(u); ok(); }; a.onended = rel; a.onerror = rel; if (call) call.audio = a; a.play().catch(rel); })
+          .then(function (u) { if (finished || (c && call !== c)) { URL.revokeObjectURL(u); return ok(); } var a = new Audio(u); var rel = function () { URL.revokeObjectURL(u); ok(); }; a.onended = rel; a.onerror = rel; if (call) { call.audio = a; routeVoice(call,a); } a.play().catch(rel); })
           .catch(browserVoice);
       });
     }
@@ -1778,12 +1783,17 @@
       clearResponseWait();
       if (!call) return;
       var c = call; call = null;
+      if(c.recorder && c.recorder.state !== "inactive") c.recorder.stop();
       try { c.proc.disconnect(); c.stream.getTracks().forEach(function (t) { t.stop(); }); c.ctx.close(); } catch (e) {}
       if (c.audio) c.audio.pause();
       if (window.speechSynthesis) speechSynthesis.cancel();
       callLabel.textContent = "Позвонить клиенту";
       stopCallClock();
       if (grade) finish();
+    }
+    function routeVoice(c,a) {
+      if(!c.recordMix) return;
+      try { var source=c.ctx.createMediaElementSource(a); source.connect(c.ctx.destination); source.connect(c.recordMix); } catch(e) {}
     }
     callBtn.addEventListener("click", function () {
       if (done || busy) return;
@@ -1799,6 +1809,20 @@
         var ctx = new (window.AudioContext || window.webkitAudioContext)();
         var proc = ctx.createScriptProcessor(4096, 1, 1);
         var c = call = { stream: stream, ctx: ctx, proc: proc, listening: false, speaking: false, stopSpeech: null, pre: [], loud: 0, chunks: [], voiced: 0, lastVoice: 0, audio: null, interjected: "", cutAt: 5 };
+        if(window.MediaRecorder && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
+          try {
+            c.recordMix=ctx.createMediaStreamDestination();
+            ctx.createMediaStreamSource(stream).connect(c.recordMix);
+            c.recorder=new MediaRecorder(c.recordMix.stream,{mimeType:"audio/webm;codecs=opus",audioBitsPerSecond:32000});
+            recordingPromise=new Promise(function(resolve,reject){
+              var parts=[];
+              c.recorder.ondataavailable=function(e){if(e.data.size)parts.push(e.data);};
+              c.recorder.onstop=function(){resolve(new Blob(parts,{type:"audio/webm"}));};
+              c.recorder.onerror=function(){resolve(null); after.appendChild(h("p",{class:"sub2"},["Не удалось записать голосовой разговор."]));};
+            });
+            c.recorder.start(1000);
+          } catch(e) { recordingPromise=null; c.recordMix=null; }
+        }
         var ratio = ctx.sampleRate / 16000;
         var MAX_TALK = 27; // секунд речи за раз: дальше слать на распознавание нельзя
         // Заранее готовим вставки, которыми клиент оборвёт менеджера.
@@ -1809,7 +1833,7 @@
           var t = list[Math.floor(Math.random() * list.length)];
           c.interjected = t;
           chat.appendChild(h("div", { class: "msg cli" }, [h("span", { class: "who" }, ["Клиент перебивает"]), t])); scroll();
-          ttsUrl(t).then(function (u) { if (call !== c) return; var a = new Audio(u); c.audio = a; a.play().catch(function () {}); })
+          ttsUrl(t).then(function (u) { if (call !== c) return; var a = new Audio(u); c.audio = a; routeVoice(c,a); a.play().catch(function () {}); })
             .catch(function () { if (window.speechSynthesis) { var s = new SpeechSynthesisUtterance(t); s.lang = "ru-RU"; speechSynthesis.speak(s); } });
         }
         proc.onaudioprocess = function (e) {
