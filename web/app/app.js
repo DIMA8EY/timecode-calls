@@ -385,7 +385,8 @@
   }
   function trialNotice() {
     if (!info || !info.plan || !info.plan.trial || (info.trialCallCount || 0) < 10 || me.role === "mgr") return null;
-    return h("div", { class: "trial-notice" }, [h("span", {}, ["Вы разобрали " + info.trialCallCount + " звонков. Осталось " + info.plan.left + " общих пробных минут для звонков и тренажёра."]), h("button", { type: "button", class: "lnk", onclick: function () { go("plans"); } }, ["Тарифы"])]);
+    var notice = h("div", { class: "trial-notice dismissible-trial" }, [h("span", {}, ["Вы разобрали " + info.trialCallCount + " звонков. Осталось " + info.plan.left + " общих пробных минут для звонков и тренажёра."]), h("button", { type: "button", class: "lnk", onclick: function () { go("plans"); } }, ["Тарифы"]), h("button",{class:"notice-close",type:"button","aria-label":"Закрыть уведомление",onclick:function(){sessionStorage.setItem("timecode_trial_hidden_"+me.id,"1");notice.remove();}},["×"])]);
+    return sessionStorage.getItem("timecode_trial_hidden_"+me.id)?null:notice;
   }
   function paymentNotice() {
     var p = info && info.pendingPayment;
@@ -550,11 +551,12 @@
     var slope = (n * sxy - sx * sy) / denom, intercept = (sy - slope * sx) / n;
     var future = Math.max(0, Math.min(100, Math.round(intercept + slope * (weeks.length - 1 + 4))));
     var dir = slope > 0.3 ? "растёт" : slope < -0.3 ? "снижается" : "держится на одном уровне";
-    return h("p", { class: "fcast" }, [
+    var forecast=h("div",{class:"fcast now-banner"},[h("div",{},[
       h("b", {}, ["Прогноз: "]),
       "средняя оценка команды " + dir + ", при текущей динамике через 4 недели она будет около " + future + " из 100. ",
-      h("span", {}, ["Расчёт по линии тренда за " + weeks.length + " недель — это экстраполяция, а не обязательство."])
-    ]);
+      ""
+    ]),h("button",{class:"notice-close",type:"button","aria-label":"Закрыть прогноз",onclick:function(){sessionStorage.setItem("timecode_forecast_hidden_"+me.id,"1");forecast.remove();}},["×"])]);
+    return sessionStorage.getItem("timecode_forecast_hidden_"+me.id)?null:forecast;
   }
   function scrDash(r) {
     var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
@@ -604,8 +606,8 @@
       box.appendChild(h("div", { class: "kpis" }, [
         kpi("Звонков разобрано · эта неделя", String(s.currentPeriod.calls), s.processing ? "ещё в обработке: " + s.processing : ""),
         kpi("Средняя оценка", s.currentPeriod.average != null ? s.currentPeriod.average + " из 100" : "—", s.currentPeriod.delta != null ? (s.currentPeriod.delta >= 0 ? "↑ " : "↓ ") + Math.abs(s.currentPeriod.delta) + " к прошлой неделе" : "нет данных для сравнения"),
-        kpi("Со следующим шагом", s.currentPeriod.nextStepShare==null?"—":s.currentPeriod.nextStepShare+"%","по критерию E1 за эту неделю"),
-        s.noContact ? kpi("Дозвон до ЛПР", s.total + " из " + s.attempts, "без разговора: " + s.noContact + ", в оценки не входят") : null
+        kpi("Со следующим шагом", s.currentPeriod.nextStepShare==null?"—":s.currentPeriod.nextStepShare+"%",""),
+        s.noContact ? kpi("Дозвон до ЛПР", s.total + " из " + s.attempts, "Без разговора: " + s.noContact) : null
       ]));
       if (me.role !== "mgr") box.appendChild(moneyCard(s.money));
       box.appendChild(weeksChart(s.weeks));
@@ -663,7 +665,7 @@
           h("span",{class:"audit-empty-mark","aria-hidden":"true"},[String(a.calls||0)]),
           h("div",{},[
             h("h3",{},["Пока недостаточно звонков для сводки"]),
-            h("p",{},["Минимум для отчёта — "+minimum+" "+auditPlural(minimum,"звонок","звонка","звонков")+" с разбором. Сейчас в выборке "+currentCalls+" из "+minimum+"."])
+            h("p",{},["Минимум для отчёта — "+auditPlural(minimum,"звонок","звонка","звонков")+" с разбором. Сейчас в выборке "+currentCalls+" из "+minimum+"."])
           ])
         ]));
         return;
@@ -695,10 +697,10 @@
           ]):null,
         ]),
         h("div",{class:"audit-risk"},[
-          h("span",{class:"audit-section-kicker"},[a.avgCheck>0?"Условная оценка риска":"Сильный сигнал"]),
+          h("span",{class:"audit-section-kicker"},[a.avgCheck>0?"Оценка риска потерь":"Сильный сигнал"]),
           h("strong",{class:"audit-risk-value"},[a.avgCheck>0?money(a.potentialLoss):auditPlural(highRiskCalls,"звонок","звонка","звонков")]),
           h("p",{},[a.avgCheck>0
-            ? "В неё вошли "+auditPlural(highRiskCalls,"звонок с провалом одного из двух самых весомых критериев","звонка с провалом одного из двух самых весомых критериев","звонков с провалом одного из двух самых весомых критериев")+". Это ориентир для проверки, а не подтверждённые потери."
+            ? auditPlural(highRiskCalls,"звонок с провалом одного из двух самых весомых критериев","звонка с провалом одного из двух самых весомых критериев","звонков с провалом одного из двух самых весомых критериев")
             : "С провалом одного из двух самых весомых критериев. Средний чек не указан, поэтому денежная оценка не рассчитывается."]),
           a.avgCheck>0?h("span",{class:"audit-risk-foot"},["Средний чек: "+money(a.avgCheck)]):null
         ])
@@ -853,24 +855,26 @@
       ]);
     } else {
       body = h("div", { class: "kpis", style: "padding:15px 17px" }, [
-        kpi("Условная оценка риска за 30 дней", money(m.potentialLoss), "по звонкам с провалом одного из двух самых весомых критериев; не факт потери"),
-        kpi("Звонков с сильным сигналом риска", String(m.lostCalls), "каждый звонок учитывается один раз"),
+        kpi("Оценка риска потерь за 30 дней", money(m.potentialLoss), "по звонкам с провалом одного из двух самых весомых критериев"),
+        kpi("Звонков с сильным сигналом риска", String(m.lostCalls), ""),
         kpi("Средний чек", money(m.avgCheck), "")
       ]);
     }
     return h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Деньги"]), m.avgCheck ? h("span", { class: "hint" }, ["риск × чек"]) : null]), body]);
   }
   function weeksChart(weeks) {
-    var w = 560, ht = 130, pad = 12, pts = [], vals = weeks.filter(function (x) { return x.score != null; });
-    weeks.forEach(function (x, i) { if (x.score != null) pts.push([pad + i * (w - pad * 2) / (weeks.length - 1), ht - 22 - x.score / 100 * (ht - 44), x.score]); });
+    var w = 700, ht = 220, pad = 32, pts = [], vals = weeks.filter(function (x) { return x.score != null; });
+    weeks.forEach(function (x, i) { if (x.score != null) pts.push([pad + i * (w - pad * 2) / Math.max(1,weeks.length - 1), ht - 32 - x.score / 100 * (ht - 56), x.score]); });
     var d = pts.map(function (p, i) { return (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1); }).join(" ");
-    var svg = '<svg viewBox="0 0 ' + w + " " + ht + '" style="display:block;width:100%;height:auto" role="img" aria-label="Средняя оценка по неделям">' +
+    var svg = '<svg viewBox="0 0 ' + w + " " + ht + '" style="display:block;width:100%;height:auto;max-height:300px" role="img" aria-label="Средняя оценка по неделям">' +
+      [0,25,50,75,100].map(function(v){var y=ht-32-v/100*(ht-56);return '<path d="M'+pad+' '+y+' H'+(w-pad)+'" stroke="var(--line)" stroke-dasharray="4 5"/><text x="2" y="'+(y+4)+'" font-size="10" fill="var(--ink3)">'+v+'</text>';}).join("") +
+      (pts.length>1?'<path d="'+d+' L'+pts[pts.length-1][0]+' '+(ht-32)+' L'+pts[0][0]+' '+(ht-32)+' Z" fill="var(--acc)" opacity=".09"/>':"") +
       (pts.length > 1 ? '<path d="' + d + '" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round"/>' : "") +
       pts.map(function (p) {
         return '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="4" fill="var(--acc)" stroke="var(--card)" stroke-width="2"/>' +
           '<text x="' + p[0].toFixed(1) + '" y="' + (p[1] - 10).toFixed(1) + '" text-anchor="middle" font-family="var(--m)" font-size="11" fill="var(--ink2)">' + Number(p[2]) + "</text>";
       }).join("") +
-      '<text x="' + pad + '" y="' + (ht - 4) + '" font-family="var(--m)" font-size="11" fill="var(--ink3)">8 недель назад</text>' +
+      '<text x="' + pad + '" y="' + (ht - 4) + '" font-family="var(--m)" font-size="11" fill="var(--ink3)">Начало периода</text>' +
       '<text x="' + (w - pad) + '" y="' + (ht - 4) + '" text-anchor="end" font-family="var(--m)" font-size="11" fill="var(--ink3)">эта неделя</text></svg>';
     return h("div", { class: "card" }, [
       h("div", { class: "ch" }, [h("h2", {}, ["Средняя оценка по неделям"]), h("span", { class: "hint" }, ["из 100"])]),
@@ -879,23 +883,27 @@
   }
   function managersCard(list) {
     return h("div", { class: "card" }, [
-      h("div", { class: "ch" }, [h("h2", {}, ["Менеджеры"]), h("span", { class: "hint" }, ["слабые сверху"])]),
-      list.length ? h("div", { class: "bars", style: "padding:15px 17px" }, list.map(function (m) {
-        return h("div", { class: "brow", style: "grid-template-columns:120px minmax(0,1fr) 70px" }, [
+      h("div", { class: "ch" }, [h("h2", {}, ["Менеджеры"]), h("span", { class: "hint" }, ["сильные сверху"])]),
+      list.length ? h("div", { class: "bars", style: "padding:15px 17px" }, list.slice().sort(function(a,b){return b.score-a.score;}).map(function (m) {
+        return h("div", { class: "brow manager-score-row" }, [
           h("span", {}, [m.name]),
           h("span", { class: "track" }, [h("span", { class: "fill", style: "width:" + Math.max(0, Math.min(100, Number(m.score) || 0)) + "%" })]),
-          h("span", { class: "val" }, [m.score + " · " + m.calls + " зв."])
+          h("span", { class: "val" }, [m.score + "/100 · " + auditPlural(m.calls,"звонок","звонка","звонков")])
         ]);
       })) : h("div", { class: "empty" }, ["Нет данных"])
     ]);
   }
+  function weakCriterionTitle(code) {
+    var labels={B2:"Выяснение срока и срочности",D1:"Работа с возражением хотя бы вопросом",E1:"Назначение следующего шага с датой",E2:"Фиксация договорённости вслух"};
+    return labels[code]||ruTitle(code);
+  }
   function weakCard(list) {
     return h("div", { class: "card" }, [
-      h("div", { class: "ch" }, [h("h2", {}, ["Что чаще всего не выполняется"]), h("span", { class: "hint" }, ["доля звонков по пункту карты"])]),
+      h("div", { class: "ch" }, [h("h2", {}, ["Какие критерии чаще всего не выполняются"]), h("span", { class: "hint" }, ["доля звонков по пункту карты"])]),
       list.length ? h("div", {}, list.map(function (x, i) {
         return h("div", { class: "listnum" }, [
           h("i", {}, [String(i + 1).padStart(2, "0")]),
-          h("div", {}, [h("b", {}, [ruTitle(x.code)]), h("div", { class: "sub2" }, [x.share + "% звонков · проверено звонков: " + x.seen])])
+          h("div", {}, [h("b", {}, [weakCriterionTitle(x.code)]), h("div", { class: "sub2" }, [x.share + "% звонков · проверено звонков: " + x.seen])])
         ]);
       })) : h("div", { class: "empty" }, ["Нет данных"])
     ]);
