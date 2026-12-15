@@ -2797,7 +2797,53 @@
       box.innerHTML = "";
       function manageRecord(entity, id, action, confirmText) {
         if (!confirm(confirmText)) return;
-        jpost("/api/admin/manage", { entity: entity, id: Number(id), action: action }).then(function () { go("admin"); }).catch(function (e) { alert(e.message); });
+        var row = box.querySelector('[data-admin-row="' + entity + '-' + Number(id) + '"]');
+        var buttons = row ? Array.from(row.querySelectorAll("button")) : [];
+        buttons.forEach(function (b) { b.disabled = true; });
+        jpost("/api/admin/manage", { entity: entity, id: Number(id), action: action }).then(function () {
+          if (action === "delete" && row && entity !== "partner") {
+            var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            function removeRow() {
+              if (!row.isConnected) return;
+              var section = row.closest(".card");
+              row.remove();
+              if (section && !section.querySelector("tbody tr") && entity !== "company") {
+                var heading = section.previousElementSibling;
+                section.remove();
+                if (heading && heading.tagName === "H3") heading.remove();
+              }
+              var count = box.querySelector('[data-admin-count="' + entity + '"]');
+              if (count) count.textContent = String(Math.max(0, Number(count.textContent) - 1));
+            }
+            if (reduced) removeRow();
+            else {
+              row.classList.add("admin-row-deleting");
+              window.setTimeout(removeRow, 260);
+            }
+          } else {
+            // Refresh in place so the current scroll position is retained.
+            var top = window.scrollY;
+            scrAdminRefresh(top);
+          }
+        }).catch(function (e) {
+          buttons.forEach(function (b) { b.disabled = false; });
+          alert(e.message);
+        });
+      }
+      function scrAdminRefresh(top) {
+        var holder = box.parentElement;
+        if (!holder) return;
+        var replacement = h("div", {});
+        scrAdmin(replacement);
+        // Keep the existing content visible until the replacement has loaded.
+        var observer = new MutationObserver(function () {
+          var next = replacement.firstElementChild;
+          if (!next || next.querySelector(".spin")) return;
+          observer.disconnect();
+          box.replaceWith(next);
+          window.scrollTo({ top: top, behavior: "instant" });
+        });
+        observer.observe(replacement, { childList: true, subtree: true });
       }
       box.appendChild(h("div", { style: "display:flex;gap:12px;flex-wrap:wrap" }, [
         kpi("Компании", String(d.companies.length), ""),
@@ -2838,7 +2884,7 @@
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
         h("thead", {}, [h("tr", {}, ["ID", "Название", "Почта владельца", "Тариф", "Сумма", "Лимит минут", "Потрачено минут", "Осталось минут", "Дата", "Польз.", "Звонки", "Готовых", "Статус", "Действия"].map(function (t) { return h("th", {}, [t]); }))]),
         h("tbody", {}, d.companies.map(function (c) {
-          return h("tr", {}, [
+          return h("tr", { "data-admin-row": "company-" + c.id }, [
             h("td", { class: "mono" }, [String(c.id)]),
             h("td", {}, [c.name]),
             h("td", {}, [c.owner_email || "—"]),
@@ -2864,7 +2910,7 @@
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
           h("thead", {}, [h("tr", {}, ["ID", "Дата", "Имя", "Контакт", "Компания", "Размер", "Источник", "Партнёр", "Примечание", "Действие"].map(function (t) { return h("th", {}, [t]); }))]),
           h("tbody", {}, d.leads.map(function (l) {
-            return h("tr", {}, [
+            return h("tr", { "data-admin-row": "lead-" + l.id }, [
               h("td", { class: "mono" }, [String(l.id)]),
               h("td", {}, [l.created ? new Date(l.created).toLocaleDateString("ru") : "—"]),
               h("td", {}, [l.name || "—"]),
@@ -2903,7 +2949,7 @@
             ]) : "—";
             var statusText = p.status === "approved" ? "одобрена" : p.status === "pending" ? "ожидает" : p.status === "blocked" ? "заблокирована" : "отклонена";
             if (p.partner_id) statusText += " · кабинет " + (p.partner_status === "active" ? "активен" : p.partner_status === "blocked" ? "заблокирован" : "отключён");
-            return h("tr", {}, [h("td", { class: "mono" }, [String(p.id)]), h("td", {}, [new Date(p.created).toLocaleDateString("ru")]), h("td", {}, [p.name]), h("td", {}, [p.email]), h("td", {}, [p.telegram]), h("td", {}, [p.partner_type]), h("td", {}, [p.inn || "—"]), h("td", {}, [p.company || "—"]), h("td", {}, [p.agreement_version + " / согласие " + (p.consent_version || "—")]), h("td", {}, [refCell]), h("td", {}, [statusText]), h("td", {}, [h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, actions)])]);
+            return h("tr", { "data-admin-row": "partnerApplication-" + p.id }, [h("td", { class: "mono" }, [String(p.id)]), h("td", {}, [new Date(p.created).toLocaleDateString("ru")]), h("td", {}, [p.name]), h("td", {}, [p.email]), h("td", {}, [p.telegram]), h("td", {}, [p.partner_type]), h("td", {}, [p.inn || "—"]), h("td", {}, [p.company || "—"]), h("td", {}, [p.agreement_version + " / согласие " + (p.consent_version || "—")]), h("td", {}, [refCell]), h("td", {}, [statusText]), h("td", {}, [h("div", { class: "admin-partner-actions", "data-partner-id": p.partner_id || "" }, actions)])]);
         });
         var pTable = h("table", { style: "min-width:980px" }, [
           h("thead", {}, [h("tr", {}, ["ID", "Дата", "Контактное лицо", "Email", "Telegram", "Тип", "ИНН", "Организация", "Договор", "Реферальный код", "Статус", "Действие"].map(function (t) { return h("th", {}, [t]); }))]),

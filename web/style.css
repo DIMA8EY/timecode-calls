@@ -808,3 +808,15 @@ textarea.inp { resize: vertical; font: inherit; }
   .audit-stat,.audit-focus,.audit-issues,.audit-recommendations,.audit-citation { break-inside:avoid; box-shadow:none !important; }
   .audit-issue { break-inside:avoid; }
 }
+
+.admin-row-deleting td {
+  animation: admin-row-remove 260ms ease-in forwards;
+  pointer-events:none;
+}
+@keyframes admin-row-remove {
+  from { opacity:1; background-color:rgba(232, 78, 20, .12); }
+  to { opacity:0; background-color:rgba(232, 78, 20, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-row-deleting td { animation:none; }
+}
