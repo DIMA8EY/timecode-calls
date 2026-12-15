@@ -467,7 +467,7 @@
     return h("span", {}, [item.text]);
   }
   function crmLogo(id) {
-    var logos = { bitrix24: "bitrix24.svg", amocrm: "amocrm.svg", onecrm: "1c-crm.png", uis: "uis.png", zadarma: "zadarma.svg", retailcrm: "retailcrm.svg", megaplan: "megaplan.svg" };
+    var logos = { bitrix24: "bitrix24.svg", amocrm: "amocrm.svg", onecrm: "1c-crm.png", uis: "uis.png", zadarma: "zadarma.svg", retailcrm: "retailcrm.svg", megaplan: "megaplan-icon.jpg" };
     var span = h("span", { class:"crm-mark crm-mark-" + id, "aria-hidden":"true" });
     if (logos[id]) span.appendChild(h("img", { src:"/assets/crm/" + logos[id], alt:"", loading:"lazy", decoding:"async" }));
     else if (id === "mango") span.appendChild(h("span", { style:"font:800 9px/1.05 Arial,sans-serif;letter-spacing:.02em;text-align:center;color:#ef5423" }, ["MANGO", h("br", {}), h("span", { style:"font-size:7px;letter-spacing:.11em" }, ["OFFICE"])]));

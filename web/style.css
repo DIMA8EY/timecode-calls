@@ -656,7 +656,6 @@ textarea.inp { resize: vertical; font: inherit; }
 .crm-mark { position:relative; isolation:isolate; box-sizing:border-box; inline-size:42px; block-size:42px; min-inline-size:42px; max-inline-size:68px; flex:none; display:grid; place-items:center; overflow:hidden; contain:paint; border-radius:12px; background:#fff; border:1px solid var(--line,#e6ddd2); }
 .crm-mark img { position:relative; display:block; inline-size:100%; block-size:100%; max-inline-size:100%; max-block-size:100%; object-fit:contain; }
 .crm-mark-bitrix24 { inline-size:68px; }
-.crm-mark-megaplan img { inline-size:76%; block-size:76%; }
 .crm-panel { display:grid; gap:12px; margin-top:14px; }
 .crm-panel,.crm-config { min-width:0; max-width:100%; width:100%; }
 .crm-config > * { min-width:0; max-width:100%; }
