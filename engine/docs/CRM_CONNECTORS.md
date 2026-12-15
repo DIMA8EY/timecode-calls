@@ -4,6 +4,14 @@
 
 The Integrations page connects a Bitrix24 portal with OAuth and imports call recordings from telephony statistics.
 
+For a public marketplace installation, configure the Bitrix24 application as REST-only and set these application URLs:
+
+- Installation event handler: `https://timecode-calls.ru/api/integrations/bitrix24/install/event`
+- Settings page: `https://timecode-calls.ru/api/integrations/bitrix24/install/settings`
+- OAuth callback for the legacy portal-address flow: `https://timecode-calls.ru/api/integrations/bitrix24/oauth/callback`
+
+Keep the `telephony` and `user_brief` scopes enabled. When a Timecode owner or sales lead opens the app settings from the Bitrix24 installation, Timecode issues a one-time pairing code. Entering that code in Bitrix24 links the portal to the correct Timecode company without asking for the portal address or sharing a Bitrix24 password. Pairing codes expire after 15 minutes and can only be used once. Bitrix installation tokens are encrypted at rest and pending installations expire after 30 minutes. The app installation handler and settings page are live, but the marketplace app card must also be updated with these URLs in the Bitrix24 developer portal before the public install flow can be exercised.
+
 1. Register an OAuth application for Timecode that can be installed in customer portals. Set the callback URL to `https://timecode-calls.ru/api/integrations/bitrix24/oauth/callback` and request the `telephony` and `user_brief` scopes.
 2. Set `BITRIX24_CLIENT_ID` and `BITRIX24_CLIENT_SECRET` in the server's `engine/.env`. Keep the client secret on the server.
    For Russian, Belarusian, and Kazakh Bitrix24 portals, token exchange and renewal use `oauth.bitrix24.tech`; other supported regions use `oauth.bitrix.info`. The application must be registered in the same Bitrix24 marketplace region as the customer portal.
