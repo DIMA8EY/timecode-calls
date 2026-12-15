@@ -2019,13 +2019,18 @@
       return;
     }
     var tq = info.trainerQuota, trainerOut = tq && tq.left !== null && tq.left <= 0;
-    if (tq && tq.left !== null) {
-      r.appendChild(h("div", { class: "card p" + (trainerOut ? " warn" : "") }, [
+    var trainerQuotaKey = "timecode_trainer_quota_hidden_" + me.id + "_" + (tq ? tq.left : "");
+    if (tq && tq.left !== null && sessionStorage.getItem(trainerQuotaKey) !== "1") {
+      var quotaNotice = h("div", { class: "card p trainer-quota-notice" + (trainerOut ? " warn" : "") }, [
+        h("button",{class:"trainer-close",type:"button","aria-label":"Скрыть уведомление о минутах",title:"Скрыть",onclick:function(){
+          sessionStorage.setItem(trainerQuotaKey,"1"); quotaNotice.remove();
+        }},["×"]),
         trainerOut
           ? h("b", {}, ["Общие пробные минуты закончились"])
           : h("span", { class: "sub2" }, ["Осталось общих пробных минут для звонков и тренажёра: ", h("b", {}, [String(tq.left) + " из " + tq.limit])]),
         trainerOut ? h("p", { class: "sub2", style: "margin-top:6px" }, ["Выберите тариф в разделе «Тарифы», чтобы продолжить.", " ", me.role === "owner" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-left:8px", onclick: function () { go("plans"); } }, ["К тарифам"]) : null]) : null
-      ]));
+      ]);
+      r.appendChild(quotaNotice);
     }
     var box = h("div", { style: "display:flex;flex-direction:column;gap:14px" }, [loading()]);
     r.appendChild(box);
@@ -2058,6 +2063,10 @@
         list.forEach(function (c) {
           var canDel = c.builtin ? me.role !== "mgr" : (c.mine || me.role !== "mgr");
           grid.appendChild(h("div", { class: "ccard" }, [
+            canDel ? h("button", { class: "trainer-close caction-remove", type: "button", "aria-label": (c.builtin?"Скрыть клиента ":"Удалить клиента ")+c.name, title:c.builtin?"Скрыть клиента":"Удалить клиента", onclick: function () {
+              var q = c.builtin ? "Скрыть клиента «" + c.name + "» из каталога? Это общий типовой клиент, он пропадёт у всей компании, но вернуть его сможет только поддержка." : "Удалить клиента «" + c.name + "»?";
+              if (confirm(q)) api("/api/clients/" + c.id, { method: "DELETE" }).then(reload).catch(function (e) { alert(e.message); });
+            } }, ["×"]) : null,
             h("div", { class: "chead" }, [avatar(c), h("div", { style: "min-width:0" }, [
               h("div", { class: "cname" }, [c.name, c.mine ? h("span", { class: "tag good", style: "margin-left:8px" }, ["Мой"]) : null]),
               h("div", { class: "sub2" }, [c.role]), h("div", { class: "sub2" }, [c.industry])
@@ -2065,11 +2074,7 @@
             h("div", { class: "ctags" }, [h("span", { class: "tag " + DIFF_TONE[c.difficulty] }, [cat.difficulties[c.difficulty]]), c.industry ? h("span", { class: "tag mute" }, [c.industry]) : null]),
             h("div", { class: "cbtns" }, [
               h("button", { class: "btn ghost sm caction-setup", type: "button", onclick: function () { setupModal(c, cat); } }, ["Настроить"]),
-              h("button", { class: "btn sm caction-call", type: "button", disabled: trainerOut, title: trainerOut ? "Пробные звонки закончились" : "", onclick: function () { startCall(c, cat, loadSel(c, cat)); } }, ["Позвонить"]),
-              canDel ? h("button", { class: "btn ghost sm caction-remove", type: "button", "aria-label": "Удалить клиента", onclick: function () {
-                var q = c.builtin ? "Скрыть клиента «" + c.name + "» из каталога? Это общий типовой клиент, он пропадёт у всей компании, но вернуть его сможет только поддержка." : "Удалить клиента «" + c.name + "»?";
-                if (confirm(q)) api("/api/clients/" + c.id, { method: "DELETE" }).then(reload).catch(function (e) { alert(e.message); });
-              } }, ["✕"]) : null
+              h("button", { class: "btn sm caction-call", type: "button", disabled: trainerOut, title: trainerOut ? "Пробные звонки закончились" : "", onclick: function () { startCall(c, cat, loadSel(c, cat)); } }, ["Позвонить"])
             ])
           ]));
         });

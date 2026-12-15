@@ -477,14 +477,18 @@ tbody tr:hover { background: var(--sunk); }
 .miclevel { height: 10px; border-radius: 999px; background: var(--sunk); overflow: hidden; }
 .miclevel .fill { height: 100%; width: 0%; background: var(--good); border-radius: inherit; transition: width .08s linear; }
 .cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 14px; }
-.ccard { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ccard { position:relative; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ccard:hover { border-color: var(--acc-dim); }
 .chead { display: flex; gap: 12px; align-items: flex-start; }
 .cname { font-weight: 600; font-size: 15.5px; }
 .ctags { display: flex; gap: 6px; flex-wrap: wrap; }
 .cbtns { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; width: 100%; margin-top: auto; min-width: 0; }
 .cbtns .caction-setup, .cbtns .caction-call { flex: 1 1 138px; min-width: 0; }
-.cbtns .caction-remove { flex: 0 0 48px; width: 48px; max-width: 48px; min-width: 48px; padding-inline: 0; margin-left: auto; }
+.trainer-quota-notice { position:relative; padding-right:42px; }
+.trainer-close { position:absolute; top:5px; right:5px; width:28px; height:28px; display:grid; place-items:center; padding:0; border:0; border-radius:50%; background:transparent; color:var(--muted, #777); font:normal 16px/1 sans-serif; cursor:pointer; opacity:.65; }
+.trainer-close:hover, .trainer-close:focus-visible { opacity:1; color:var(--ink); background:var(--line); }
+.trainer-close:focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
+.ccard:has(.trainer-close) .chead { padding-right:15px; }
 .cadd { background: transparent; border: 1.5px dashed var(--acc-dim); border-radius: 14px; min-height: 170px; color: var(--ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; font-weight: 500; }
 .cadd:hover { background: var(--acc-soft); }
 .cadd .plus { width: 48px; height: 48px; border-radius: 14px; background: var(--acc); color: var(--acc-on); display: grid; place-items: center; font-size: 28px; line-height: 1; }
