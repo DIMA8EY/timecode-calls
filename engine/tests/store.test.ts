@@ -363,6 +363,15 @@ describe("рейтинг менеджеров", () => {
     expect(s.ranking(o,30).list[0]!.calls).toBe(0);
     expect(s.ranking(o,0).list[0]).toMatchObject({ calls: 1, avg: 82, delta: null, place: 1 });
   });
+  it("не ставит место за 7 дней, если оценённый звонок был раньше периода", async () => {
+    const o = await s.registerCompany("Недельный рейтинг", "Владелец", "weekly-rank@rank.ru", "password123");
+    const manager = await s.addUser(o.company_id, "Олег", "oleg-weekly@rank.ru", "mgr", "password123");
+    const id = s.createCall(o.company_id, o.id, manager.id, "old-week.mp3");
+    s.finishCall(id, { duration: 60, score: 82, lossAt: null, rejected: 0, model: "t", mock: false, transcript: {}, findings: [] });
+    s.db.prepare("UPDATE calls SET created=? WHERE id=?").run(Date.now() - 8 * 24 * 60 * 60 * 1000, id);
+    expect(s.ranking(o, 7).list[0]).toMatchObject({ calls: 0, avg: null, place: 0 });
+    expect(s.ranking(o, 30).list[0]).toMatchObject({ calls: 1, avg: 82, place: 1 });
+  });
 });
 
 describe("смена пароля", () => {

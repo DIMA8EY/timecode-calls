@@ -353,8 +353,8 @@
       n.innerHTML = "";
       items.forEach(function (x) {
         n.appendChild(h("button", { class: "nv", type: "button", "aria-current": "false", onclick: function () { go(x.k); } }, [
-          h("span", { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="' + ICONS[x.i] + '"/></svg>' }),
-          x.t
+          h("span", { class: "nv-icon", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="' + ICONS[x.i] + '"/></svg>' }),
+          h("span", { class: "nv-label" }, [x.t])
         ]));
       });
       n.setAttribute("data-nav-signature", signature);
@@ -1050,8 +1050,8 @@
 
   /* ===================== список звонков ===================== */
   var NC_REASON = { secretary: "Секретарь не пропустил к ЛПР", voicemail: "Автоответчик или голосовая почта", wrong_number: "Ошибся номером или не тот человек", no_answer: "Не взяли трубку или сразу сбросили" };
-  var callF = { mgr: "", res: "", q: "", period: "thisWeek", fromDate:"", toDate:"", minScore: "", maxScore: "", minDuration: "", maxDuration: "", offset: 0, total: 0, limit: 50 };
-  var PERIODS = [["thisWeek", "Эта неделя"], ["lastWeek", "Прошлая неделя"], ["month", "30 дней"], ["custom", "Выбрать период"]];
+  var callF = { mgr: "", res: "", q: "", period: "month", fromDate:"", toDate:"", minScore: "", maxScore: "", minDuration: "", maxDuration: "", offset: 0, total: 0, limit: 50 };
+  var PERIODS = [["month", "30 дней"], ["thisWeek", "Эта неделя"], ["lastWeek", "Прошлая неделя"], ["custom", "Выбрать период"]];
   function statusTag(c) {
     if(c.source==="training")return h("span",{class:"tag good"},["разобран"]);
     if (c.status === "processing") return h("span", { class: "tag warn" }, [h("span", { class: "spin" }), "обрабатывается"]);
@@ -2205,7 +2205,9 @@
     var bar = h("div", { class: "chipbar", style: "align-self:flex-start" }, [7, 30, 90, 0].map(function (d) {
       return h("button", { type: "button", "aria-pressed": String(d === rankDays), onclick: function () { rankDays = d; go("rank"); } }, [d ? d + " дней" : "Всё время"]);
     }));
-    r.appendChild(bar); r.appendChild(box);
+    r.appendChild(bar);
+    r.appendChild(h("p", { class: "sub2 rank-explainer" }, ["Место считается по среднему баллу оценённых завершённых разговоров с ЛПР. Если за выбранный период таких звонков нет, место не присваивается."]));
+    r.appendChild(box);
     api("/api/ranking?days=" + rankDays).then(function (d) {
       box.innerHTML = "";
       var mine = d.meId ? d.list.filter(function (x) { return x.id === d.meId; })[0] : null;
@@ -2214,7 +2216,7 @@
           h("div", { class: "sub2" }, ["Ваше место за " + (d.days ? d.days + " дней" : "всё время")]),
           h("div", { style: "display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-top:6px" }, [
             h("span", { style: "font-family:var(--serif);font-size:52px;font-weight:600;line-height:1" }, [mine.place ? String(mine.place) : "—"]),
-            h("span", { class: "sub2" }, [mine.place ? "из " + d.ranked + " менеджеров" : "пока нет разобранных звонков за период"]),
+            h("span", { class: "sub2" }, [mine.place ? "из " + d.ranked + " менеджеров" : "пока нет оценённых звонков за период"]),
             h("span", { class: "tag " + levelTone(mine.level.key) }, [mine.level.name]),
             mine.avg != null ? h("span", { class: "mono" }, ["средний балл " + mine.avg]) : null,
             mine.delta ? h("span", { class: "mono", style: "color:var(--" + (mine.delta > 0 ? "good" : "bad") + ")" }, [(mine.delta > 0 ? "+" : "") + mine.delta + " к прошлому периоду"]) : null
@@ -2228,7 +2230,7 @@
         h("tbody", {}, d.list.map(function (x) {
           var me2 = x.id === d.meId;
           return h("tr", { style: "cursor:default" + (me2 ? ";background:var(--acc-soft)" : "") }, [
-            h("td", { class: "mono" }, [x.place ? String(x.place) : "—"]),
+            h("td", { class: "mono", title: x.place ? "" : "За выбранный период нет оценённых завершённых разговоров с ЛПР" }, [x.place ? String(x.place) : "—"]),
             h("td", {}, [x.name + (me2 ? " (вы)" : "")]),
             h("td", {}, [h("span", { class: "tag " + levelTone(x.level.key) }, [x.level.name])]),
             h("td", { class: "mono" }, [x.avg != null ? String(x.avg) : "—"]),
@@ -2248,8 +2250,10 @@
     go2.addEventListener("click", function () { close(); onYes(); });
     close = openModal(title, [h("p", {}, [text]), h("div", { class: "row" }, [h("button", { class: "btn ghost", type: "button", onclick: function () { close(); } }, ["Отмена"]), go2])]);
   }
+  var teamCacheUserId = null, teamCacheData = null, teamCacheSignature = null;
   function scrTeam(r) {
-    var box = h("div", {}, [loading()]);
+    var cachedTeam = teamCacheUserId === me.id ? teamCacheData : null;
+    var box = h("div", {}, cachedTeam ? [] : [loading()]);
     var msg = h("div", { hidden: true });
     function note(ok, t) { msg.hidden = false; msg.className = ok ? "ok-msg" : "err"; msg.textContent = t; }
     function act(path, body, method, okText) {
@@ -2257,7 +2261,18 @@
     }
     function load() {
       api("/api/users").then(function (d) {
-        box.innerHTML = "";
+        var signature = JSON.stringify(d);
+        var unchanged = teamCacheUserId === me.id && signature === teamCacheSignature;
+        teamCacheUserId = me.id; teamCacheData = d; teamCacheSignature = signature; cachedTeam = d;
+        if (unchanged && box.childElementCount) return;
+        render(d);
+      }).catch(function (e) {
+        if (cachedTeam) note(false, "Не удалось обновить список команды. " + e.message);
+        else fail(box, e);
+      });
+    }
+    function render(d) {
+        box.replaceChildren();
         var rows = d.users.map(function (u) {
           var self = u.id === me.id;
           var canManage = !self && u.role !== "owner" && (me.role === "owner" || (me.role === "rop" && u.role === "mgr"));
@@ -2347,7 +2362,6 @@
             h("p", { class: "sub2", style: "margin:6px 0 0" }, [d.founderInvites.map(function (invite) { return invite.email + " · ссылка действует до " + new Date(invite.expires).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }); }).join("; ")])
           ]));
         }
-      }).catch(function (e) { fail(box, e); });
     }
     var f = {
       name: h("input", { class: "inp", placeholder: "Имя сотрудника" }),
@@ -2413,6 +2427,7 @@
       h("div", { class: "fields" }, [f.role, nameWrap, f.email, passWrap]), add
     ]));
     updateAddForm();
+    if (cachedTeam) render(cachedTeam);
     load();
   }
 
