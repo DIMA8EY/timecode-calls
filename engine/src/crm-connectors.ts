@@ -193,15 +193,19 @@ export function connectionSummary(companyId: number, baseUrl = "") {
       callbackUrl: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/oauth/callback", requiredScopes: ["telephony", "user_brief"] },
     bitrixEvent: bitrixEventInfo(companyId, baseUrl) };
 }
-export async function bitrixApplicationUrl(companyId: number): Promise<string | null> {
+export async function bitrixApplicationUrl(companyId: number, portalInput = ""): Promise<string | null> {
   const saved = row(companyId, "bitrix24");
-  if (!saved) return null;
-  const current = parseBitrixConfig(saved.config);
-  if (current.kind !== "oauth") return null;
+  let portalDomain = "";
+  if (saved) {
+    const current = parseBitrixConfig(saved.config);
+    if (current.kind === "oauth") portalDomain = current.portalDomain;
+  }
+  if (!portalDomain && portalInput.trim()) portalDomain = portalInput;
+  if (!portalDomain) return null;
   const applicationCode = String(process.env.BITRIX24_APP_CODE || "timecode.app1").trim();
   if (!applicationCode || applicationCode.length > 128 || !/^[a-z0-9_.-]+$/i.test(applicationCode)) return null;
   try {
-    const portalDomain = cleanBitrixPortal(current.portalDomain);
+    portalDomain = cleanBitrixPortal(portalDomain);
     // /marketplace/app/{id}/ is a catalog card. Launch a marketplace app by its code.
     return new URL("/marketplace/view/" + encodeURIComponent(applicationCode) + "/", "https://" + portalDomain).toString();
   } catch { return null; }

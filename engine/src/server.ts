@@ -1545,7 +1545,8 @@ const server = http.createServer(async (req, res) => {
       }
       try {
         if (req.method === "GET" && url === "/api/integrations/bitrix24/application-url") {
-          return send(res, 200, { applicationUrl: await crmConnectors.bitrixApplicationUrl(user.company_id) });
+          const portal = new URL(req.url || "/", "http://localhost").searchParams.get("portal") || "";
+          return send(res, 200, { applicationUrl: await crmConnectors.bitrixApplicationUrl(user.company_id, portal) });
         }
         if (req.method === "GET" && url === "/api/integrations/bitrix24/event") {
           return send(res, 200, crmConnectors.bitrixEventInfo(user.company_id, siteUrl(req)));
@@ -1555,7 +1556,8 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/pair-code") {
           throttle("bitrix-pair-code:" + user.id, 5);
-          return send(res, 200, { ...crmConnectors.createBitrixPairCode(user), applicationUrl: await crmConnectors.bitrixApplicationUrl(user.company_id) });
+          const b = await json<{ portal?: unknown }>(req, 65536);
+          return send(res, 200, { ...crmConnectors.createBitrixPairCode(user), applicationUrl: await crmConnectors.bitrixApplicationUrl(user.company_id, String(b.portal || "")) });
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/oauth/start") {
           throttle("bitrix-oauth-start:" + user.id, 10);

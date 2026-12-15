@@ -33,6 +33,9 @@ describe("установка приложения Bitrix24", () => {
   });
 
   it("проверяет install через app.info и связывает портал только одноразовым кодом", async () => {
+    expect(await connectors.bitrixApplicationUrl(user.company_id)).toBeNull();
+    expect(await connectors.bitrixApplicationUrl(user.company_id, "b24-test.bitrix24.ru")).toBe("https://b24-test.bitrix24.ru/marketplace/view/timecode.app1/");
+    expect(await connectors.bitrixApplicationUrl(user.company_id, "https://evil.example/redirect")).toBeNull();
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.startsWith("https://oauth.bitrix24.tech/rest/app.info.json")) return new Response(JSON.stringify({ result: { client_id: "app.6b2118ac2451b8.29031219", install: { installed: true, member_id: "member-test-1" } } }), { status: 200 });
