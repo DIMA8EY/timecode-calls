@@ -27,6 +27,10 @@ for x in range(width):
         dx = left + 244*sx - 20
         shift = 26 - math.sqrt(14**2 - dx**2) + 1.1 - edge[244]*sy
     strip = src.crop((x, 0, x+1, height))
+    if x < 245:
+        # Discard faint compression remnants below the measured fur edge.
+        cutoff = min(height, round(edge[x]) + 3)
+        strip.paste((0, 0, 0, 0), (0, cutoff, 1, height))
     x0 = round(dest_x*scale)
     x1 = round((dest_x+sx)*scale)
     y0 = round(shift*scale)
