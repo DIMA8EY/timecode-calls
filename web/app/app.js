@@ -440,6 +440,7 @@
   }
   function go(k) {
     clearTimeout(pollTimer);
+    if(k!=="call") state.callSource=null;
     if (leaveHook) { var lh = leaveHook; leaveHook = null; try { lh(); } catch (e) {} }
     state.screen = k; buildNav(); addQuota();
     $("#ttl").textContent = k === "calls" && me.role === "mgr" ? "Мои звонки" : TITLES[k];
@@ -1082,27 +1083,31 @@
     return "—";
   }
   function openTraining(id) {
-    var body=h("div",{class:"fields"},[loading()]);
-    var close=openModal("Результат тренировки",[body,h("button",{class:"btn ghost sm",type:"button",onclick:function(){close();}},["Закрыть"])]);
+    state.call=id; state.callSource="training"; go("call");
+  }
+  function renderTrainingPage(box,id) {
     api("/api/trainings/"+id).then(function(t){
-      body.replaceChildren(h("b",{},[t.user_name+" · "+when(t.created)]),
-        h("div",{class:"card p"},[h("span",{class:"big-score"},[t.score!=null?t.score+" из 100":"Оценка —"])]));
+      box.replaceChildren(h("div",{class:"detail-heading"},[
+        h("button",{class:"btn ghost sm",type:"button",onclick:function(){go("calls");}},["← К списку"]),
+        h("b",{},["Тренировка от "+when(t.created)]),h("span",{class:"tag mute"},[t.user_name])
+      ]));
+      box.appendChild(h("div",{class:"card p detail-score"},[h("span",{class:"big-score"},[t.score!=null?t.score+" из 100":"Оценка —"])]));
       var findings=Array.isArray(t.findings)?t.findings:[];
       if(findings.length){
         var next=findings.find(function(f){return f.code==="E1" && f.verdict==="bad" && !f.demoted;});
-        body.appendChild(h("div",{class:"risk-signals"},callRiskSignals({criteria:findings,loss_at:next?0:null},true)));
+        box.appendChild(h("div",{class:"risk-signals"},callRiskSignals({criteria:findings,loss_at:next?0:null},true)));
       }
       var lines=t.transcript&&Array.isArray(t.transcript.lines)?t.transcript.lines:[];
-      if(t.has_audio) body.appendChild(h("audio",{controls:"",preload:"none",src:"/api/trainings/"+id+"/audio",style:"width:100%" }));
-      body.appendChild(h("div",{class:"card"},[
+      if(t.has_audio) box.appendChild(h("div",{class:"card p"},[h("b",{},["Запись тренировки"]),h("audio",{controls:"",preload:"none",src:"/api/trainings/"+id+"/audio",style:"width:100%;margin-top:10px"})]));
+      box.appendChild(h("div",{class:"card"},[
         h("div",{class:"ch"},[h("h2",{},["Проверка по оценочной карте"])]),
         findings.length?findingsList(findings,t.user_name||""):h("p",{class:"sub2 p"},["Подробный разбор недоступен."])
       ]));
-      if(lines.length) body.appendChild(h("div",{class:"card"},[
+      if(lines.length) box.appendChild(h("div",{class:"card"},[
         h("div",{class:"ch"},[h("h2",{},["Расшифровка"])]),
         h("div",{class:"p"},lines.map(function(l){return h("p",{},[(l.who==="manager"?"Менеджер":"Клиент")+": "+l.text]);}))
       ]));
-    }).catch(function(e){fail(body,e);});
+    }).catch(function(e){fail(box,e);});
   }
   function scrCalls(r) {
     var periodBar = h("div", { class: "card calls-period" }), bar = h("div", { class: "toolbar calls-filters" }), summaryBox=h("div",{class:"calls-summary"}), box = h("div", {class:"calls-results"}, [loading()]);
@@ -1184,19 +1189,19 @@
       var rows = list.map(function (c) {
         var crit=stageSummary(c.criteria||[]);
         var next=(c.criteria||[]).filter(function(f){return f.code==="E1";})[0];
-        return h("tr", { onclick: function () { if(c.source==="training")openTraining(c.id);else {state.call = c.id; go("call");} }, style: c.kind === "no_contact" ? "opacity:.75" : "" }, [
+        return h("tr", { onclick: function () { if(c.source==="training")openTraining(c.id);else {state.callSource=null;state.call = c.id; go("call");} }, style: c.kind === "no_contact" ? "opacity:.75" : "" }, [
           h("td", { class: "mono" }, [when(c.created)]),
           h("td", {}, [c.manager_name || "—"]),
           h("td", {}, [callOutcome(c), c.kind === "no_contact" ? h("div", { class: "sub2" }, [NC_REASON[c.reason] || ""]) : null]),
           h("td", { class: "mono" }, [c.duration != null ? mmss(c.duration) : "—"]),
-          h("td", {}, [c.score!=null?scoreTag(c.score):"—"]),
+          h("td", {}, [c.score!=null?h("span",{class:"call-list-score"},[c.score+" из 100"]):"—"]),
           h("td", {class:"criteria-cell"}, crit.length?crit:"—"),
           h("td", {}, [h("div", {class:"risk-signals"}, callRiskSignals(c,c.source==="training"))]),
           h("td", {}, [next?(next.verdict==="ok"?"Назначен следующий шаг":next.verdict==="warn"?"Частично":"Нет следующего шага"):"—"]),
           h("td", {}, [statusTag(c), c.status === "error" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-top:6px", onclick: function (e) { retryFromList(c, e); } }, ["Повторить"]) : null, me.role !== "mgr" && c.source!=="training" ? h("button", { class: "delcall", type: "button", title: "Удалить запись", "aria-label": "Удалить запись", html: trashSvg, onclick: function (e) { deleteFromList(c, e); } }) : null])
         ]);
       });
-      var mobileRows=list.map(function(c){return h("button",{class:"mobile-call",type:"button",onclick:function(){if(c.source==="training")openTraining(c.id);else {state.call=c.id;go("call");}}},[
+      var mobileRows=list.map(function(c){return h("button",{class:"mobile-call",type:"button",onclick:function(){if(c.source==="training")openTraining(c.id);else {state.callSource=null;state.call=c.id;go("call");}}},[
         h("b",{},[c.manager_name||"Менеджер не указан"]),h("span",{},[when(c.created)+" · "+(c.duration!=null?mmss(c.duration):"—")]),
         h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{class:"risk-signals"},callRiskSignals(c,c.source==="training")), c.status === "error" ? h("span", { class: "tag bad", onclick: function (e) { retryFromList(c, e); } }, ["Повторить обработку"]) : null, me.role !== "mgr" && c.source!=="training" ? h("span", { class: "delcall mobile-del", title: "Удалить запись", onclick: function (e) { deleteFromList(c, e); } , html: trashSvg }) : null
       ]);});
@@ -1391,7 +1396,8 @@
     }));
   }
   function scrCall(r) {
-    var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]); r.appendChild(box);
+    var box = h("div", { class:"call-detail-page", style: "display:flex;flex-direction:column;gap:16px" }, [loading()]); r.appendChild(box);
+    if(state.callSource==="training"){renderTrainingPage(box,state.call);return;}
     api("/api/calls/" + state.call).then(function (d) {
       var c = d.call; if (c.status === "done") track("first_report"); box.innerHTML = "";
       var callManagerName = (c.manager_id ? c.manager_name : "") || (c.crm_source ? c.crm_employee_name : "") || "";

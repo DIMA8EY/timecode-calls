@@ -419,7 +419,12 @@ tbody tr:hover { background: var(--sunk); }
 .switch { margin-top: 16px; font-size: 13.5px; color: var(--ink2); }
 .switch button { background: none; border: 0; color: var(--acc); font-weight: 600; padding: 0; }
 .lnk { background: none; border: 0; color: var(--acc); padding: 0; font-weight: 500; text-align: left; }
-.big-score { font-family: var(--m); font-size: 30px; font-weight: 500; letter-spacing: -.02em; }
+.big-score { font-family: var(--f); font-size: 30px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric:tabular-nums; }
+.call-list-score { font-family:var(--f); font-size:18px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-.02em; white-space:nowrap; }
+@media screen and (prefers-reduced-motion:no-preference) {
+  .call-detail-page { animation:call-detail-enter 220ms ease-out both; }
+  @keyframes call-detail-enter { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
+}
 .find { padding: 11px 17px; border-bottom: 1px solid var(--line2); display: grid; grid-template-columns: 24px minmax(0,1fr); gap: 11px; }
 .find:last-child { border-bottom: 0; }
 .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--acc); border-radius: 50%; animation: sp .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
