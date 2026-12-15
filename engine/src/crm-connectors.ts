@@ -111,7 +111,8 @@ export async function receiveBitrixInstallation(auth: Record<string, unknown>) {
   appInfoUrl.searchParams.set("auth", accessToken);
   const response = await fetch(appInfoUrl, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(20000) });
   const info = await response.json().catch(() => null) as { result?: { CODE?: string; INSTALLED?: boolean }; error?: string } | null;
-  if (!response.ok || info?.result?.CODE !== clientId || info.result.INSTALLED !== true) throw new UserError("Bitrix24 не подтвердил установку приложения Таймкода");
+  const expectedCode = String(process.env.BITRIX24_APP_CODE || "timecode.app1").trim();
+  if (!response.ok || info?.result?.CODE !== expectedCode || info.result.INSTALLED !== true) throw new UserError("Bitrix24 не подтвердил установку приложения Таймкода");
   const config: BitrixOAuthConfig = { kind: "oauth", portalDomain, memberId, clientEndpoint: endpoint.toString(), accessToken, refreshToken,
     expiresAt: now() + Math.max(60, Number(auth.expires_in) || 3600) * 1000, scope: String(auth.scope || "").toLowerCase().split(/[ ,]+/).filter(Boolean).join(" ") };
   const stamp = now();

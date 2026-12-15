@@ -33,7 +33,7 @@ describe("установка приложения Bitrix24", () => {
   it("проверяет install через app.info и связывает портал только одноразовым кодом", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.startsWith("https://b24-test.bitrix24.ru/rest/app.info.json")) return new Response(JSON.stringify({ result: { CODE: "timecode-market-client", INSTALLED: true } }), { status: 200 });
+      if (url.startsWith("https://b24-test.bitrix24.ru/rest/app.info.json")) return new Response(JSON.stringify({ result: { CODE: "timecode.app1", INSTALLED: true } }), { status: 200 });
       if (url.includes("voximplant.statistic.get.json")) return new Response(JSON.stringify({ result: [] }), { status: 200 });
       throw new Error("unexpected network call");
     });
