@@ -319,6 +319,7 @@ describe("трекер проблем", () => {
     s.db.prepare("UPDATE problem_rechecks SET scheduled=? WHERE id=?").run(Date.now()-1,recheck.id);
     expect(s.listProblems(owner)[0]!.status).toBe("improved");
     expect(()=>s.listMyProblemTasks(owner)).toThrow();
+    s.updateProblem(rop,id,{action:"assign",managerIds:[mgr.id],comment:"Проверить вопросы"});
     expect(s.listMyProblemTasks(mgr)).toHaveLength(1);
   });
   it("не сравнивает перезамер с недостаточной исходной выборкой", async () => {

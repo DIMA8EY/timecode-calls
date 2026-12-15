@@ -490,6 +490,7 @@ describe("статика", () => {
     const owner=await signup("problem-owner@h.ru"),rop=await addStaff(owner,"rop","problem-rop@h.ru"),mgr=await addStaff(owner,"mgr","problem-mgr@h.ru"),otherOwner=await signup("problem-other@h.ru"),other=await addStaff(otherOwner,"mgr","problem-other-mgr@h.ru");
     const problem=Number(store.db.prepare("INSERT INTO problems(company_id,code,created,updated,assigned_rop_id) VALUES(?,?,?,?,?)").run(store.userBySession(owner.cookie.split("=")[1]!)!.company_id,"B1",Date.now(),Date.now(),rop.id).lastInsertRowid);
     store.db.prepare("INSERT INTO problem_managers(problem_id,manager_id,manager_name) VALUES(?,?,?)").run(problem,mgr.id,"Менеджер");
+    store.db.prepare("INSERT INTO problem_task_assignments(problem_id,manager_id,assigned_by,note,created,updated) VALUES(?,?,?,?,?,?)").run(problem,mgr.id,rop.id,"Отработать установление контакта",Date.now(),Date.now());
     expect((await call("GET","/api/problems",{cookie:owner.cookie})).status).toBe(200);
     expect((await call("GET","/api/problems",{cookie:rop.cookie})).status).toBe(200);
     expect((await call("GET","/api/problems",{cookie:mgr.cookie})).status).toBe(403);
@@ -497,6 +498,31 @@ describe("статика", () => {
     const foreignTasks=await call("GET","/api/my-problem-tasks",{cookie:other.cookie}); expect(foreignTasks.status).toBe(200); expect(foreignTasks.json.tasks).toHaveLength(0);
     expect((await call("POST",`/api/my-problem-tasks/${problem}/complete`,{cookie:mgr.cookie,body:{note:"Отработал вопрос"}})).status).toBe(200);
     expect((await call("POST",`/api/problems/${problem}`,{cookie:rop.cookie,body:{status:"closed"}})).status).toBe(400);
+  });
+  it("передаёт проблему руководителю и задачу менеджеру с одноразовыми уведомлениями", async () => {
+    const owner=await signup("problem-handoff-owner@h.ru"),rop=await addStaff(owner,"rop","problem-handoff-rop@h.ru"),mgr=await addStaff(owner,"mgr","problem-handoff-mgr@h.ru");
+    const companyId=store.userBySession(owner.cookie.split("=")[1]!)!.company_id,stamp=Date.now();
+    const problem=Number(store.db.prepare("INSERT INTO problems(company_id,code,created,updated) VALUES(?,?,?,?)").run(companyId,"A1",stamp,stamp).lastInsertRowid);
+    const ownerSend=await call("POST",`/api/problems/${problem}`,{cookie:owner.cookie,body:{status:"assigned",ropId:rop.id,comment:"Попросите отработать установление контакта",action:"transfer"}});
+    expect(ownerSend.status).toBe(200);
+    const ropNotice=await call("GET","/api/task-notifications",{cookie:rop.cookie});
+    expect(ropNotice.json.notifications).toHaveLength(1);
+    expect(ropNotice.json.notifications[0]).toMatchObject({kind:"rop_assignment",title:"Основатель передал проблему"});
+    expect((await call("GET","/api/task-notifications",{cookie:rop.cookie})).json.notifications).toHaveLength(0);
+    const assign=await call("POST",`/api/problems/${problem}`,{cookie:rop.cookie,body:{status:"in_progress",managerIds:[mgr.id],comment:"Представьтесь и спросите, удобно ли говорить",action:"assign",dueAt:stamp+86400000}});
+    expect(assign.status).toBe(200);
+    const tasks=await call("GET","/api/my-problem-tasks",{cookie:mgr.cookie});
+    expect(tasks.json.tasks).toHaveLength(1);
+    expect(tasks.json.tasks[0]).toMatchObject({id:problem,note:"Представьтесь и спросите, удобно ли говорить"});
+    const managerNotice=await call("GET","/api/task-notifications",{cookie:mgr.cookie});
+    expect(managerNotice.json.notifications).toHaveLength(1);
+    expect(managerNotice.json.notifications[0]).toMatchObject({kind:"manager_task",title:"Новое поручение от руководителя"});
+    expect((await call("GET","/api/task-notifications",{cookie:mgr.cookie})).json.notifications).toHaveLength(0);
+    expect((await call("POST",`/api/problems/${problem}`,{cookie:mgr.cookie,body:{action:"assign",managerIds:[mgr.id]}})).status).toBe(400);
+    expect((await call("POST",`/api/my-problem-tasks/${problem}/complete`,{cookie:mgr.cookie,body:{note:"Отработал в следующем звонке"}})).status).toBe(200);
+    const completionNotice=await call("GET","/api/task-notifications",{cookie:rop.cookie});
+    expect(completionNotice.json.notifications).toHaveLength(1);
+    expect(completionNotice.json.notifications[0]).toMatchObject({kind:"manager_completed",title:"Менеджер отметил задачу"});
   });
   it("исправляет менеджера звонка и имя РОПа только внутри компании", async () => {
     const owner = await signup("assign-http-owner@h.ru");

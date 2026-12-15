@@ -1306,6 +1306,10 @@ const server = http.createServer(async (req, res) => {
       if(user.role!=="mgr") throw new HttpError(403,"Недостаточно прав");
       return send(res,200,{tasks:store.listMyProblemTasks(user)});
     }
+    if (req.method === "GET" && url === "/api/task-notifications") {
+      if(user.role!=="rop"&&user.role!=="mgr") throw new HttpError(403,"Недостаточно прав");
+      return send(res,200,{notifications:store.takeProblemNotifications(user)});
+    }
     const myProblemRoute=url.match(/^\/api\/my-problem-tasks\/(\d+)\/complete$/);
     if(req.method==="POST"&&myProblemRoute){const body=await json<{note?:string}>(req);store.completeMyProblemTask(user,Number(myProblemRoute[1]),String(body.note??""));return send(res,200,{ok:true});}
     const problemRoute = url.match(/^\/api\/problems\/(\d+)$/);
