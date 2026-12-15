@@ -984,3 +984,8 @@ textarea.inp { resize: vertical; font: inherit; }
   .dashboard-return .dashboard-trend-area { animation:dashboard-area-in 850ms ease-out both !important; }
   .dashboard-return .dashboard-trend-point { animation:audit-point-in 350ms ease-out both !important; }
 }
+
+.calls-pager .btn:disabled, .calls-pager .btn:disabled:hover {
+  opacity:.45; cursor:not-allowed; filter:none; border-color:var(--line);
+}
+.calls-results { scroll-margin-top:80px; }

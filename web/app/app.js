@@ -1204,10 +1204,18 @@
       box.appendChild(h("p", { class: "sub2", style: "margin:10px 0 0" }, [
         "Показано " + list.length + " из " + callF.total + (avgScore != null ? " · средняя оценка на странице " + avgScore + " из 100" : "") + (lostN ? " · без подтверждённого следующего шага: " + lostN : "") + ""
       ]));
-      box.appendChild(h("div", { class: "pager" }, [
-        h("button", { class: "btn ghost sm", type: "button", disabled: callF.offset <= 0, onclick: function () { callF.offset = Math.max(0, callF.offset - callF.limit); load(); } }, ["Назад"]),
-        h("span", { class: "sub2" }, [callF.total ? (callF.offset + 1) + "–" + Math.min(callF.total, callF.offset + list.length) + " из " + callF.total : "0 звонков"]),
-        h("button", { class: "btn ghost sm", type: "button", disabled: callF.offset + callF.limit >= callF.total, onclick: function () { callF.offset += callF.limit; load(); } }, ["Дальше"])
+      var page=Math.floor(callF.offset/callF.limit)+1, pages=Math.max(1,Math.ceil(callF.total/callF.limit));
+      function changePage(direction){
+        var next=callF.offset+direction*callF.limit;
+        if(next<0 || next>=callF.total)return;
+        callF.offset=next;
+        load();
+        box.scrollIntoView({block:"start",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
+      }
+      box.appendChild(h("div", { class: "pager calls-pager", "aria-label":"Страницы звонков" }, [
+        h("button", { class: "btn ghost sm", type: "button", disabled: page<=1, onclick: function () { changePage(-1); } }, ["Назад"]),
+        h("span", { class: "sub2", "aria-live":"polite" }, ["Страница "+page+" из "+pages]),
+        h("button", { class: "btn ghost sm", type: "button", disabled: page>=pages, onclick: function () { changePage(1); } }, ["Дальше"])
       ]));
     }
     function queryFor(period) {
