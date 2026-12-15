@@ -229,6 +229,15 @@ describe("управленческий аудит", () => {
     expect(s.trainingDetail(other,Number((training as {id:number}).id))).toBeNull();
     expect(s.stats(owner).trainingCount).toBe(1);
   });
+  it("возвращает критерии тренировки в списке", async () => {
+    const owner=await s.registerCompany("Этапы","Оля","training-signals@example.test","password123");
+    s.saveTraining(owner,{score:20,model:"test",transcript:{duration:30,lines:[]},
+      findings:[{code:"E1",verdict:"bad"},{code:"D1",verdict:"bad",demoted:"quote"}],durationSec:30});
+    const item=s.conversationIndex(owner,{},"training",0,50).items[0];
+    expect(item).toMatchObject({source:"training",criteria:[{code:"E1",verdict:"bad"},{code:"D1",verdict:"bad",demoted:"quote"}]});
+    expect(item).not.toHaveProperty("transcript");
+    expect(item).not.toHaveProperty("findings");
+  });
   it("фильтрует недозвоны, ошибки и демо; агрегирует реальные звонки и закрытие", async () => {
     const o = await s.registerCompany("Аудит", "Оля", "audit@a.ru", "password123");
     s.activatePlan(o.company_id,"team");

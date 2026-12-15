@@ -1088,6 +1088,10 @@
       body.replaceChildren(h("b",{},[t.user_name+" · "+when(t.created)]),t.score!=null?scoreTag(t.score):"Оценка —");
       var findings=Array.isArray(t.findings)?t.findings:[];
       body.appendChild(h("div",{class:"criteria-cell"},stageSummary(findings)));
+      if(findings.length){
+        var next=findings.find(function(f){return f.code==="E1" && f.verdict==="bad" && !f.demoted;});
+        body.appendChild(h("div",{class:"risk-signals"},callRiskSignals({criteria:findings,loss_at:next?0:null},true)));
+      }
       var lines=t.transcript&&Array.isArray(t.transcript.lines)?t.transcript.lines:[];
       lines.forEach(function(l){body.appendChild(h("p",{},[(l.who==="manager"?"Менеджер":"Клиент")+": "+l.text]));});
     }).catch(function(e){fail(body,e);});
@@ -1179,14 +1183,14 @@
           h("td", { class: "mono" }, [c.duration != null ? mmss(c.duration) : "—"]),
           h("td", {}, [c.score!=null?scoreTag(c.score):"—"]),
           h("td", {class:"criteria-cell"}, crit.length?crit:"—"),
-          h("td", {}, callRiskSignals(c)),
+          h("td", {}, callRiskSignals(c,c.source==="training")),
           h("td", {}, [next?(next.verdict==="ok"?"Назначен следующий шаг":next.verdict==="warn"?"Частично":"Нет следующего шага"):"—"]),
           h("td", {}, [statusTag(c), c.status === "error" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-top:6px", onclick: function (e) { retryFromList(c, e); } }, ["Повторить"]) : null, me.role !== "mgr" && c.source!=="training" ? h("button", { class: "delcall", type: "button", title: "Удалить запись", "aria-label": "Удалить запись", html: trashSvg, onclick: function (e) { deleteFromList(c, e); } }) : null])
         ]);
       });
       var mobileRows=list.map(function(c){return h("button",{class:"mobile-call",type:"button",onclick:function(){if(c.source==="training")openTraining(c.id);else {state.call=c.id;go("call");}}},[
         h("b",{},[c.manager_name||"Менеджер не указан"]),h("span",{},[when(c.created)+" · "+(c.duration!=null?mmss(c.duration):"—")]),
-        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{class:"risk-signals"},callRiskSignals(c)), c.status === "error" ? h("span", { class: "tag bad", onclick: function (e) { retryFromList(c, e); } }, ["Повторить обработку"]) : null, me.role !== "mgr" && c.source!=="training" ? h("span", { class: "delcall mobile-del", title: "Удалить запись", onclick: function (e) { deleteFromList(c, e); } , html: trashSvg }) : null
+        h("span",{},[callOutcome(c)]),h("span",{},[c.score!=null?"Оценка "+c.score+" из 100":"Оценка —"]),h("span",{class:"risk-signals"},callRiskSignals(c,c.source==="training")), c.status === "error" ? h("span", { class: "tag bad", onclick: function (e) { retryFromList(c, e); } }, ["Повторить обработку"]) : null, me.role !== "mgr" && c.source!=="training" ? h("span", { class: "delcall mobile-del", title: "Удалить запись", onclick: function (e) { deleteFromList(c, e); } , html: trashSvg }) : null
       ]);});
       box.appendChild(h("div", { class: "card calls-table" }, [h("div", { class: "tw" }, [
         h("table", { style: "min-width:1080px" }, [
@@ -1313,9 +1317,10 @@
     var labels = { D1:"не отработал возражение хотя бы вопросом", E1:"не назначил следующий шаг с датой" };
     return labels[code] || ruTitle(code);
   }
-  function callRiskSignals(c) {
+  function callRiskSignals(c,trainingDetail) {
     var codes=highRiskCriterionCodes(), failed=(c.criteria||[]).filter(function(f){return codes.has(f.code)&&f.verdict==="bad"&&!f.demoted;}), out=[];
-    if(c.loss_at!=null) out.push(h("span",{class:"tag warn mono",title:"Не подтверждены дата и время следующего контакта."},["Нет следующего шага · "+mmss(c.loss_at)]));
+    var missingStep=(c.criteria||[]).some(function(f){return f.code==="E1" && f.verdict==="bad" && !f.demoted;});
+    if(c.loss_at!=null || (trainingDetail && missingStep)) out.push(h("span",{class:"tag warn mono",title:"Не подтверждены дата и время следующего контакта."},[trainingDetail?"Нет следующего шага":"Нет следующего шага · "+mmss(c.loss_at)]));
     if(failed.length) out.push(h("span",{class:"tag bad",title:"Провален один из двух самых весомых критериев. Это сигнал риска, а не факт потери сделки."},["Высокий риск: "+failed.map(function(f){return riskTitle(f.code);}).join(", ")]));
     return out.length?out:["—"];
   }

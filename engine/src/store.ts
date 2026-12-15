@@ -1625,12 +1625,17 @@ export function conversationIndex(user:User, f:CallFilters, type:string, offset:
   const ids=db.prepare(`SELECT * FROM (${union}) ORDER BY created DESC,source,id DESC LIMIT ? OFFSET ?`).all(...values,Math.min(100,Math.max(1,limit|0)),Math.max(0,offset|0)) as {id:number;source:string;created:number}[];
   const items=ids.map(x=>{
     if(x.source==="training"){
-      const t=db.prepare("SELECT t.id,t.created,t.score,t.duration,u.name manager_name,t.user_id manager_id FROM trainings t JOIN users u ON u.id=t.user_id WHERE t.id=?").get(x.id) as Record<string,unknown>;
-      return {...t,source:"training",status:"done"};
+      const t=db.prepare("SELECT t.id,t.created,t.score,t.duration,t.findings,u.name manager_name,t.user_id manager_id FROM trainings t JOIN users u ON u.id=t.user_id WHERE t.id=?").get(x.id) as {
+        findings:string|null; [key:string]:unknown
+      };
+      const {findings,...rest}=t;
+      const parsed=safeParse(findings);
+      const criteria=Array.isArray(parsed)?parsed.map((f:{code:string;verdict:string;demoted?:string})=>({code:f.code,verdict:f.verdict,demoted:f.demoted})):[];
+      return {...rest,source:"training",status:"done",criteria};
     }
     const c=db.prepare(`${CALL_SELECT} WHERE c.id=?`).get(x.id) as CallRow;
     const {transcript:_transcript,findings,...rest}=c;
-    return {...rest,source:"call",criteria:((safeParse(findings)??[]) as {code:string;verdict:string}[]).map(f=>({code:f.code,verdict:f.verdict}))};
+    return {...rest,source:"call",criteria:((safeParse(findings)??[]) as {code:string;verdict:string;demoted?:string}[]).map(f=>({code:f.code,verdict:f.verdict,demoted:f.demoted}))};
   });
   return {items,total};
 }
