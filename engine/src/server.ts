@@ -773,10 +773,10 @@ const server = http.createServer(async (req, res) => {
       try {
         const config = await crmConnectors.bitrixInstallWizard(payload, siteUrl(req));
         if (config) return send(res, 200, config);
-        return send(res, 200, { status: "error", errors: [{ message: "Установка приложения не найдена. Установите Таймкод повторно." }] });
+        return send(res, 400, { status: "error", errors: [{ field: "pair_code", message: "Установка приложения не найдена. Установите Таймкод повторно." }] });
       } catch (error) {
         console.warn("Bitrix install wizard rejected", error instanceof Error ? error.message.slice(0, 180) : "unknown error");
-        return send(res, 200, { status: "error", errors: [{ message: "Установка не подтверждена. Начните её заново из кабинета Таймкода." }] });
+        return send(res, 400, { status: "error", errors: [{ field: "pair_code", message: "Установка не подтверждена. Начните её заново из кабинета Таймкода." }] });
       }
     }
     if (req.method === "POST" && url === "/api/integrations/bitrix24/install/confirm") {
@@ -786,9 +786,9 @@ const server = http.createServer(async (req, res) => {
         const result = await crmConnectors.confirmBitrixInstallation(payload);
         const actor = crmConnectors.syncActor(result.companyId);
         if (actor) launchBitrixSync(result.companyId, actor, 7);
-        return send(res, 200, { status: "success", redirect: siteUrl(req) + "/app/#integr" });
+        return send(res, 200, { status: "success" });
       } catch (error) {
-        return send(res, 200, { status: "error", errors: [{ message: userMsg(error, "Не удалось подключить Bitrix24") }] });
+        return send(res, 400, { status: "error", errors: [{ field: "pair_code", message: userMsg(error, "Не удалось подключить Bitrix24") }] });
       }
     }
 

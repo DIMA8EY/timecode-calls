@@ -135,7 +135,7 @@ export async function bitrixInstallWizard(payload: Record<string, any>, baseUrl:
   }
   if (!pending || pending.expires <= now() || !appToken || !crypto.timingSafeEqual(Buffer.from(pending.application_token_hash,"hex"),Buffer.from(bitrixTokenHash(appToken),"hex"))) throw new UserError("Сначала установите приложение Таймкода из Bitrix24");
   if (event === "OnAppSettingsInstall" || event === "OnAppSettingsDisplay" || event === "OnAppSettingsChange") {
-    const config = { title: "Подключение Таймкода", version: "1", steps: [{ id: "link", title: "Связать с кабинетом Таймкода", description: "Создайте одноразовый код в Таймкоде и введите его здесь. Код подтверждает, к какой компании подключить портал.", fields: [{ id: "pair-code", name: "pair_code", type: "input", label: "Одноразовый код", placeholder: "Например, A1B2C3D4E5" }] }], form: { id: "timecode-link", action: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/install/confirm", clientId: bitrixOAuthCredentials().clientId, redirect: "/", saveCaption: "Подключить Таймкод", cancelCaption: "Отмена" } };
+    const config = { title: "Подключение Таймкода", version: "1", steps: [{ id: "link", title: "Связать с кабинетом Таймкода", description: "Создайте одноразовый код в Таймкоде и введите его здесь. Код подтверждает, к какой компании подключить портал.", fields: [{ id: "pair-code", name: "pair_code", type: "input", label: "Одноразовый код", placeholder: "Например, A1B2C3D4E5" }] }], form: { id: "timecode-link", action: baseUrl.replace(/\/$/, "") + "/api/integrations/bitrix24/install/confirm", clientId: bitrixOAuthCredentials().clientId, saveCaption: "Подключить Таймкод", cancelCaption: "Отмена" } };
     return config;
   }
   return null;
