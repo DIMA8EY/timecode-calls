@@ -583,7 +583,7 @@
         var problemSummary=h("div",{class:"card p"},[loading()]);box.appendChild(problemSummary);
         api("/api/problems").then(function(d){if(state.screen!=="dash")return;var ps=(d.problems||[]).filter(function(x){return x.status!=="closed";});problemSummary.innerHTML="";
           problemSummary.appendChild(h("div",{class:"ch"},[h("h2",{},["Проблемы отдела"]),h("span",{class:"tag "+(ps.length?"warn":"mute")},[ps.length+" активных"])]));
-          if(ps.length)problemSummary.appendChild(h("p",{},["Чаще всего не выполняется критерий «"+(ps[0].title==="Представился: компания и имя"?"Представление компании и себя":ps[0].title)+"» · "+ps[0].frequency+"% звонков"]));
+          if(ps.length)problemSummary.appendChild(h("p",{},["Чаще всего не выполняется критерий «"+ps[0].title+"» · "+ps[0].frequency+"% звонков"]));
           else problemSummary.appendChild(h("p",{class:"sub2"},["Активных повторяющихся проблем нет."]));
           problemSummary.appendChild(h("button",{class:"btn ghost sm",type:"button",onclick:function(){go("problems");}},["Посмотреть проблемы"]));
         }).catch(function(){problemSummary.remove();});
@@ -894,8 +894,7 @@
     ]);
   }
   function weakCriterionTitle(code) {
-    var labels={A1:"Представление компании и себя",A2:"Уточнение имени клиента",A3:"Перехват инициативы вопросом",B1:"Выяснение задачи клиента",B2:"Выяснение срока и срочности",B3:"Уточнение бюджета",C1:"Презентация под задачу клиента",C2:"Отсутствие невыполнимых обещаний",D1:"Работа с возражением хотя бы вопросом",E1:"Назначение следующего шага с датой",E2:"Фиксация договорённости вслух",E3:"Получение второго канала связи"};
-    return labels[code]||ruTitle(code);
+    return ruTitle(code);
   }
   function weakCard(list) {
     return h("div", { class: "card" }, [
@@ -1101,7 +1100,7 @@
       return h("div", { class: "find" }, [
         h("span", { class: "st " + VD[f.verdict][0] }, [VD[f.verdict][1]]),
         h("div", {}, [
-          h("b", {}, [f.code + " · " + (f.title || ruTitle(f.code)), highRisk?h("span",{class:"tag bad",style:"margin-left:8px",title:"Один из двух самых весомых критериев провален; это сигнал риска, а не подтверждение потерянной сделки."},["Высокий риск"]):null]),
+          h("b", {}, [f.code + " · " + ruTitle(f.code), highRisk?h("span",{class:"tag bad",style:"margin-left:8px",title:"Один из двух самых весомых критериев провален; это сигнал риска, а не подтверждение потерянной сделки."},["Высокий риск"]):null]),
           f.quote ? h("div", { class: "sub2", style: "font-style:italic" }, ["«" + f.quote + "»" + (f.at != null ? " · " + mmss(f.at) : "")]) : null,
           h("div", { class: "sub2" }, [f.demoted ? f.demoted : f.why]),
           better ? h("div", { class: "better" }, [h("span", { class: "bl" }, ["Как надо было"]), "«" + better + "»"]) : null
@@ -1187,7 +1186,7 @@
       if (c.kind !== "no_contact") box.appendChild(h("div", { class: "card p", style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, [
         h("span", { class: "big-score" }, [c.score + " из 100"]),
         c.loss_at != null ? h("span", { class: "tag warn mono", title: "Не подтверждены дата и время следующего контакта. Это сигнал о риске продолжения диалога, а не факт потери сделки." }, ["Риск потери контакта · " + mmss(c.loss_at)]) : null,
-        detailHighRisk.length ? h("span", { class: "tag bad", title: "Провален один из двух самых весомых критериев. Это сигнал риска, а не факт потери сделки." }, ["Сильный сигнал риска: "+detailHighRisk.map(function(f){return ruTitle(f.code);}).join(", ")]) : null
+        detailHighRisk.length ? h("span", { class: "tag bad", title: "Провален один из двух самых весомых критериев. Это сигнал риска, а не факт потери сделки." }, ["Высокий риск: "+detailHighRisk.map(function(f){return ruTitle(f.code);}).join(", ")]) : null
       ]));
       if (c.kind !== "no_contact") {
         var evaluated = (c.findings || []).filter(function (f) { return f.verdict !== "na" && !f.demoted; });
