@@ -1456,7 +1456,7 @@
         h("p", { class: "sub2", style: "margin:8px 0 0" }, ["Аудиофайл сейчас недоступен. Расшифровка и оценка сохранены. Если исходный файл остался у вас, обратитесь в поддержку."])
       ]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Проверка по оценочной карте"])]), findingsList(c.findings, c.manager_id ? c.manager_name : "")]));
-      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), h("span", { class: "hint" }, ["Янтарная отметка показывает конец разговора без подтверждённых даты и времени следующего контакта."])]), transcriptBox(c.transcript, c.loss_at)]));
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), c.loss_at != null ? h("span", { class: "hint" }, ["Таймкод отмечает конец разговора, если следующий контакт не согласован. Это сигнал риска потери сделки."]) : null]), transcriptBox(c.transcript, c.loss_at)]));
     }).catch(function (e) { fail(box, e); });
   }
 
