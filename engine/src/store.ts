@@ -2139,15 +2139,15 @@ function deleteAdminTreeRow(table: string, rowid: number, graph: Map<string,Admi
   for (const child of graph.get(table) || []) {
     const parentValue = row[child.to];
     if (parentValue === undefined || parentValue === null) continue;
-    const childRows = db.prepare(`SELECT rowid FROM ${quoteSqlName(child.table)} WHERE ${quoteSqlName(child.from)}=?`).all(parentValue as any) as {rowid:number}[];
-    for (const item of childRows) deleteAdminTreeRow(child.table,item.rowid,graph,visited);
+    const childRows = db.prepare(`SELECT rowid AS admin_rowid FROM ${quoteSqlName(child.table)} WHERE ${quoteSqlName(child.from)}=?`).all(parentValue as any) as {admin_rowid:number}[];
+    for (const item of childRows) deleteAdminTreeRow(child.table,item.admin_rowid,graph,visited);
   }
   db.prepare(`DELETE FROM ${quoteSqlName(table)} WHERE rowid=?`).run(rowid);
 }
 function deleteAdminTree(table: string, where: string, value: number): number {
-  const rows = db.prepare(`SELECT rowid FROM ${quoteSqlName(table)} WHERE ${where}`).all(value) as {rowid:number}[];
+  const rows = db.prepare(`SELECT rowid AS admin_rowid FROM ${quoteSqlName(table)} WHERE ${where}`).all(value) as {admin_rowid:number}[];
   const graph = adminForeignKeyGraph(), visited = new Set<string>();
-  for (const row of rows) deleteAdminTreeRow(table,row.rowid,graph,visited);
+  for (const row of rows) deleteAdminTreeRow(table,row.admin_rowid,graph,visited);
   return rows.length;
 }
 
