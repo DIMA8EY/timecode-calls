@@ -1087,8 +1087,8 @@
     }).catch(function(e){fail(body,e);});
   }
   function scrCalls(r) {
-    var periodBar = h("div", { class: "card calls-period" }), bar = h("div", { class: "toolbar calls-filters" }), box = h("div", {class:"calls-results", "aria-live":"polite"}, [loading()]);
-    r.appendChild(periodBar); r.appendChild(bar); r.appendChild(box);
+    var periodBar = h("div", { class: "card calls-period" }), bar = h("div", { class: "toolbar calls-filters" }), summaryBox=h("div",{class:"calls-summary"}), box = h("div", {class:"calls-results"}, [loading()]);
+    r.appendChild(periodBar); r.appendChild(bar); r.appendChild(summaryBox); r.appendChild(box);
     var all = [], summaryData = null, loadVersion=0;
     function resOf(c) { return c.status !== "done" ? c.status : c.kind === "no_contact" ? "no_contact" : "done"; }
     function buildPeriodBar() {
@@ -1114,14 +1114,34 @@
       }
       periodBar.appendChild(h("div", { class: "filters" }, periodChildren));
     }
+    function updateSummary() {
+      if(!summaryData || ["training","processing","error","no_contact"].includes(callF.res)){
+        summaryBox.replaceChildren();return;
+      }
+      var values=[
+        ["Звонков",String(summaryData.calls),"завершённые разговоры с ЛПР"],
+        ["Со следующим шагом",summaryData.nextStepShare==null?"—":summaryData.nextStepShare+"%",""],
+        ["Средняя оценка",summaryData.average==null?"—":summaryData.average+" из 100","завершённые реальные звонки"],
+        ["Звонков с высоким сигналом риска",String(summaryData.highRiskCalls||0),summaryData.potentialLoss==null?"средний чек не указан":"оценка риска потерь: "+money(summaryData.potentialLoss)]
+      ];
+      var grid=summaryBox.firstElementChild;
+      if(!grid){
+        grid=h("div",{class:"kpis"},values.map(function(v){
+          var card=kpi(v[0],v[1],v[2]);card.querySelector(".v").classList.add("dashboard-value");return card;
+        }));
+        summaryBox.appendChild(grid);
+        return;
+      }
+      Array.from(grid.children).forEach(function(card,i){
+        var value=card.querySelector(".v"), note=card.querySelector(".d");
+        if(value.textContent!==values[i][1])value.textContent=values[i][1];
+        if(note && !values[i][2])note.remove();
+        else if(note && note.textContent!==values[i][2])note.textContent=values[i][2];
+        else if(!note && values[i][2])card.appendChild(h("div",{class:"d"},[values[i][2]]));
+      });
+    }
     function render() {
       box.innerHTML = "";
-      if(summaryData && !["training","processing","error","no_contact"].includes(callF.res)) box.appendChild(h("div",{class:"kpis"},[
-        dashboardValue("Звонков",Number(summaryData.calls)||0,String,"завершённые разговоры с ЛПР"),
-        summaryData.nextStepShare==null?kpi("Со следующим шагом","—",""):dashboardValue("Со следующим шагом",summaryData.nextStepShare,function(n){return n+"%";}),
-        summaryData.average==null?kpi("Средняя оценка","—",""):dashboardValue("Средняя оценка",summaryData.average,function(n){return n+" из 100";},"завершённые реальные звонки"),
-        dashboardValue("Звонков с высоким сигналом риска",Number(summaryData.highRiskCalls)||0,String,summaryData.potentialLoss==null?"средний чек не указан":"оценка риска потерь: "+money(summaryData.potentialLoss))
-      ]));
       if (!all.length) {
         box.appendChild(h("div", { class: "card" }, [h("div", { class: "empty" }, ["Звонков пока нет. ", h("button", { class: "lnk", type: "button", onclick: function () { go("upload"); } }, ["Загрузить первый"])])]));
         return;
@@ -1203,6 +1223,7 @@
         }
         box._resultSignature=signature;
         summaryData=data[1];
+        updateSummary();
         all = d.items; callF.total = d.total;
         if (!periodBar.childNodes.length) buildPeriodBar();
         if (!bar.childNodes.length) buildBar();

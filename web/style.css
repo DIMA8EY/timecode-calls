@@ -971,3 +971,6 @@ textarea.inp { resize: vertical; font: inherit; }
   .calls-date-range .inp { flex:1; width:100%; }
   .calls-filters .inp { flex:1 1 130px; }
 }
+
+.calls-summary:empty { display:none; }
+.calls-summary { margin-bottom:6px; }
