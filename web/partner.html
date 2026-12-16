@@ -409,7 +409,11 @@ html[data-theme="dark"] .partner-theme-toggle .theme-icon-moon{display:none}
   var right=document.createElement("div");right.className="partner-panel";right.id="payout";
   var payout=el("div","");payout.className="partner-pay";
   var pending=data.pendingPayoutRequest,available=Number(stats.available||0);
-  if(pending){payout.append(el("strong","Запрос №"+pending.id+" отправлен"),el("p",money(pending.amount)+" · запрос проверит администратор. Новый запрос станет доступен после обработки этого."))}
+  if(data.payoutBlockReason){
+   payout.append(el("strong","Выплаты пока недоступны"),el("p",data.payoutBlockReason+". Начисления и реферальная ссылка сохраняются."));
+   var openInn=el("button",npdRequired?"Подтвердить НПД":"Указать ИНН");openInn.type="button";openInn.className="btn";
+   if(npdRequired||businessInnRequired){openInn.addEventListener("click",function(){if(location.hash!=="#overview")history.pushState({partnerRoute:"overview"},"","#overview");activateRoute("overview",false);npdNotice.scrollIntoView({block:"center"});var input=npdNotice.querySelector("input");if(input)input.focus({preventScroll:true});});payout.appendChild(openInn)}
+  }else if(pending){payout.append(el("strong","Запрос №"+pending.id+" отправлен"),el("p",money(pending.amount)+" · запрос проверит администратор. Новый запрос станет доступен после обработки этого."))}
   else if(available>0){payout.append(el("strong","Доступно к запросу: "+money(available)),el("p","Запрос выплаты отправляется администратору. Деньги не переводятся автоматически."));
    var button=el("button","Запросить выплату");button.type="button";button.className="btn";button.addEventListener("click",function(){button.disabled=true;fetch("/api/partner/payout-request",{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"moment"},body:"{}"}).then(function(res){return res.json().then(function(x){if(!res.ok)throw Error(x.error||"Не удалось отправить запрос");return x})}).then(function(){location.reload()}).catch(function(e){button.disabled=false;alert(e.message)})});payout.appendChild(button)
   }else{payout.append(el("strong","Пока нет суммы к выплате"),el("p","Подтверждённые начисления станут доступны после оплаты привлечённой компанией."))}

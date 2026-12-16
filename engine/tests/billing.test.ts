@@ -112,6 +112,7 @@ describe("платёж ЮKassa", () => {
     expect(store.partnerDashboardFor(child.id)?.stats.available).toBe(4000);
     expect(store.partnerDashboardFor(parent.id)?.stats.available).toBe(2000);
     expect(store.db.prepare("SELECT COUNT(*) AS n FROM commission_events WHERE refund_id='refund-provider-1'").get()).toEqual({n:2});
+    for (const partner of [child,parent]) store.recordNpdCheck(partner.id,"2026-12-16",true);
     const childRequest=store.createPartnerPayoutRequestFor(child.id),parentRequest=store.createPartnerPayoutRequestFor(parent.id);
     expect(childRequest.request.amount).toBe(4000);
     expect(parentRequest.request.amount).toBe(2000);
@@ -143,6 +144,9 @@ describe("платёж ЮKassa", () => {
     expect(store.db.prepare("SELECT COUNT(*) AS n FROM partner_commissions WHERE payment_id=?").get("partner-flow-payment")).toEqual({n:1});
     expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:29990,accrued:5998,available:5998,tierRate:20,nextTierAt:30000});
 
+    const partnerId = (store.db.prepare("SELECT id FROM partners WHERE code=?").get(partner.code) as {id:number}).id;
+    expect(()=>store.createPartnerPayoutRequest(partner.code)).toThrow("Подтвердите действующий статус НПД");
+    store.recordNpdCheck(partnerId,"2026-12-16",true);
     const request1=store.createPartnerPayoutRequest(partner.code), request2=store.createPartnerPayoutRequest(partner.code);
     expect(request1).toMatchObject({created:true,request:{amount:5998,status:"pending"}});
     expect(request2).toMatchObject({created:false,request:{id:request1.request.id,amount:5998}});
@@ -166,6 +170,24 @@ describe("платёж ЮKassa", () => {
     expect(store.partnerDashboard(partner.code)?.stats).toMatchObject({sales:60000,tierRate:30,nextTierAt:null});
     expect(await addSale("tier-gold@test.ru",1,"tier-gold")).toBe(true);
     expect(store.db.prepare("SELECT rate FROM partner_commissions WHERE payment_id=?").get("tier-gold")).toEqual({rate:30});
+  });
+
+  it("активирует кабинет ООО без ИНН, но блокирует запрос и сбрасывает одобрение при смене ИНН", () => {
+    const {applicationId,code} = store.addPartnerApplication({name:"ООО Тест",email:"org-payout@test.ru",telegram:"@org_payout",company:"ООО Тест",partnerType:"ООО",inn:"",note:"",agreementVersion:"6.4",consentVersion:"3.0"});
+    const partner = store.db.prepare("SELECT id,status FROM partners WHERE application_id=?").get(applicationId) as {id:number;status:string};
+    expect(partner.status).toBe("active");
+    expect(code).toBeTruthy();
+    expect(store.createPartnerLoginToken("org-payout@test.ru")).toBeTruthy();
+    expect(()=>store.createPartnerPayoutRequestFor(partner.id)).toThrow("Добавьте ИНН");
+    const {lastInsertRowid} = store.db.prepare("INSERT INTO partner_payout_requests(partner_id,amount,created,status) VALUES(?,?,?,'pending')").run(partner.id,5000,Date.now());
+    const requestId = Number(lastInsertRowid);
+    expect(store.approvePartnerPayoutRequest(requestId,"test-doc-ref")).toBe(false);
+    store.savePartnerBusinessInn(partner.id,"7700000001");
+    expect(store.partnerDashboardFor(partner.id)?.payoutBlockReason).toBeNull();
+    expect(store.approvePartnerPayoutRequest(requestId,"test-doc-ref")).toBe(true);
+    store.savePartnerBusinessInn(partner.id,"7700000002");
+    expect(store.db.prepare("SELECT approved_at,documents_ref FROM partner_payout_requests WHERE id=?").get(requestId)).toEqual({approved_at:null,documents_ref:null});
+    expect(store.setPartnerPayoutRequestStatus(requestId,"paid","test-bank-ref")).toBe(false);
   });
 
   it("начисляет комиссию по уровню за продление и после годовщины", async () => {

@@ -447,6 +447,13 @@ describe("статика", () => {
     expect((await call("GET","/api/partner",{cookie:verified.cookie})).json.stats).toMatchObject({requested:6000,available:0});
 
     const admin = await signup("dimasu2008@mail.ru");
+    const partnerId = store.partnerIdForPayout(first.json.request.id)!;
+    store.recordNpdCheck(partnerId,"2026-12-16",false);
+    const blockedApproval = await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"approved",documentsRef:"test-doc-ref"}});
+    expect(blockedApproval.status).toBe(400);
+    expect(blockedApproval.json.error).toContain("Подтвердите действующий статус НПД");
+    expect((await call("GET","/api/admin",{cookie:admin.cookie})).json.partnerPayoutRequests[0]).toMatchObject({approved_at:null,payoutBlockReason:blockedApproval.json.error});
+    store.recordNpdCheck(partnerId,"2026-12-16",true);
     expect((await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}})).status).toBe(400);
     expect((await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"approved",documentsRef:"test-doc-ref"}})).status).toBe(200);
     const paid = await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}});
