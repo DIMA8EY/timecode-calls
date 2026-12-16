@@ -2134,16 +2134,26 @@ export function partnerRequiresNpd(partnerType:string): boolean {
 export function partnerRequiresBusinessInn(partnerType:string): boolean {
   return ["ИП", "ООО"].includes(partnerType);
 }
-export function recordNpdCheck(partnerId:number, date:string, active:boolean): void {
+export function partnerPayoutBlockReason(partnerId:number): string | null {
+  const partner = db.prepare("SELECT p.status,a.partner_type,a.inn FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=?").get(partnerId) as {status:string;partner_type:string;inn:string|null}|undefined;
+  if (!partner || partner.status !== "active") return "Кабинет партнёра не активен";
+  if (partnerRequiresNpd(partner.partner_type)) {
+    if (!/^\d{12}$/.test(partner.inn || "") || !partnerNpdStatus(partnerId).verified) return "Подтвердите действующий статус НПД в кабинете перед запросом выплаты";
+  } else if (partnerRequiresBusinessInn(partner.partner_type)) {
+    if (!(partner.partner_type === "ООО" ? /^\d{10}$/ : /^\d{12}$/).test(partner.inn || "")) return "Добавьте ИНН для выбранной формы участия в кабинете перед запросом выплаты";
+  } else return "Уточните форму участия партнёра";
+  return null;
+}
+export function recordNpdCheck(partnerId:number, date:string, active:boolean, expectedInn?:string): boolean {
+  if (expectedInn !== undefined && partnerInn(partnerId) !== expectedInn) return false;
   db.prepare("INSERT INTO partner_npd_checks(partner_id,checked_at,request_date,status,source) VALUES(?,?,?,?,?)").run(partnerId,now(),date,active?1:0,"FNS API");
+  return true;
 }
 export function savePartnerNpdInn(partnerId:number,inn:string):void {
   if(!/^\d{12}$/.test(inn)) throw new UserError("Введите ИНН из 12 цифр");
   const partnerType=(db.prepare("SELECT a.partner_type FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {partner_type:string}|undefined)?.partner_type;
   if(!partnerType || !partnerRequiresNpd(partnerType)) throw new UserError("Для выбранной формы участия проверка НПД не нужна");
-  const updated=db.prepare("UPDATE partner_applications SET inn=? WHERE id=(SELECT application_id FROM partners WHERE id=? AND status='active')").run(inn,partnerId);
-  if(!Number(updated.changes)) throw new UserError("Кабинет партнёра не найден");
-  db.prepare("UPDATE partner_npd_checks SET status=0 WHERE partner_id=?").run(partnerId);
+  updatePartnerPayoutInn(partnerId,inn,true);
 }
 export function savePartnerBusinessInn(partnerId:number,inn:string):void {
   const partner=db.prepare("SELECT a.partner_type,a.company FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {partner_type:string;company:string|null}|undefined;
@@ -2151,8 +2161,18 @@ export function savePartnerBusinessInn(partnerId:number,inn:string):void {
   const digits=partner.partner_type === "ООО" ? 10 : 12;
   if(!new RegExp(`^\\d{${digits}}$`).test(inn)) throw new UserError(`Введите ИНН ${partner.partner_type === "ООО" ? "ООО из 10" : "ИП из 12"} цифр`);
   if(partner.partner_type === "ООО" && !partner.company?.trim()) throw new UserError("В профиле не указано название ООО. Напишите в поддержку кабинета.");
-  const updated=db.prepare("UPDATE partner_applications SET inn=? WHERE id=(SELECT application_id FROM partners WHERE id=? AND status='active')").run(inn,partnerId);
-  if(!Number(updated.changes)) throw new UserError("Кабинет партнёра не найден");
+  updatePartnerPayoutInn(partnerId,inn,false);
+}
+function updatePartnerPayoutInn(partnerId:number, inn:string, npd:boolean):void {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const changed = partnerInn(partnerId) !== inn;
+    const updated=db.prepare("UPDATE partner_applications SET inn=? WHERE id=(SELECT application_id FROM partners WHERE id=? AND status='active')").run(inn,partnerId);
+    if(!Number(updated.changes)) throw new UserError("Кабинет партнёра не найден");
+    if (npd) db.prepare("UPDATE partner_npd_checks SET status=0 WHERE partner_id=?").run(partnerId);
+    if (changed) db.prepare("UPDATE partner_payout_requests SET approved_at=NULL,documents_ref=NULL WHERE partner_id=? AND status='pending'").run(partnerId);
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
 }
 export function partnerNpdStatus(partnerId:number):{verified:boolean;checkedAt:number|null;inn:string|null} {
   const row=db.prepare("SELECT c.status,c.checked_at FROM partner_npd_checks c WHERE c.partner_id=? ORDER BY c.checked_at DESC,c.id DESC LIMIT 1").get(partnerId) as {status:number;checked_at:number}|undefined;
@@ -2470,7 +2490,7 @@ export function partnerDashboardFor(partnerId: number) {
   const tierRate=sales>=tierThresholds.gold?30:sales>=tierThresholds.silver?25:20;
   const pendingRequest=payoutRequests.find((r:any)=>r.status==='pending')||null;
   const all=[...rows,...subRows,...adjustments];
-  return { partner:p, npd:partnerNpdStatus(p.id), stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?tierThresholds.silver:tierRate===25?tierThresholds.gold:null, accrued:all.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:all.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:all.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:all.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, subCommissions:subRows, adjustments, payoutRequests, pendingPayoutRequest:pendingRequest };
+  return { partner:p, npd:partnerNpdStatus(p.id), payoutBlockReason:partnerPayoutBlockReason(p.id), stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?tierThresholds.silver:tierRate===25?tierThresholds.gold:null, accrued:all.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:all.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:all.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:all.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, subCommissions:subRows, adjustments, payoutRequests, pendingPayoutRequest:pendingRequest };
 }
 export function acceptPartnerAgreementFor(partnerId:number,version:string):boolean {
   if(version!==PARTNER_AGREEMENT_VERSION) return false;
@@ -2495,10 +2515,10 @@ export function createPartnerPayoutRequest(code:string) {
 export function createPartnerPayoutRequestFor(partnerId:number) {
   const partner=db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram,a.partner_type,a.agreement_version FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string;partner_type:string;agreement_version:string}|undefined;
   if(!partner) throw new UserError("Партнёр не найден");
-  if(partner.agreement_version==="6.4" && partnerRequiresNpd(partner.partner_type) && !partnerNpdStatus(partner.id).verified) throw new UserError("Подтвердите действующий статус НПД в кабинете перед запросом выплаты");
-  if(partnerRequiresBusinessInn(partner.partner_type) && !partnerInn(partner.id)) throw new UserError("Добавьте ИНН для выбранной формы участия в кабинете перед запросом выплаты");
   db.exec("BEGIN IMMEDIATE");
   try {
+    const blockReason = partnerPayoutBlockReason(partner.id);
+    if (blockReason) throw new UserError(blockReason);
     const pending=db.prepare("SELECT id,amount,created,status FROM partner_payout_requests WHERE partner_id=? AND status='pending' ORDER BY created DESC LIMIT 1").get(partner.id) as {id:number;amount:number;created:number;status:string}|undefined;
     if(pending){db.exec("COMMIT");return {request:pending,created:false,partner};}
     if(partnerRequiresNpd(partner.partner_type)) {
@@ -2552,10 +2572,14 @@ export function revokePartnerSession(token:string|undefined) {
   if(token&&/^[A-Za-z0-9_-]{40,60}$/.test(token)) db.prepare("DELETE FROM partner_sessions WHERE token_hash=?").run(tokenHash(token));
 }
 export function listPartnerPayoutRequests() {
-  return db.prepare("SELECT r.*,a.name,a.email,a.partner_type,p.code,c.receipt_ref FROM partner_payout_requests r JOIN partners p ON p.id=r.partner_id JOIN partner_applications a ON a.id=p.application_id LEFT JOIN partner_receipts c ON c.payout_request_id=r.id ORDER BY r.created DESC LIMIT 500").all();
+  return db.prepare("SELECT r.*,a.name,a.email,a.partner_type,p.code,c.receipt_ref FROM partner_payout_requests r JOIN partners p ON p.id=r.partner_id JOIN partner_applications a ON a.id=p.application_id LEFT JOIN partner_receipts c ON c.payout_request_id=r.id ORDER BY r.created DESC LIMIT 500").all() .map(r => ({
+    ...r, payoutBlockReason: r.status === "pending" ? partnerPayoutBlockReason(Number(r.partner_id)) : null
+  }));
 }
 export function approvePartnerPayoutRequest(id:number,documentsRef:string):boolean {
   if(!documentsRef.trim()) return false;
+  const partnerId = partnerIdForPayout(id);
+  if (!partnerId || partnerPayoutBlockReason(partnerId)) return false;
   return Number(db.prepare("UPDATE partner_payout_requests SET approved_at=?,documents_ref=? WHERE id=? AND status='pending' AND approved_at IS NULL").run(now(),documentsRef.trim().slice(0,200),id).changes)>0;
 }
 export function setPartnerPayoutRequestStatus(id:number,status:'paid'|'rejected',payoutRef:string,note='') {
@@ -2566,6 +2590,8 @@ export function setPartnerPayoutRequestStatus(id:number,status:'paid'|'rejected'
     if(!request||request.status!=='pending'){db.exec("ROLLBACK");return false;}
     const stamp=now();
     if(status==='paid'){
+      const partnerId = partnerIdForPayout(id);
+      if (!partnerId || partnerPayoutBlockReason(partnerId)) { db.exec("ROLLBACK"); return false; }
       const request=db.prepare("SELECT amount,approved_at FROM partner_payout_requests WHERE id=? AND status='pending'").get(id) as {amount:number;approved_at:number|null}|undefined;
       if(!request?.approved_at){db.exec("ROLLBACK");return false;}
       const amount=Number((db.prepare("SELECT COALESCE(SUM(amount),0) AS v FROM partner_commissions WHERE payout_request_id=? AND status='requested'").get(id) as {v:number}).v)

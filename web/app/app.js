@@ -3247,7 +3247,7 @@
               h("a", { href: refLink, target: "_blank", rel: "noopener" }, ["?ref=" + p.code]),
               h("button", { class: "btn ghost sm", type: "button", onclick: function () { copyPartnerLink(refLink); } }, ["Копировать"])
             ]) : "—";
-            var statusText = p.status === "approved" ? "одобрена" : p.status === "pending" ? "ожидает" : p.status === "blocked" ? "заблокирована" : "отклонена";
+            var statusText = p.status === "approved" ? "регистрация завершена" : p.status === "pending" ? "ожидает" : p.status === "blocked" ? "заблокирована" : "отклонена";
             if (p.partner_id) statusText += " · кабинет " + (p.partner_status === "active" ? "активен" : p.partner_status === "blocked" ? "заблокирован" : "отключён");
             var details = [
               ["Email", p.email], ["Telegram", p.telegram], ["Тип", p.partner_type],
@@ -3273,7 +3273,7 @@
         var payoutRows = d.partnerPayoutRequests.map(function (r) {
           var action;
           if (r.status === "pending") action = h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, [
-            !r.approved_at ? h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Ссылка или номер проверенных документов партнёра:"); if (!ref) return; jpost("/api/admin/partners/payout-request", { id:r.id, status:"approved", documentsRef:ref }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Одобрить выплату"]) : h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции после фактического перевода:"); if (!ref) return; jpost("/api/admin/partners/payout-request", { id:r.id, status:"paid", payoutRef:ref }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Отметить выплаченной"]),
+            r.payoutBlockReason ? h("span", { class:"tag bad" }, [r.payoutBlockReason]) : !r.approved_at ? h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Ссылка или номер проверенных документов партнёра:"); if (!ref) return; jpost("/api/admin/partners/payout-request", { id:r.id, status:"approved", documentsRef:ref }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Одобрить выплату"]) : h("button", { class: "btn sm", type: "button", onclick: function () { var ref = prompt("Идентификатор банковской операции после фактического перевода:"); if (!ref) return; jpost("/api/admin/partners/payout-request", { id:r.id, status:"paid", payoutRef:ref }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Отметить выплаченной"]),
             h("button", { class: "btn ghost sm", type: "button", onclick: function () { if (!confirm("Отклонить запрос? Начисления снова станут доступны партнёру.")) return; var note = prompt("Причина (необязательно):") || ""; jpost("/api/admin/partners/payout-request", { id:r.id, status:"rejected", note:note }).then(function(){go("admin");}).catch(function(e){alert(e.message);}); } }, ["Отклонить"])
           ]);
           else if (r.status === "paid" && ["Самозанятый", "Самозанятый (НПД)", "ИП (НПД)"].includes(r.partner_type) && !r.receipt_ref) action = h("button", { class:"btn sm", type:"button", onclick:function(){var ref=prompt("Номер или ссылка на чек «Мой налог» после выплаты:");if(ref) jpost("/api/admin/partners/receipt",{requestId:r.id,receiptRef:ref}).then(function(){go("admin")}).catch(function(e){alert(e.message)})} }, ["Зафиксировать чек"]);

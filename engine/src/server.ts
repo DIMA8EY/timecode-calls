@@ -1036,7 +1036,7 @@ const server = http.createServer(async (req, res) => {
       const mailSent=await notifyOwner("Партнёр добавил ИНН для проверки НПД",`Партнёр: ${partner?.name || "—"}\nEmail: ${partner?.email || "—"}\nФорма участия: ${partner?.partner_type || "—"}\nИНН: ${inn}`);
       let verified;
       try { verified=await checkNpd(inn); } catch(e) { throw new HttpError(503,userMsg(e,"ФНС временно недоступна. Попробуйте позже.")); }
-      store.recordNpdCheck(partnerId,verified.date,verified.active);
+      if (!store.recordNpdCheck(partnerId,verified.date,verified.active,inn)) throw new HttpError(409,"ИНН изменился во время проверки. Повторите проверку.");
       if(!verified.active) throw new HttpError(422,"ФНС не подтвердила действующий статус НПД. Начисления сохраняются, выплата пока недоступна."+(mailSent?"":" Письмо команде не отправилось."));
       return send(res,200,{ok:true,verified:true,message:mailSent?"Статус НПД подтверждён. Выплаты доступны.":"Статус НПД подтверждён, но письмо команде не отправилось."});
     }
@@ -1408,6 +1408,11 @@ const server = http.createServer(async (req, res) => {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
       const b = await json<{ id?: unknown; status?: unknown; payoutRef?: unknown; note?: unknown; documentsRef?: unknown }>(req);
       if(b.status==="approved") {
+        const partnerId = store.partnerIdForPayout(Number(b.id));
+        if (partnerId) {
+          const blockReason = store.partnerPayoutBlockReason(partnerId);
+          if (blockReason) throw new HttpError(400,blockReason);
+        }
         if(!store.approvePartnerPayoutRequest(Number(b.id),String(b.documentsRef||""))) throw new HttpError(400,"Для одобрения нужна ссылка на проверенные документы; запрос уже обработан либо не найден");
         return send(res,200,{ok:true});
       }
@@ -1415,12 +1420,14 @@ const server = http.createServer(async (req, res) => {
       if(status==="paid") {
         const requestId=Number(b.id), partnerId=store.partnerIdForPayout(requestId), partnerType=store.partnerTypeForPayout(requestId);
         if(!partnerId||!partnerType) throw new HttpError(400,"Запрос выплаты не найден");
+        const blockReason = store.partnerPayoutBlockReason(partnerId);
+        if (blockReason) throw new HttpError(400,blockReason);
         if(store.partnerRequiresNpd(partnerType)) {
           const inn=store.partnerInn(partnerId);
           if(!inn) throw new HttpError(400,"Нет ИНН партнёра на НПД");
           let verified;
           try { verified=await checkNpd(inn); } catch(e) { throw new HttpError(503,userMsg(e,"ФНС недоступна")); }
-          store.recordNpdCheck(partnerId,verified.date,verified.active);
+          if (!store.recordNpdCheck(partnerId,verified.date,verified.active,inn)) throw new HttpError(409,"ИНН изменился во время проверки. Повторите проверку.");
           if(!verified.active) throw new HttpError(400,"Выплата невозможна: НПД не подтверждён ФНС");
         }
       }
