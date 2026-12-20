@@ -433,7 +433,7 @@ function fillTemplate(html: string, req: http.IncomingMessage): string {
 
 const METRIKA = `<!-- Yandex.Metrika, runs by default; visitor can opt out in privacy settings -->
 <script>(function(){
-  var ID=113725045,KEY="timecode_analytics_optout_v1",TAG="https://mc.yandex.ru/metrika/tag.js?id="+ID;
+  var ID=113725045,KEY="timecode_analytics_optout_v1",NOTICE_KEY="timecode_cookie_notice_v2",TAG="https://mc.yandex.ru/metrika/tag.js?id="+ID;
   function maskFields(root){
     if(!root)return;
     if(root.matches&&root.matches("input,textarea"))root.classList.add("ym-disable-keys");
@@ -448,9 +448,17 @@ const METRIKA = `<!-- Yandex.Metrika, runs by default; visitor can opt out in pr
     var privateArea=/^\\/(?:app(?:\\/|$)|partner(?:$|\\/|s(?:\\/|$)))/.test(location.pathname);
     ym(ID,"init",{ssr:true,webvisor:!privateArea,clickmap:!privateArea,ecommerce:"dataLayer",referrer:document.referrer,url:location.href,accurateTrackBounce:true,trackLinks:true});
   }
+  function showBanner(){
+    if(!document.body||document.getElementById("timecode-cookie-banner"))return;
+    var style=document.createElement("style");style.textContent="#timecode-cookie-banner{position:fixed;z-index:10000;left:max(20px,env(safe-area-inset-left));bottom:max(20px,env(safe-area-inset-bottom));width:min(560px,calc(100vw - 40px));box-sizing:border-box;padding:22px 24px;border:1px solid #39332e;border-radius:18px;background:#171513;color:#eee9e2;box-shadow:0 16px 54px rgba(0,0,0,.48);font:15px/1.5 system-ui,-apple-system,sans-serif}#timecode-cookie-banner *{box-sizing:border-box}#timecode-cookie-banner strong{display:block;margin-bottom:6px;color:#fff;font-size:17px}#timecode-cookie-banner p{margin:0;color:#b9b1a8}#timecode-cookie-banner a{color:#ff6b27;text-underline-offset:3px}#timecode-cookie-banner .tc-cookie-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:17px}#timecode-cookie-banner button{min-height:42px;padding:9px 16px;border:1px solid #534a42;border-radius:999px;background:transparent;color:#eee9e2;font:600 14px/1.2 system-ui,-apple-system,sans-serif;cursor:pointer}#timecode-cookie-banner button:hover{border-color:#ff6b27}#timecode-cookie-banner button.tc-cookie-accept{border-color:#ff6b27;background:#ff6b27;color:#17100b}#timecode-cookie-banner button:focus-visible,#timecode-cookie-banner a:focus-visible{outline:2px solid #ff6b27;outline-offset:3px}@media(max-width:520px){#timecode-cookie-banner{left:12px;bottom:max(12px,env(safe-area-inset-bottom));width:calc(100vw - 24px);padding:18px;border-radius:16px}#timecode-cookie-banner .tc-cookie-actions{display:grid;grid-template-columns:1fr}#timecode-cookie-banner button{width:100%}}";document.head.appendChild(style);
+    var box=document.createElement("section");box.id="timecode-cookie-banner";box.setAttribute("role","region");box.setAttribute("aria-label","Информация о cookie");box.innerHTML='<strong>Сайт использует cookie</strong><p>Они нужны для работы кабинета и статистики посещений. Подробнее — в <a href="/privacy#analytics">политике конфиденциальности</a>.</p><div class="tc-cookie-actions"><button type="button" class="tc-cookie-accept">Понятно</button></div>';
+    box.querySelector("button").addEventListener("click",function(){try{localStorage.setItem(NOTICE_KEY,"1");}catch(e){}box.remove();});document.body.appendChild(box);
+  }
+  window.timecodeCookieSettings=function(){try{localStorage.removeItem(NOTICE_KEY);}catch(e){}showBanner();};
   window.timecodeAnalyticsSettings=function(){try{if(localStorage.getItem(KEY)==="1")localStorage.removeItem(KEY);else localStorage.setItem(KEY,"1");}catch(e){}location.reload();};
-  var optedOut=false;try{optedOut=localStorage.getItem(KEY)==="1";}catch(e){}
+  var optedOut=false,noticeSeen=false;try{optedOut=localStorage.getItem(KEY)==="1";noticeSeen=localStorage.getItem(NOTICE_KEY)==="1";}catch(e){}
   if(!optedOut)start();
+  if(!noticeSeen){if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",showBanner,{once:true});else showBanner();}
 })();</script>`;
 
 const TG_TOKEN = process.env.TG_TOKEN || "";
