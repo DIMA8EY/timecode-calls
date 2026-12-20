@@ -151,6 +151,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* кнопки */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; border-radius: 999px; padding: 16px 30px; font-weight: 500; font-size: 16.5px; text-decoration: none; border: 1px solid transparent; cursor: pointer; transition: background .2s, transform .2s; white-space: nowrap; }
+html.theme-changing, html.theme-changing *, html.theme-changing *::before, html.theme-changing *::after { transition: none !important; }
 .btn.main { background: var(--ember); color: #fff; }
 .btn.main:hover { background: #a9360c; transform: translateY(-1px); }
 html[data-theme="dark"] .btn.main { background: var(--ash); color: var(--void); }
@@ -1036,6 +1037,8 @@ footer a:hover { color: var(--ash); }
   var root = document.documentElement;
   function applyLandingTheme(theme, persist) {
     theme = theme === "dark" ? "dark" : "light";
+    var changed = root.getAttribute("data-theme") !== theme;
+    if (changed) root.classList.add("theme-changing");
     root.setAttribute("data-theme", theme);
     if (themeMeta) themeMeta.setAttribute("content", theme === "dark" ? "#0b0a09" : "#f7f5f2");
     document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
@@ -1047,6 +1050,11 @@ footer a:hover { color: var(--ash); }
       if (label) label.textContent = nextLabel;
     });
     if (persist) { try { localStorage.setItem("timecode-landing-theme", theme); } catch (e) {} }
+    if (changed) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () { root.classList.remove("theme-changing"); });
+      });
+    }
   }
   var storedTheme;
   try { storedTheme = localStorage.getItem("timecode-landing-theme"); } catch (e) {}
