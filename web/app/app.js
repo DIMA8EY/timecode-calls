@@ -2239,14 +2239,15 @@
         h("button",{class:"trainer-close",type:"button","aria-label":"Скрыть уведомление о минутах",title:"Скрыть",onclick:function(){
           sessionStorage.setItem(trainerQuotaKey,"1"); quotaNotice.remove();
         }},["×"]),
-        trainerOut
+        h("div", { class: "trainer-quota-copy" }, [trainerOut
           ? h("b", {}, [!tq.active && tq.periodEnd ? "Квота тренажёра начнётся " + new Date(tq.periodEnd).toLocaleDateString("ru-RU",{day:"numeric",month:"long"}) : tq.trial ? "Пробные минуты тренажёра закончились" : "Квота тренажёра на этот месяц закончилась"])
           : h("span", { class: "sub2" }, ["Осталось минут тренажёра: ", h("b", {}, [String(tq.left) + " из " + tq.limit])]),
-        trainerOut ? h("p", { class: "sub2", style: "margin-top:6px" }, [!tq.active && tq.periodEnd ? "Новый лимит появится в начале следующего периода." : "Квота обновится в следующем расчётном месяце.", " ", me.role === "owner" ? h("button", { class: "btn ghost sm", type: "button", style: "margin-left:8px", onclick: function () { go("plans"); } }, ["К тарифам"]) : null]) : null
+        trainerOut ? h("p", { class: "sub2" }, [!tq.active && tq.periodEnd ? "Новый лимит появится в начале следующего периода." : tq.trial ? "Выберите тариф, чтобы продолжить тренировки." : "Квота обновится в следующем расчётном месяце."]) : null]),
+        trainerOut && me.role === "owner" ? h("button", { class: "btn ghost sm trainer-quota-action", type: "button", onclick: function () { go("plans"); } }, ["К тарифам"]) : null
       ]);
       r.appendChild(quotaNotice);
     }
-    var box = h("div", { style: "display:flex;flex-direction:column;gap:14px" }, [loading()]);
+    var box = h("div", { class: "trainer-hub" }, [loading()]);
     r.appendChild(box);
     var tab = "all", q = "", ind = "", dif = "";
     function render(cat) {
