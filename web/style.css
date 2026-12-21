@@ -459,6 +459,20 @@ tbody tr:hover { background: var(--sunk); }
 .problem-assignee, .problem-owner-note, .problem-history { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: var(--acc-soft); }
 .problem-owner-note p, .problem-history p { margin: 6px 0 0; }
 .problem-history { background: var(--bg2, var(--card)); }
+.problem-compose { margin:18px 0; padding:16px; border:1px solid var(--line); border-radius:12px; }
+.problem-compose > summary { cursor:pointer; font-weight:600; }
+.problem-compose-body { display:grid; gap:12px; margin-top:12px; }
+.problem-people { display:grid; gap:8px; }
+.problem-person { display:flex; align-items:center; gap:12px; padding:10px 12px; border:1px solid var(--line); border-radius:9px; cursor:pointer; }
+.problem-person input { width:17px; height:17px; accent-color:var(--acc); flex:none; }
+.problem-person small { display:block; margin-top:3px; }
+.problem-person .tag { margin-left:auto; }
+.problem-note-input { width:100%; min-height:74px; resize:vertical; }
+.problem-history > summary { cursor:pointer; font-weight:600; }
+@media (max-width:600px) {
+  .problem-compose { padding:10px; }
+  .problem-person { flex-wrap:wrap; }
+}
 @media (max-width: 600px) { .problem-manager-picker { flex: 1 1 100%; max-width: none; } }
 
 /* ---------- приветствие и быстрые действия (кабинет менеджера) ---------- */
@@ -1047,6 +1061,8 @@ textarea.inp { resize: vertical; font: inherit; }
 .dashboard-trend-canvas { position:relative; min-width:0; }
 .dashboard-trend-canvas svg { touch-action:pan-y; }
 .dashboard-trend-point { outline:none; cursor:crosshair; }
+.dashboard-trend svg g[data-point]:focus-visible, .audit-trend svg g[data-point]:focus-visible { outline:none; }
+.dashboard-trend svg g[data-point]:focus-visible > rect, .audit-trend svg g[data-point]:focus-visible > rect { fill:var(--acc); fill-opacity:.09; }
 .dashboard-trend-point:focus-visible circle:not(:first-child) { stroke:var(--ink); }
 .dashboard-trend-tooltip {
   position:absolute; z-index:2; pointer-events:none; width:160px; max-width:calc(100% - 8px);

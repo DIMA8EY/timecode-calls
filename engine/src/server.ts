@@ -1417,11 +1417,17 @@ const server = http.createServer(async (req, res) => {
       return send(res,200,{tasks:store.listMyProblemTasks(user)});
     }
     if (req.method === "GET" && url === "/api/task-notifications") {
-      if(user.role!=="rop"&&user.role!=="mgr") throw new HttpError(403,"Недостаточно прав");
+      if(user.role!=="owner"&&user.role!=="rop"&&user.role!=="mgr") throw new HttpError(403,"Недостаточно прав");
       return send(res,200,{notifications:store.takeProblemNotifications(user)});
     }
     const myProblemRoute=url.match(/^\/api\/my-problem-tasks\/(\d+)\/complete$/);
     if(req.method==="POST"&&myProblemRoute){const body=await json<{note?:string}>(req);store.completeMyProblemTask(user,Number(myProblemRoute[1]),String(body.note??""));return send(res,200,{ok:true});}
+    const problemAssignment = url.match(/^\/api\/problems\/(\d+)\/assign$/);
+    if (req.method === "POST" && problemAssignment) {
+      const b=await json<{managerIds?:number[];note?:string;dueAt?:number}>(req);
+      try { store.routeProblemTask(user,Number(problemAssignment[1]),b.managerIds??[],String(b.note??""),b.dueAt); return send(res,200,{ok:true}); }
+      catch(e) { throw new HttpError(400,userMsg(e,"Не удалось передать поручение")); }
+    }
     const problemRoute = url.match(/^\/api\/problems\/(\d+)$/);
     if (req.method === "POST" && problemRoute) {
       try { store.updateProblem(user, Number(problemRoute[1]), await json<{status?:string;ropId?:number|null;dueAt?:number|null;comment?:string;managerIds?:number[];action?:string;recheckDays?:number}>(req)); return send(res,200,{ok:true}); }
@@ -1879,6 +1885,14 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/users") {
       if (!canManage) throw new HttpError(403, "Недостаточно прав");
       return send(res, 200, { users: store.listUsers(user.company_id), crmEmployees: crmConnectors.listCrmEmployees(user.company_id), founderInvites: user.role === "rop" ? store.listFounderInvites(user.company_id) : [] });
+    }
+    const supervisorRoute = url.match(/^\/api\/users\/(\d+)\/supervisor$/);
+    if (req.method === "POST" && supervisorRoute) {
+      if (user.role !== "owner") throw new HttpError(403, "Руководителя назначает владелец");
+      const b = await json<{supervisorId?:unknown}>(req);
+      if (b.supervisorId !== null && (!Number.isSafeInteger(b.supervisorId) || Number(b.supervisorId)<1)) throw new HttpError(400,"Укажите руководителя");
+      try { store.setManagerSupervisor(user,Number(supervisorRoute[1]),b.supervisorId===null?null:Number(b.supervisorId)); return send(res,200,{ok:true}); }
+      catch(e) { throw new HttpError(400,userMsg(e,"Не удалось назначить руководителя")); }
     }
     const renameMember = url.match(/^\/api\/users\/(\d+)\/name$/);
     if (renameMember && req.method === "POST") {

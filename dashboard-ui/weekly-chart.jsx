@@ -35,12 +35,6 @@ function WeeklyChart({weeks}) {
   const x = i => weeks.length <= 1 ? (left+width-right)/2 : left+i*(width-left-right)/(weeks.length-1);
   const y = n => top+(base-top)*(1-Math.max(0,Math.min(100,n))/100);
   const points = weeks.map((w,i) => w.score == null || !Number.isFinite(Number(w.score)) ? null : {x:x(i), y:y(Number(w.score)), score:Number(w.score), i, from:w.from, calls:Number(w.calls)||0}).filter(Boolean);
-  const segments = [];
-  points.forEach(p => {
-    const prev = segments[segments.length-1];
-    if (prev && p.i === prev[prev.length-1].i+1) prev.push(p);
-    else segments.push([p]);
-  });
   const path = ps => ps.map((p,i) => (i ? "L" : "M")+p.x.toFixed(2)+" "+p.y.toFixed(2)).join(" ");
   const selected = active == null ? null : {
     x:x(active), y:points.find(p=>p.i===active)?.y ?? top+35,
@@ -57,26 +51,26 @@ function WeeklyChart({weeks}) {
     const index=points.findIndex(q=>q.i===p.i);
     if(event.key==="ArrowRight"||event.key==="ArrowLeft") {
       event.preventDefault();
-      const next=points[Math.max(0,Math.min(points.length-1,index+(event.key==="ArrowRight"?1:-1)))];
-      setActive(next.i);
-      svgRef.current.querySelector(`[data-point="${next.i}"]`)?.focus();
+      const next=Math.max(0,Math.min(weeks.length-1,p.i+(event.key==="ArrowRight"?1:-1)));
+      setActive(next);
+      svgRef.current.querySelector(`[data-point="${next}"]`)?.focus();
     } else if(event.key==="Escape") setActive(null);
   }
   return <section className="card dashboard-trend">
     <div className="ch"><h2>Средняя оценка по неделям</h2><span className="hint">из 100</span></div>
     <div className="dashboard-trend-plot">
       <div className="dashboard-trend-canvas" ref={ref}>
-      {!points.length ? <div className="empty">Пока мало данных для графика</div> :
+      {!points.length ? <div className="empty">Нет звонков за выбранный период</div> :
       <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Динамика средней оценки по неделям"
         onPointerMove={selectAt} onPointerDown={selectAt} onPointerLeave={()=>setActive(null)}>
         {[0,25,50,75,100].map(n => <g key={n}>
           <path d={`M${left} ${y(n)} H${width-right}`} stroke="var(--line)" strokeDasharray="4 5"/>
           <text x="0" y={y(n)+4} fill="var(--ink3)" fontSize="12">{n}</text>
         </g>)}
-        {segments.map((ps,i) => ps.length > 1 && <g key={i}>
-          <path className="dashboard-trend-area" d={path(ps)+` L${ps[ps.length-1].x} ${base} L${ps[0].x} ${base} Z`} fill="var(--acc)" opacity=".09"/>
-          <path className="dashboard-trend-line" pathLength="1" d={path(ps)} fill="none" stroke="var(--acc)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
-        </g>)}
+        {points.length > 1 && <g>
+          <path className="dashboard-trend-area" d={path(points)+` L${points[points.length-1].x} ${base} L${points[0].x} ${base} Z`} fill="var(--acc)" opacity=".09"/>
+          <path className="dashboard-trend-line" pathLength="1" d={path(points)} fill="none" stroke="var(--acc)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+        </g>}
         {weeks.map((w,i)=> (i===0 || i===weeks.length-1 || (i%labelStep===0 && x(weeks.length-1)-x(i)>55 && x(i)-x(0)>45)) &&
           <text key={i} x={x(i)} y={height-8} textAnchor={i===0?"start":i===weeks.length-1?"end":"middle"} fill="var(--ink3)" fontSize="11">{dateLabel(w.from)}</text>)}
         {selected && <path d={`M${selected.x} ${top} V${base}`} stroke="var(--acc)" strokeDasharray="4 4" opacity=".7" pointerEvents="none"/>}
@@ -88,14 +82,21 @@ function WeeklyChart({weeks}) {
           <circle cx={p.x} cy={p.y} r={active===p.i?5.5:4.5} fill="var(--acc)" stroke="var(--card)" strokeWidth="2"/>
           <text x={p.x} y={p.y-11} textAnchor="middle" fill="var(--ink2)" fontSize="12">{p.score}</text>
         </g>)}
+        {weeks.map((w,i) => w.score == null && <g key={i} data-point={i} tabIndex="0" role="button"
+          aria-label={dateLabel(w.from,true)+", нет звонков за неделю"} onFocus={()=>setActive(i)} onBlur={()=>setActive(null)}
+          onKeyDown={e=>navigate(e,{i})}>
+          <rect x={x(i)-12} y={top} width="24" height={base-top} fill="transparent"/>
+        </g>)}
       </svg>}
       {selected && <div className="dashboard-trend-tooltip" role="status" style={{
         left:Math.max(4,Math.min(width-168,selected.x+12)),
         top:Math.max(2,Math.min(height-95,selected.y-85))
       }}>
         <strong>С {dateLabel(selected.from,true)}</strong>
-        <span>Средняя оценка <b>{selected.score == null ? "—" : selected.score+" / 100"}</b></span>
-        <span>{callCount(selected.calls)}</span>
+        {selected.score == null ? <span>Нет звонков за неделю</span> : <>
+          <span>Средняя оценка <b>{selected.score+" / 100"}</b></span>
+          <span>{callCount(selected.calls)}</span>
+        </>}
       </div>}
       </div>
     </div>

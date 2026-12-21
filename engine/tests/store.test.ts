@@ -360,6 +360,36 @@ describe("управленческий аудит", () => {
 });
 
 describe("трекер проблем", () => {
+  it("направляет поручение через закреплённого руководителя или напрямую", async () => {
+    const owner=await s.registerCompany("Маршруты","Основатель","route-owner@a.ru","password123");
+    const rop=await s.addUser(owner.company_id,"Руководитель","route-rop@a.ru","rop","password123");
+    const mgr=await s.addUser(owner.company_id,"Олег","route-mgr@a.ru","mgr","password123");
+    const direct=await s.addUser(owner.company_id,"Анна","route-direct@a.ru","mgr","password123");
+    const outsider=await s.registerCompany("Другая","Другой","route-other@a.ru","password123");
+    const foreign=await s.addUser(outsider.company_id,"Чужой","route-foreign@a.ru","rop","password123");
+    expect(()=>s.setManagerSupervisor(rop,mgr.id,null)).toThrow();
+    expect(()=>s.setManagerSupervisor(owner,mgr.id,foreign.id)).toThrow();
+    s.setManagerSupervisor(owner,mgr.id,rop.id);
+    const stamp=Date.now();
+    const id=Number(s.db.prepare("INSERT INTO problems(company_id,code,created,updated) VALUES(?,?,?,?)").run(owner.company_id,"A1",stamp,stamp).lastInsertRowid);
+    s.routeProblemTask(owner,id,[mgr.id,direct.id],"Отработать представление");
+    expect(s.listMyProblemTasks(direct)).toHaveLength(1);
+    expect(s.listMyProblemTasks(mgr)).toHaveLength(0);
+    expect(s.listProblems(rop).find(p=>p.id===id)).toBeTruthy();
+    expect(s.takeProblemNotifications(rop)).toHaveLength(1);
+    expect(()=>s.routeProblemTask(rop,id,[direct.id],"Чужая задача")).toThrow();
+    expect(()=>s.updateProblem(rop,id,{action:"assign",managerIds:[direct.id]})).toThrow();
+    expect(()=>s.updateProblem(rop,id,{status:"waiting_recheck",recheckDays:7})).toThrow();
+    expect(s.listProblems(rop).find(p=>p.id===id)?.people.map((p:{id:number})=>p.id)).toEqual([mgr.id]);
+    s.routeProblemTask(rop,id,[mgr.id],"Разобрать пример");
+    expect(s.listMyProblemTasks(mgr)).toHaveLength(1);
+    s.completeMyProblemTask(mgr,id,"Отработал");
+    expect(s.takeProblemNotifications(rop).some(n=>n.kind==="manager_completed")).toBe(true);
+    s.setManagerSupervisor(owner,direct.id,rop.id);
+    s.routeProblemTask(owner,id,[direct.id],"Передать через руководителя");
+    expect(s.listMyProblemTasks(direct)).toHaveLength(0);
+    expect(()=>s.routeProblemTask(outsider,id,[direct.id],"Чужая задача")).toThrow();
+  });
   it("фиксирует проблему, ограничивает РОПа назначением и автоматически сравнивает новые звонки", async () => {
     const owner=await s.registerCompany("Проблемы","Оля","problems@a.ru","password123");
     const rop=await s.addUser(owner.company_id,"РОП","problems-rop@a.ru","rop","password123");
