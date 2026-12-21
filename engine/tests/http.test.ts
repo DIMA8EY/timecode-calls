@@ -141,9 +141,15 @@ describe("добровольная Timecode Academy в партнёрском к
     const partnerRow = store.db.prepare("INSERT INTO partners(application_id,created,code,status) VALUES(?,?,?,'active')")
       .run(applicationId, stamp, `academy-http-${stamp}`);
     const partnerId = Number(partnerRow.lastInsertRowid);
-    const login = store.createPartnerLoginToken(email)!;
-    const session = store.consumePartnerLoginToken(login.token)!;
-    const cookie = `partner_sid=${session.token}`;
+    const login = await store.createPartnerPassword(email);
+    expect(login?.password).toMatch(/^[A-HJ-NP-Z2-9]{10}$/);
+    const savedCredential=store.db.prepare("SELECT pass_hash FROM partner_credentials WHERE partner_id=?").get(partnerId) as {pass_hash:string};
+    expect(savedCredential.pass_hash).not.toBe(login!.password);
+    expect(savedCredential.pass_hash).toMatch(/^[a-f0-9]{32}:[a-f0-9]{128}$/);
+    const session = await store.partnerLogin(email, login!.password);
+    expect(session).not.toBeNull();
+    expect(await store.partnerLogin(email, "not-the-password")).toBeNull();
+    const cookie = `partner_sid=${session!.token}`;
 
     const report = await call("GET", "/api/partner/materials/report", { cookie });
     expect(report.status).toBe(200);
@@ -186,6 +192,10 @@ describe("добровольная Timecode Academy в партнёрском к
     const refreshedCommercial = await call("GET", "/api/partner", { cookie });
     expect(refreshedCommercial.status).toBe(200);
     expect(refreshedCommercial.json.stats.available).toBe(0);
+    const replacement=await store.createPartnerPassword(email);
+    expect(await store.partnerLogin(email,login!.password)).toBeNull();
+    expect(await store.partnerLogin(email,replacement!.password)).not.toBeNull();
+    expect((await call("GET","/api/partner",{cookie})).status).toBe(401);
   });
 });
 
@@ -449,15 +459,14 @@ describe("статика", () => {
     const app = store.db.prepare("SELECT id FROM partner_applications WHERE email=?").get("payout-http@example.ru") as {id:number};
     store.setPartnerApplicationStatus(app.id,"approved");
     const partner = store.db.prepare("SELECT code FROM partners WHERE application_id=?").get(app.id) as {code:string};
-    const issued = store.createPartnerLoginToken("payout-http@example.ru")!;
-    const verifyPage = await call("GET", "/api/partner/verify?token=" + encodeURIComponent(issued.token));
-    expect(verifyPage.status).toBe(200);
-    expect(verifyPage.text).toContain("Открыть кабинет");
+    const issued = await store.createPartnerPassword("payout-http@example.ru");
+    expect(issued).not.toBeNull();
     expect((await call("GET", "/api/partner")).status).toBe(401);
-    const verified = await call("POST", "/api/partner/verify", { body: {token:issued.token} });
+    expect((await call("POST", "/api/partner/login", { body: {email:"payout-http@example.ru",password:"wrong-password"} })).status).toBe(401);
+    const verified = await call("POST", "/api/partner/login", { body: {email:"payout-http@example.ru",password:issued!.password} });
     expect(verified.status).toBe(200);
     expect(verified.cookie).toMatch(/^partner_sid=/);
-    expect((await call("POST", "/api/partner/verify", { body: {token:issued.token} })).status).toBe(400);
+    expect((await call("POST", "/api/partner/verify", { body: {token:"old-email-link"} })).status).toBe(410);
     expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"6.0",accepted:false}})).status).toBe(400);
     expect((await call("POST", "/api/partner/accept-terms", {cookie:verified.cookie,body:{version:"6.4",accepted:true}})).status).toBe(200);
     expect((await call("GET", "/api/partner", {cookie:verified.cookie})).json.partner.agreement_version).toBe("6.4");

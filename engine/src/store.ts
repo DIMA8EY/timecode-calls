@@ -13,7 +13,6 @@ import { highRiskFailures } from "./score.js";
 import type { Transcript } from "./types.js";
 
 export const AUDIT_VOLUME_LIMIT_SECONDS = 100 * 60;
-export const PARTNER_LOGIN_TTL_MS = 15 * 60 * 1000;
 export const PARTNER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const DATA_BASIS_ACK_VERSION = "1.0";
 export const PARTNER_AGREEMENT_VERSION = "6.4";
@@ -1113,6 +1112,12 @@ export const MIGRATIONS: string[][] = [
   ],
   [ // 40: срок тарифа, принятый в заказе
     "ALTER TABLE offer_acceptances ADD COLUMN periods INTEGER NOT NULL DEFAULT 1",
+  ],
+  [ // 41: постоянные пароли партнёров, храним только scrypt-хеш
+    `CREATE TABLE IF NOT EXISTS partner_credentials (
+      partner_id INTEGER PRIMARY KEY REFERENCES partners(id) ON DELETE CASCADE,
+      pass_hash TEXT NOT NULL, updated INTEGER NOT NULL
+    )`,
   ],
 ];
 export function migrate(): number {
@@ -2756,26 +2761,63 @@ export function createPartnerPayoutRequestFor(partnerId:number) {
   } catch(e){db.exec("ROLLBACK");throw e;}
 }
 const tokenHash = (token:string) => crypto.createHash("sha256").update(token).digest("hex");
-export function createPartnerLoginToken(email:string) {
+const PARTNER_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export type PartnerPasswordIssue = {password:string;passHash:string;partner:{id:number;name:string;email:string}};
+export type PreviousPartnerPassword = {passHash:string|null;updated:number|null};
+export async function preparePartnerPassword(email:string):Promise<PartnerPasswordIssue|null> {
   const normalized=email.trim().toLowerCase();
   const partner=db.prepare("SELECT p.id,a.name,a.email FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE lower(a.email)=? AND p.status='active'").get(normalized) as {id:number;name:string;email:string}|undefined;
   if(!partner) return null;
-  const token=crypto.randomBytes(32).toString("base64url"), stamp=now();
-  db.prepare("DELETE FROM partner_login_tokens WHERE partner_id=?").run(partner.id);
-  db.prepare("INSERT INTO partner_login_tokens(token_hash,partner_id,created,expires) VALUES(?,?,?,?)").run(tokenHash(token),partner.id,stamp,stamp+PARTNER_LOGIN_TTL_MS);
-  return {token,partner};
+  const random=crypto.randomBytes(10);
+  const password=Array.from(random, value => PARTNER_PASSWORD_ALPHABET[value & 31]).join("");
+  return {password,passHash:await hashPassword(password),partner};
 }
-export function consumePartnerLoginToken(token:string) {
-  if(!/^[A-Za-z0-9_-]{40,60}$/.test(token)) return null;
-  const hash=tokenHash(token), stamp=now();
+export function savePartnerPassword(partnerId:number,passHash:string):PreviousPartnerPassword|null {
+  if(!/^([a-f0-9]{32}):([a-f0-9]{128})$/.test(passHash)) return null;
+  const stamp=now();
   db.exec("BEGIN IMMEDIATE");
   try {
-    const row=db.prepare("SELECT t.partner_id FROM partner_login_tokens t JOIN partners p ON p.id=t.partner_id AND p.status='active' WHERE t.token_hash=? AND t.expires>? ").get(hash,stamp) as {partner_id:number}|undefined;
-    db.prepare("DELETE FROM partner_login_tokens WHERE token_hash=?").run(hash);
-    if(!row){db.exec("COMMIT");return null;}
+    const active=db.prepare("SELECT 1 FROM partners WHERE id=? AND status='active'").get(partnerId);
+    if(!active){db.exec("COMMIT");return null;}
+    const previous=db.prepare("SELECT pass_hash,updated FROM partner_credentials WHERE partner_id=?").get(partnerId) as {pass_hash:string;updated:number}|undefined;
+    db.prepare("INSERT INTO partner_credentials(partner_id,pass_hash,updated) VALUES(?,?,?) ON CONFLICT(partner_id) DO UPDATE SET pass_hash=excluded.pass_hash,updated=excluded.updated").run(partnerId,passHash,stamp);
+    db.exec("COMMIT");
+    return {passHash:previous?.pass_hash??null,updated:previous?.updated??null};
+  } catch(e){db.exec("ROLLBACK");throw e;}
+}
+export function restorePartnerPassword(partnerId:number,currentHash:string,previous:PreviousPartnerPassword) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const current=db.prepare("SELECT pass_hash FROM partner_credentials WHERE partner_id=?").get(partnerId) as {pass_hash:string}|undefined;
+    if(current?.pass_hash===currentHash){
+      if(previous.passHash) db.prepare("UPDATE partner_credentials SET pass_hash=?,updated=? WHERE partner_id=?").run(previous.passHash,previous.updated??now(),partnerId);
+      else db.prepare("DELETE FROM partner_credentials WHERE partner_id=?").run(partnerId);
+    }
+    db.exec("COMMIT");
+  } catch(e){db.exec("ROLLBACK");throw e;}
+}
+export function revokePartnerSessions(partnerId:number) { db.prepare("DELETE FROM partner_sessions WHERE partner_id=?").run(partnerId); }
+export async function createPartnerPassword(email:string) {
+  const issue=await preparePartnerPassword(email);
+  if(!issue) return null;
+  const previous=savePartnerPassword(issue.partner.id,issue.passHash);
+  if(!previous) return null;
+  revokePartnerSessions(issue.partner.id);
+  return {password:issue.password,partner:issue.partner};
+}
+export async function partnerLogin(email:string, password:string) {
+  const normalized=email.trim().toLowerCase();
+  const row=db.prepare("SELECT p.id,c.pass_hash FROM partners p JOIN partner_applications a ON a.id=p.application_id LEFT JOIN partner_credentials c ON c.partner_id=p.id WHERE lower(a.email)=? AND p.status='active'").get(normalized) as {id:number;pass_hash:string|null}|undefined;
+  const passwordValid=await checkPassword(password.slice(0,200),row?.pass_hash??DUMMY_HASH);
+  if(!row||!row.pass_hash||!passwordValid) return null;
+  const stamp=now();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const active=db.prepare("SELECT 1 FROM partners WHERE id=? AND status='active'").get(row.id);
+    if(!active){db.exec("COMMIT");return null;}
     const session=crypto.randomBytes(32).toString("base64url");
-    db.prepare("INSERT INTO partner_sessions(token_hash,partner_id,created,expires) VALUES(?,?,?,?)").run(tokenHash(session),row.partner_id,stamp,stamp+PARTNER_SESSION_TTL_MS);
-    db.exec("COMMIT");return {token:session,partnerId:row.partner_id};
+    db.prepare("INSERT INTO partner_sessions(token_hash,partner_id,created,expires) VALUES(?,?,?,?)").run(tokenHash(session),row.id,stamp,stamp+PARTNER_SESSION_TTL_MS);
+    db.exec("COMMIT");return {token:session,partnerId:row.id};
   } catch(e){db.exec("ROLLBACK");throw e;}
 }
 export function partnerIdBySession(token:string|undefined) {
@@ -2858,6 +2900,7 @@ export function adminData() {
     return {
       id: c.id, name: c.name, created: c.created, blocked: c.blocked === 1, owner_email: c.owner_email,
       users: Number(c.users), calls: Number(c.calls), done: Number(c.done),
+      hasUploadedCalls: Number(c.calls) > 0,
       plan: current.plan?.name ?? "Пробный",
       amount: current.plan?.price ?? 0,
       minutesLimit: q.limit,

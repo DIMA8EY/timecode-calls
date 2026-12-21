@@ -23,7 +23,7 @@
   function authError(err) {
     if (/Войдите|недоступен|401/i.test(err.message)) {
       root.hidden = false; root.replaceChildren(); setStatus("");
-      var panel = node("section", null, "academy-hero"); panel.append(node("span", "Timecode Academy", "academy-kicker"), node("h2", "Войдите через кабинет партнёра"), node("p", "Академия доступна в вашем партнёрском кабинете. Откройте кабинет и войдите по одноразовой ссылке из письма."), link("Открыть кабинет партнёра", "/partner")); root.appendChild(panel); return true;
+      var panel = node("section", null, "academy-hero"); panel.append(node("span", "Timecode Academy", "academy-kicker"), node("h2", "Войдите через кабинет партнёра"), node("p", "Академия доступна в вашем партнёрском кабинете. Откройте кабинет и войдите по постоянному паролю из письма."), link("Открыть кабинет партнёра", "/partner")); root.appendChild(panel); return true;
     }
     return false;
   }
@@ -44,7 +44,7 @@
     document.querySelectorAll(".academy-nav a[data-route]").forEach(function (a) { if (a.dataset.route === route) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
     render(); window.scrollTo(0, 0);
   }
-  function routeFromHash() { var route = location.hash.replace(/^#/, ""); return ["overview", "program", "knowledge", "assignments", "trainer", "exam", "achievements", "certificate"].indexOf(route) >= 0 ? route : "overview"; }
+  function routeFromHash() { var route = location.hash.replace(/^#/, ""); return ["overview", "program", "knowledge", "books", "assignments", "trainer", "exam", "achievements", "certificate"].indexOf(route) >= 0 ? route : "overview"; }
   function setView(view) { root.replaceChildren(view); root.hidden = false; setStatus(""); }
   function moduleStatus(id) { return state.overview.modules.find(function (m) { return m.id === id; }) || null; }
   function contentModule(id) { return state.course.modules.find(function (m) { return m.id === id; }) || null; }
@@ -55,6 +55,7 @@
     if (state.route === "overview") renderOverview();
     else if (state.route === "program") renderProgram();
     else if (state.route === "knowledge") renderKnowledge();
+    else if (state.route === "books") renderBooks();
     else if (state.route === "assignments") renderAssignments();
     else if (state.route === "trainer") renderTrainer();
     else if (state.route === "exam") renderExam();
@@ -218,6 +219,16 @@
     function renderCategory() { tags.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.key === selected ? "true" : "false"); }); list.replaceChildren(); var q = search.value.trim().toLocaleLowerCase("ru-RU"); var entries = categoryItems(selected).filter(function (x) { return !q || JSON.stringify(x).toLocaleLowerCase("ru-RU").includes(q); }); if (!entries.length) list.append(node("p", "По этому запросу ничего не найдено.", "academy-empty")); entries.forEach(function (item, i) { appendKnowledgeItem(list, item, selected, i); }); }
     categories.forEach(function (c) { var b = node("button", c.label, "academy-tag"); b.type = "button"; b.dataset.key = c.key; b.setAttribute("aria-pressed", "false"); b.addEventListener("click", function () { selected = c.key; renderCategory(); }); tags.append(b); });
     filter.addEventListener("click", renderCategory); search.addEventListener("input", renderCategory); v.append(tags, list); renderCategory(); footer(v); setView(v);
+  }
+  function renderBooks() {
+    var v = node("section", null, "academy-view");
+    v.append(header("Книги о продажах", "Рекомендации по переговорам и работе с клиентами. Добавим сюда книги, которые помогают партнёрам увереннее вести первые разговоры."));
+    var grid = node("div", null, "academy-grid"), item = node("article", null, "academy-panel academy-book-card");
+    item.append(node("span", "РЕКОМЕНДАЦИЯ · ПРОДАЖИ И ПЕРЕГОВОРЫ", "academy-kicker"));
+    item.append(node("h3", "Метод волка с Уолл-стрит"), node("p", "Откровения лучшего продавца в мире", "academy-book-subtitle"), node("p", "Джордан Белфорт", "academy-book-author"));
+    item.append(node("p", "Практический взгляд на структуру продаж, установление контакта, вопросы, презентацию ценности и завершение сделки. Приёмы стоит адаптировать к продукту и применять уважительно, с учётом интересов клиента."));
+    var actions = node("div", null, "academy-row-actions"), publisher = link("Страница книги у издателя ↗", "https://alpinabook.ru/catalog/book-metod-volka-s-uoll-strit/", "secondary small");
+    publisher.target = "_blank"; publisher.rel = "noopener noreferrer"; actions.append(publisher); item.append(actions); grid.append(item); v.append(grid); footer(v); setView(v);
   }
   function categoryItems(key) {
     var k = state.knowledge;

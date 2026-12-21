@@ -433,6 +433,19 @@
     parts.push(h("button", { class:"btn ghost sm", type:"button", onclick:function(){go("plans");} }, ["Продлить тариф"]));
     return h("div", { class:"payment-notice subscription-notice" }, parts);
   }
+  function showActionToast(message, duration) {
+    if (!taskToastStack) {
+      taskToastStack = h("div", { class:"task-toast-stack", "aria-live":"polite", "aria-relevant":"additions" });
+      document.body.appendChild(taskToastStack);
+    }
+    while (taskToastStack.children.length >= 3) taskToastStack.firstElementChild.remove();
+    var toast = h("section", { class:"task-toast action-toast-error", role:"alert" }, [
+      h("div", { class:"task-toast-heading" }, [h("span", { class:"task-toast-label" }, ["Нужно действие"]), h("button", { class:"task-toast-close", type:"button", "aria-label":"Закрыть уведомление", onclick:function(){toast.remove();} }, ["×"])]),
+      h("p", {}, [String(message || "Не удалось выполнить действие")])
+    ]);
+    taskToastStack.appendChild(toast);
+    window.setTimeout(function(){if(toast.isConnected)toast.remove();},duration||6000);
+  }
   function showProblemNotification(notification) {
     if (!taskToastStack) {
       taskToastStack = h("div", { class:"task-toast-stack", "aria-live":"polite", "aria-relevant":"additions" });
@@ -973,13 +986,14 @@
     var tooltip=h("div",{class:"dashboard-trend-tooltip audit-trend-tooltip",role:"status",hidden:true});
     function renderSvg(){
       var grid=[0,25,50,75,100].map(function(v){return '<path d="M'+left+' '+y(v)+' H'+(width-right)+'" stroke="var(--line)" stroke-dasharray="4 5"/><text x="0" y="'+(y(v)+4)+'" fill="var(--ink3)" font-size="12">'+v+'</text>';}).join("");
-      var observed=valid.map(function(p){return {x:x(points.indexOf(p)),y:y(Number(p.score))};});
-      var series="";
-      if(observed.length>1){
-        var d=observed.map(function(p,index){return (index?"L":"M")+p.x.toFixed(1)+" "+p.y.toFixed(1);}).join(" ");
-        var area=d+" L"+observed[observed.length-1].x.toFixed(1)+" "+(height-bottom)+" L"+observed[0].x.toFixed(1)+" "+(height-bottom)+" Z";
-        series='<path class="dashboard-trend-area audit-trend-area" d="'+area+'" fill="var(--acc)" opacity=".09"/><path class="dashboard-trend-line audit-trend-line" pathLength="1" d="'+d+'" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
-      }
+      var segments=[];
+      valid.forEach(function(p){var index=points.indexOf(p),point={x:x(index),y:y(Number(p.score)),index:index},previous=segments[segments.length-1];if(previous&&index===previous[previous.length-1].index+1)previous.push(point);else segments.push([point]);});
+      var series=segments.map(function(segment){
+        if(segment.length<2)return "";
+        var d=segment.map(function(p,index){return (index?"L":"M")+p.x.toFixed(1)+" "+p.y.toFixed(1);}).join(" ");
+        var area=d+" L"+segment[segment.length-1].x.toFixed(1)+" "+(height-bottom)+" L"+segment[0].x.toFixed(1)+" "+(height-bottom)+" Z";
+        return '<path class="dashboard-trend-area audit-trend-area" d="'+area+'" fill="var(--acc)" opacity=".09"/><path class="dashboard-trend-line audit-trend-line" pathLength="1" d="'+d+'" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
+      }).join("");
       var labelStep=Math.max(1,Math.ceil(points.length/Math.max(2,Math.floor(width/72))));
       var labels=points.map(function(p,i){if(i!==0&&i!==points.length-1&&i%labelStep!==0)return "";var label=new Date(p.from).toLocaleDateString("ru-RU",{day:"numeric",month:"short",timeZone:"Europe/Moscow"});return '<text x="'+x(i)+'" y="'+(height-7)+'" text-anchor="'+(i===0?"start":i===points.length-1?"end":"middle")+'" fill="var(--ink3)" font-size="11">'+label+'</text>';}).join("");
       var pointMarkup=valid.map(function(p,index){var i=points.indexOf(p),px=x(i),py=y(Number(p.score)),date=new Date(p.from).toLocaleDateString("ru-RU",{day:"numeric",month:"long",year:"numeric",timeZone:"Europe/Moscow"});return '<g class="dashboard-trend-point audit-trend-point" data-point="'+i+'" tabindex="0" role="button" aria-label="'+date+', '+Number(p.score)+' из 100, '+auditPlural(Number(p.calls)||0,"звонок","звонка","звонков")+'" style="animation-delay:'+(180+index*85)+'ms"><circle cx="'+px+'" cy="'+py+'" r="16" fill="transparent"/><circle class="audit-trend-halo" cx="'+px+'" cy="'+py+'" r="10" fill="var(--acc)" opacity="0"/><circle class="audit-trend-dot" cx="'+px+'" cy="'+py+'" r="5" fill="var(--acc)" stroke="var(--card)" stroke-width="2"/><text x="'+px+'" y="'+(py-13)+'" text-anchor="middle" fill="var(--acc)" font-size="12" font-weight="700">'+Number(p.score)+'</text></g>';}).join("");
@@ -3152,8 +3166,6 @@
 
       if (!plans.length) return;
 
-      var planMsg = h("div", { hidden: true });
-      box.appendChild(planMsg);
       var selectedMonths = 1;
       var periodChoices = [
         { months: 1, title: "1 месяц", discount: 0 },
@@ -3201,12 +3213,12 @@
         if (canPay && configured && legal && checkoutEnabled) {
           btn = h("button", { class: "btn", type: "button", style: "margin-top:12px;width:100%" }, [p.id === (plan.id || "") ? "Продлить" : "Оплатить"]);
           btn.addEventListener("click", function () {
-            if (!legalCheck || !legalCheck.checked) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = "Сначала примите оферту, тариф и поручение на обработку данных"; return; }
+            if (!legalCheck || !legalCheck.checked) { showActionToast("Сначала примите оферту, тариф и поручение на обработку данных",6000); return; }
             btn.disabled = true;
             jpost("/api/billing/checkout", { plan: p.id, periods: selectedMonths, acceptance: {accepted:true,offer:legal.offer,tariff:legal.tariff,dpa:legal.dpa} }).then(function (r2) {
               try { if (r2.paymentId) localStorage.setItem("timecode_checkout_payment", r2.paymentId); } catch (e) {}
               location.href = r2.url;
-            }).catch(function (e) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = e.message; btn.disabled = false; });
+            }).catch(function (e) { showActionToast(e.message,6000); btn.disabled = false; });
           });
         } else if (canPay) {
           var checkoutNote = !configured ? "Для онлайн-оплаты нужен ЮKassa. Или напишите нам — выставим счёт." : !legal ? "Оплата откроется после публикации оферты и приложений." : "Онлайн-оплата временно закрыта до проверки безопасного платёжного сценария.";
@@ -3432,8 +3444,8 @@
         box.insertBefore(card,box.children[1]||null);
       }).catch(function () {});
       box.appendChild(h("h3", { style: "margin:16px 0 4px" }, ["Компании"]));
-      box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:700px" }, [
-        h("thead", {}, [h("tr", {}, ["ID", "Название", "Почта владельца", "Тариф", "Сумма", "Лимит минут", "Потрачено минут", "Осталось минут", "Дата", "Польз.", "Звонки", "Готовых", "Статус", "Действия"].map(function (t) { return h("th", {}, [t]); }))]),
+      box.appendChild(h("div", { class: "card" }, [h("div", { class: "tw" }, [h("table", { style: "min-width:760px" }, [
+        h("thead", {}, [h("tr", {}, ["ID", "Название", "Почта владельца", "Тариф", "Сумма", "Лимит минут", "Потрачено минут", "Осталось минут", "Дата", "Польз.", "Звонки", "Загрузка звонков", "Готовых", "Статус", "Действия"].map(function (t) { return h("th", {}, [t]); }))]),
         h("tbody", {}, d.companies.map(function (c) {
           return h("tr", { "data-admin-row": "company-" + c.id }, [
             h("td", { class: "mono" }, [String(c.id)]),
@@ -3447,6 +3459,7 @@
             h("td", {}, [c.created ? new Date(c.created).toLocaleDateString("ru") : "—"]),
             h("td", { class: "mono" }, [String(c.users)]),
             h("td", { class: "mono" }, [String(c.calls)]),
+            h("td", {}, [c.hasUploadedCalls ? h("span", { class: "tag good" }, ["Есть загрузки"]) : h("span", { class: "tag" }, ["Нет загрузок"])]),
             h("td", { class: "mono" }, [String(c.done)]),
             h("td", {}, [c.blocked ? h("span", { class: "tag bad" }, ["заблокирована"]) : h("span", { class: "tag good" }, ["активна"])]),
             h("td", {}, [h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, [

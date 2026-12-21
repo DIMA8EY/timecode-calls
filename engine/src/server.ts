@@ -522,15 +522,29 @@ function partnerPayoutSetup(partnerType: string) {
   const innLength = partnerType === "ООО" ? "10" : "12";
   return `Чтобы получать выплаты, откройте кабинет Timecode Calls → «Обзор» и укажите ИНН ${partnerType === "ООО" ? "ООО" : "ИП"} из ${innLength} цифр. Реквизиты проверит команда.`;
 }
+async function deliverPartnerPassword(issue: store.PartnerPasswordIssue, subject: string, body: string): Promise<boolean> {
+  const previous=store.savePartnerPassword(issue.partner.id,issue.passHash);
+  if(!previous) return false;
+  let sent=false;
+  try {
+    sent=await sendMail(issue.partner.email,subject,body);
+  } catch(e) {
+    store.restorePartnerPassword(issue.partner.id,issue.passHash,previous);
+    throw e;
+  }
+  if(!sent){store.restorePartnerPassword(issue.partner.id,issue.passHash,previous);return false;}
+  try { store.revokePartnerSessions(issue.partner.id); }
+  catch(e) { console.error("partner session revocation error:",e instanceof Error?e.message:"session error"); }
+  return true;
+}
 async function sendPartnerWelcomeEmail(req: http.IncomingMessage, email: string, partnerType: string, referralUrl: string, approved = false) {
   if (!smtpConfigured()) return false;
-  const login = store.createPartnerLoginToken(email);
+  const login = await store.preparePartnerPassword(email);
   if (!login) return false;
   const cabinetUrl = `${siteUrl(req)}/partner`;
-  const loginUrl = `${siteUrl(req)}/api/partner/verify?token=${encodeURIComponent(login.token)}`;
   const intro = approved ? "Ваша заявка в партнёрскую программу Timecode Calls одобрена." : "Вы зарегистрированы в партнёрской программе Timecode Calls.";
-  const body = `Здравствуйте, ${login.partner.name}!\n\n${intro}\n\nПостоянный адрес кабинета:\n${cabinetUrl}\n\nДля первого входа откройте одноразовую ссылку (действует 15 минут):\n${loginUrl}\nПосле входа браузер сохранит авторизацию на 30 дней. Это срок входа на устройстве, аккаунт не истекает. Если вход закончится, откройте постоянный адрес кабинета и запросите новую ссылку на эту почту. Не пересылайте одноразовую ссылку: тот, кто получит её, сможет войти в кабинет.\n\nВаша персональная ссылка для клиентов:\n${referralUrl}\n\n${partnerPayoutSetup(partnerType)}\n\nУсловия программы: ${siteUrl(req)}/partner-terms\n\nЕсли вы не регистрировались, просто проигнорируйте это письмо.`;
-  try { return await sendMail(login.partner.email, approved ? "Заявка Timecode Calls одобрена — вход в кабинет" : "Ваш кабинет партнёра Timecode Calls", body); }
+  const body = `Здравствуйте, ${login.partner.name}!\n\n${intro}\n\nПостоянный адрес кабинета:\n${cabinetUrl}\n\nВаш постоянный пароль: ${login.password}\nВведите его вместе с этой почтой на странице кабинета. Пароль будет действовать, пока вы не запросите новый. После входа авторизация сохранится на этом устройстве на 30 дней. Храните пароль в надёжном месте и не пересылайте его другим людям.\n\nВаша персональная ссылка для клиентов:\n${referralUrl}\n\n${partnerPayoutSetup(partnerType)}\n\nУсловия программы: ${siteUrl(req)}/partner-terms\n\nЕсли вы не регистрировались, просто проигнорируйте это письмо.`;
+  try { return await deliverPartnerPassword(login, approved ? "Заявка Timecode Calls одобрена — пароль для входа" : "Ваш кабинет партнёра Timecode Calls — пароль для входа", body); }
   catch (e) { console.error("partner welcome mail error:", e instanceof Error ? e.message : "mail error"); return false; }
 }
 const noticeCopy = (kind: "7d"|"24h"|"export_started", until: number, exportUntil: number) => {
@@ -1030,29 +1044,28 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, partnerUrl, referralUrl, partnerType:registration.partnerType, loginEmailSent });
     }
     if (req.method === "POST" && url === "/api/partner/login") {
-      throttle("partner-login:" + ip, 5);
+      throttle("partner-login:" + ip, 10);
+      const b = await json<{ email?: unknown; password?: unknown }>(req);
+      const session = await store.partnerLogin(String(b.email || ""), String(b.password || ""));
+      if (!session) throw new HttpError(401, "Неверная почта или пароль. Проверьте данные или запросите новый пароль.");
+      return send(res, 200, { ok: true }, { "Set-Cookie": partnerSessionCookie(session.token) });
+    }
+    if (req.method === "POST" && url === "/api/partner/password") {
+      throttle("partner-password-reset:" + ip, 3);
       const b = await json<{ email?: unknown }>(req);
-      const login = store.createPartnerLoginToken(String(b.email || ""));
-      if (login && smtpConfigured()) {
-        const link = `${siteUrl(req)}/api/partner/verify?token=${encodeURIComponent(login.token)}`;
-        try { await sendMail(login.partner.email, "Ссылка для входа в кабинет партнёра Таймкода", `Здравствуйте, ${login.partner.name}!\n\nПостоянный адрес кабинета: ${siteUrl(req)}/partner\n\nЧтобы войти, откройте одноразовую ссылку (действует 15 минут):\n${link}\nПосле входа браузер сохранит авторизацию на 30 дней. Это срок входа на устройстве, аккаунт не истекает. Если вход закончится, откройте постоянный адрес кабинета и запросите новую ссылку.\n\nЕсли вы не запрашивали вход, проигнорируйте это письмо.`); }
-        catch (e) { console.error("partner login mail error:", e instanceof Error ? e.message : "mail error"); }
+      const credential = smtpConfigured() ? await store.preparePartnerPassword(String(b.email || "")) : null;
+      if (credential) {
+        try { await deliverPartnerPassword(credential, "Новый пароль для партнёрского кабинета Таймкода", `Здравствуйте, ${credential.partner.name}!\n\nВы запросили новый пароль для входа в кабинет ${siteUrl(req)}/partner.\n\nВаш новый постоянный пароль: ${credential.password}\n\nВойдите с этой почтой и паролем. Предыдущий пароль будет отключён после отправки письма. После входа авторизация сохранится на этом устройстве на 30 дней. Если вы не запрашивали новый пароль, войдите с ним и обратитесь в поддержку.`); }
+        catch (e) { console.error("partner password mail error:", e instanceof Error ? e.message : "mail error"); }
       }
-      return send(res, 200, { ok: true, message: "Если активная заявка с таким адресом есть, мы отправили на него ссылку для входа." });
+      return send(res, 200, { ok: true, message: "Если активная заявка с таким адресом есть, новый пароль отправлен на эту почту. Проверьте папку «Спам»." });
     }
     if (req.method === "GET" && url === "/api/partner/verify") {
-      const token = new URL(req.url || "", "http://x").searchParams.get("token") || "";
-      if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) throw new HttpError(400, "Ссылка недействительна. Запросите новую.");
-      const page = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Вход в кабинет партнёра</title><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#f5f0e9;background:#111"><h1>Войти в кабинет партнёра?</h1><p>Нажмите кнопку, чтобы подтвердить вход. Ссылка действует 15 минут и используется один раз.</p><button id="open" style="font:inherit;padding:12px 18px;border:0;border-radius:10px;background:#ff692f;color:#111;cursor:pointer">Открыть кабинет</button><p id="status" role="status"></p><script>document.getElementById('open').onclick=async function(){this.disabled=true;const s=document.getElementById('status');try{const r=await fetch('/api/partner/verify',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'moment'},body:JSON.stringify({token:'${token}'})});if(!r.ok)throw Error();location.replace('/partner')}catch(e){s.textContent='Ссылка истекла или уже использована. Запросите новую на странице кабинета.';this.disabled=false}}</script></body></html>`;
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
-      return res.end(page);
+      res.writeHead(302, { "Location": "/partner", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+      return res.end();
     }
     if (req.method === "POST" && url === "/api/partner/verify") {
-      const b = await json<{ token?: unknown }>(req);
-      const token = String(b.token || "");
-      const session = store.consumePartnerLoginToken(token);
-      if (!session) throw new HttpError(400, "Ссылка недействительна или уже использована. Запросите новую.");
-      return send(res, 200, { ok: true }, { "Set-Cookie": partnerSessionCookie(session.token) });
+      throw new HttpError(410, "Вход по ссылке больше не используется. Откройте кабинет и войдите по почте и паролю.");
     }
     if ((req.method === "GET" || req.method === "HEAD") && url.startsWith("/api/partner/materials/")) {
       const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));

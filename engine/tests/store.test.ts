@@ -60,6 +60,20 @@ describe("регистрация и вход", () => {
   });
 });
 
+describe("загрузка звонков в админке", () => {
+  it("показывает, загружала ли компания хотя бы один звонок", async () => {
+    const owner = await s.registerCompany("Без загрузок", "Анна", "admin-upload-state@example.ru", "password123");
+    const before = s.adminData().companies.find((company) => company.id === owner.company_id);
+    expect(before?.hasUploadedCalls).toBe(false);
+    expect(before?.calls).toBe(0);
+
+    s.createCall(owner.company_id, owner.id, null, "first-upload.mp3");
+    const after = s.adminData().companies.find((company) => company.id === owner.company_id);
+    expect(after?.hasUploadedCalls).toBe(true);
+    expect(after?.calls).toBe(1);
+  });
+});
+
 describe("передача кабинета по письму", () => {
   it("сохраняет роли до подтверждения и принимает ссылку один раз", async () => {
     const owner = await s.registerCompany("Передача", "Иван", "owner-transfer@example.ru", "password123");
