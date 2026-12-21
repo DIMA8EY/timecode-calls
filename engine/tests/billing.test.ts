@@ -206,7 +206,7 @@ describe("платёж ЮKassa", () => {
     expect(billing.pendingPayment(owner.company_id)).toMatchObject({ id: result.id, planName: "Старт", confirmationUrl: url });
   });
 
-  it("проводит оплату за год со скидкой 30 процентов и сохраняет срок", async () => {
+  it("показывает и списывает годовую цену со скидкой 30 процентов", async () => {
     const owner = await store.registerCompany("Annual checkout", "Тест", "annual-checkout@test.ru", "password123");
     const url = "https://yoomoney.ru/checkout/payments/v2/contract?orderId=annual-payment";
     let requestBody: any;
@@ -219,6 +219,7 @@ describe("платёж ЮKassa", () => {
     expect(requestBody.metadata).toMatchObject({ periods: "12", discount_percent: "30" });
     expect(store.db.prepare("SELECT amount,periods FROM payments WHERE id=?").get(result.id)).toEqual({ amount: 251916, periods: 12 });
     expect(store.db.prepare("SELECT price,periods FROM offer_acceptances WHERE payment_id=?").get(result.id)).toEqual({ price: 251916, periods: 12 });
+
     globalThis.fetch = (async () => new Response(JSON.stringify({ id: "annual-payment", status: "succeeded", paid: true, amount: { value: "251916.00", currency: "RUB" } }), { status: 200 })) as typeof fetch;
     const before = Date.now();
     expect(await billing.syncPayment(result.id)).toBe("paid");

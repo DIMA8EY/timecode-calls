@@ -7,6 +7,7 @@
   "scripts": {
     "build": "tsc",
     "demo:report": "node scripts/build-demo-report.mjs",
+    "partner:report": "node scripts/build-partner-demo-report.mjs",
     "check": "tsc --noEmit",
     "test": "vitest run",
     "analyze": "tsx src/cli.ts",

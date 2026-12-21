@@ -77,7 +77,6 @@ function WeeklyChart({weeks}) {
           <path className="dashboard-trend-area" d={path(ps)+` L${ps[ps.length-1].x} ${base} L${ps[0].x} ${base} Z`} fill="var(--acc)" opacity=".09"/>
           <path className="dashboard-trend-line" pathLength="1" d={path(ps)} fill="none" stroke="var(--acc)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
         </g>)}
-        {segments.slice(1).map((ps,i) => <path key={i} d={path([segments[i][segments[i].length-1],ps[0]])} fill="none" stroke="var(--acc)" strokeWidth="2" strokeDasharray="5 5" opacity=".65"/>)}
         {weeks.map((w,i)=> (i===0 || i===weeks.length-1 || (i%labelStep===0 && x(weeks.length-1)-x(i)>55 && x(i)-x(0)>45)) &&
           <text key={i} x={x(i)} y={height-8} textAnchor={i===0?"start":i===weeks.length-1?"end":"middle"} fill="var(--ink3)" fontSize="11">{dateLabel(w.from)}</text>)}
         {selected && <path d={`M${selected.x} ${top} V${base}`} stroke="var(--acc)" strokeDasharray="4 4" opacity=".7" pointerEvents="none"/>}
