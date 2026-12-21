@@ -206,6 +206,27 @@ describe("платёж ЮKassa", () => {
     expect(billing.pendingPayment(owner.company_id)).toMatchObject({ id: result.id, planName: "Старт", confirmationUrl: url });
   });
 
+  it("проводит оплату за год со скидкой 30 процентов и сохраняет срок", async () => {
+    const owner = await store.registerCompany("Annual checkout", "Тест", "annual-checkout@test.ru", "password123");
+    const url = "https://yoomoney.ru/checkout/payments/v2/contract?orderId=annual-payment";
+    let requestBody: any;
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      requestBody = JSON.parse(String(init?.body || "{}"));
+      return new Response(JSON.stringify({ id: "annual-payment", status: "pending", confirmation: { confirmation_url: url } }), { status: 200 });
+    }) as typeof fetch;
+    const result = await billing.createCheckout(owner, "start", "https://timecode.example/app/?paid=1", {accepted:true,offer:"test-offer",tariff:"test-tariff",dpa:"test-dpa"}, 12);
+    expect(requestBody.amount).toEqual({ value: "251916.00", currency: "RUB" });
+    expect(requestBody.metadata).toMatchObject({ periods: "12", discount_percent: "30" });
+    expect(store.db.prepare("SELECT amount,periods FROM payments WHERE id=?").get(result.id)).toEqual({ amount: 251916, periods: 12 });
+    expect(store.db.prepare("SELECT price,periods FROM offer_acceptances WHERE payment_id=?").get(result.id)).toEqual({ price: 251916, periods: 12 });
+    globalThis.fetch = (async () => new Response(JSON.stringify({ id: "annual-payment", status: "succeeded", paid: true, amount: { value: "251916.00", currency: "RUB" } }), { status: 200 })) as typeof fetch;
+    const before = Date.now();
+    expect(await billing.syncPayment(result.id)).toBe("paid");
+    const annualUntil = store.companyPlan(owner.company_id).until!;
+    expect(annualUntil).toBeGreaterThanOrEqual(before + 12 * 30 * 86400000);
+    expect(annualUntil).toBeLessThan(before + 12 * 30 * 86400000 + 1000);
+  });
+
   it("сохраняет URL из повторно полученного pending-платежа", async () => {
     const user = await store.registerCompany("Ссылка pending", "Тест", "pending-url@test.ru", "password123");
     store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created) VALUES (?, ?, ?, ?, 'pending', ?)")

@@ -1108,6 +1108,12 @@ export const MIGRATIONS: string[][] = [
   [ // 38: сохраняем согласованный лимит тренажёра в снимке принятого заказа
     "ALTER TABLE offer_acceptances ADD COLUMN trainer_minutes INTEGER NOT NULL DEFAULT 0",
   ],
+  [ // 39: срок платёжного заказа
+    "ALTER TABLE payments ADD COLUMN periods INTEGER NOT NULL DEFAULT 1",
+  ],
+  [ // 40: срок тарифа, принятый в заказе
+    "ALTER TABLE offer_acceptances ADD COLUMN periods INTEGER NOT NULL DEFAULT 1",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);

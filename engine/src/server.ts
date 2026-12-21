@@ -1596,7 +1596,8 @@ const server = http.createServer(async (req, res) => {
     /* Тарифы и оплата */
     if (req.method === "GET" && url === "/api/billing/status") {
       await syncPending(user.company_id);
-      return send(res, 200, { plan: planView(user.company_id), plans: PLANS, configured: billingConfigured(), checkoutEnabled: checkoutEnabled(), legal: legalVersions(), payments: listPayments(user.company_id), refundablePayments:user.role==="owner"?listRefundablePayments(user.company_id):[], refundRequests:user.role==="owner"?store.listOwnRefundRequests(user.company_id,user.id):[] });
+      const plans = PLANS.map((plan) => ({ ...plan, periods: BILLING_PERIODS.map((period) => planPeriodQuote(plan, period.months)) }));
+      return send(res, 200, { plan: planView(user.company_id), plans, configured: billingConfigured(), checkoutEnabled: checkoutEnabled(), legal: legalVersions(), payments: listPayments(user.company_id), refundablePayments:user.role==="owner"?listRefundablePayments(user.company_id):[], refundRequests:user.role==="owner"?store.listOwnRefundRequests(user.company_id,user.id):[] });
     }
     if(req.method==="POST" && url==="/api/billing/refund-request") {
       if(user.role!=="owner") throw new HttpError(403,"Запросить возврат может только владелец компании");
@@ -1621,9 +1622,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url === "/api/billing/checkout") {
       throttle("checkout:" + user.id, 20);
-      const b = await json<{ plan?: unknown; acceptance?: {accepted?:unknown;offer?:unknown;tariff?:unknown;dpa?:unknown} }>(req);
+      const b = await json<{ plan?: unknown; periods?: unknown; acceptance?: {accepted?:unknown;offer?:unknown;tariff?:unknown;dpa?:unknown} }>(req);
       try {
-        const c = await createCheckout(user, String(b.plan || ""), `${siteUrl(req)}/app/?paid=1`, {accepted:b.acceptance?.accepted===true,offer:String(b.acceptance?.offer||""),tariff:String(b.acceptance?.tariff||""),dpa:String(b.acceptance?.dpa||"")});
+        const c = await createCheckout(user, String(b.plan || ""), `${siteUrl(req)}/app/?paid=1`, {accepted:b.acceptance?.accepted===true,offer:String(b.acceptance?.offer||""),tariff:String(b.acceptance?.tariff||""),dpa:String(b.acceptance?.dpa||"")}, Number(b.periods) || 1);
         return send(res, 200, { url: c.url, paymentId: c.id });
       } catch (e) { throw new HttpError(400, userMsg(e, "Не удалось создать платёж. Попробуйте позже.")); }
     }

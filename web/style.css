@@ -559,10 +559,17 @@ textarea.inp { resize: vertical; font: inherit; }
 
 /* тарифы и остаток звонков */
 .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; }
+.billing-periods { display: flex; flex-wrap: wrap; gap: 8px; width: fit-content; max-width: 100%; padding: 5px; background: var(--sunk); border: 1px solid var(--line); border-radius: 13px; }
+.billing-period { display: flex; align-items: center; gap: 8px; padding: 9px 13px; border: 1px solid transparent; border-radius: 9px; color: var(--ink2); background: transparent; font: inherit; cursor: pointer; }
+.billing-period small { color: var(--ink3); font-size: 11px; white-space: nowrap; }
+.billing-period.active { background: var(--card); border-color: var(--line); color: var(--ink); box-shadow: 0 1px 3px #20160c12; }
+.billing-period.active small { color: var(--acc); font-weight: 700; }
+.billing-discount { display: inline-block; margin-left: 8px; padding: 3px 7px; border-radius: 999px; background: color-mix(in srgb, var(--good) 14%, var(--card)); color: var(--good); font-size: 11px; font-weight: 700; vertical-align: middle; }
 .plan { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 4px; }
 .plan.hot { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc) inset; }
 .plan h3 { margin: 8px 0 0; font-family: var(--serif); font-size: 28px; font-weight: 600; }
 .pprice b { font-size: 27px; font-family: var(--f); font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.pprice s { margin-right: 7px; color: var(--ink3); font-size: 14px; font-variant-numeric: tabular-nums; }
 .plan ul { margin: 0; padding-left: 18px; color: var(--ink2); font-size: 14px; display: grid; gap: 5px; }
 .quota { margin-top: 10px; width: 100%; background: var(--nav-act); border: 1px solid var(--nav-line); border-radius: 10px; padding: 9px 11px; color: var(--nav-ink2); display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; text-align: left; }
 .quota b { color: var(--nav-ink); font-size: 12.5px; white-space: nowrap; }

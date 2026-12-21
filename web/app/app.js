@@ -3154,6 +3154,29 @@
 
       var planMsg = h("div", { hidden: true });
       box.appendChild(planMsg);
+      var selectedMonths = 1;
+      var periodChoices = [
+        { months: 1, title: "1 месяц", discount: 0 },
+        { months: 6, title: "6 месяцев", discount: 15 },
+        { months: 12, title: "12 месяцев", discount: 30 }
+      ];
+      var periodPicker = h("div", { class: "billing-periods", role: "group", "aria-label": "Период оплаты" }, periodChoices.map(function (choice) {
+        var option = h("button", { class: "billing-period" + (choice.months === selectedMonths ? " active" : ""), type: "button", "aria-pressed": choice.months === selectedMonths ? "true" : "false" }, [
+          h("span", {}, [choice.title]),
+          choice.discount ? h("small", {}, ["−" + choice.discount + "%"]) : h("small", {}, ["Без скидки"])
+        ]);
+        option.addEventListener("click", function () {
+          selectedMonths = choice.months;
+          Array.prototype.forEach.call(periodPicker.children, function (child, index) {
+            var active = periodChoices[index].months === selectedMonths;
+            child.classList.toggle("active", active);
+            child.setAttribute("aria-pressed", active ? "true" : "false");
+          });
+          renderPlans();
+        });
+        return option;
+      }));
+      box.appendChild(periodPicker);
       var legalCheck = null;
       var canPay = info.user && (info.user.role === "owner" || info.user.role === "rop");
       if (legal && canPay) {
@@ -3167,7 +3190,12 @@
         ]);
         box.appendChild(terms);
       }
-      box.appendChild(h("div", { class: "plans" }, plans.map(function (p) {
+      var planCards = h("div", { class: "plans" });
+      box.appendChild(planCards);
+      function renderPlans() {
+        planCards.innerHTML = "";
+        plans.forEach(function (p) {
+        var quote = (p.periods || []).filter(function (item) { return item.months === selectedMonths; })[0] || { monthlyPrice: p.price, discountPercent: 0 };
         var canPay = info.user && (info.user.role === "owner" || info.user.role === "rop");
         var btn = null;
         if (canPay && configured && legal && checkoutEnabled) {
@@ -3175,7 +3203,7 @@
           btn.addEventListener("click", function () {
             if (!legalCheck || !legalCheck.checked) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = "Сначала примите оферту, тариф и поручение на обработку данных"; return; }
             btn.disabled = true;
-            jpost("/api/billing/checkout", { plan: p.id, acceptance: {accepted:true,offer:legal.offer,tariff:legal.tariff,dpa:legal.dpa} }).then(function (r2) {
+            jpost("/api/billing/checkout", { plan: p.id, periods: selectedMonths, acceptance: {accepted:true,offer:legal.offer,tariff:legal.tariff,dpa:legal.dpa} }).then(function (r2) {
               try { if (r2.paymentId) localStorage.setItem("timecode_checkout_payment", r2.paymentId); } catch (e) {}
               location.href = r2.url;
             }).catch(function (e) { planMsg.hidden = false; planMsg.className = "err"; planMsg.textContent = e.message; btn.disabled = false; });
@@ -3185,14 +3213,20 @@
           btn = h("p", { class: "sub2", style: "margin-top:10px;font-size:12px" }, [checkoutNote]);
         }
         var feats = [p.minutes.toLocaleString("ru") + " минут анализа/мес", p.trainerMinutes.toLocaleString("ru") + " минут тренажёра/мес", "До " + p.managers + " менеджеров", "Аналитика и рейтинг"];
-        return h("div", { class: "plan" + (p.popular ? " hot" : "") }, [
+        planCards.appendChild(h("div", { class: "plan" + (p.popular ? " hot" : "") }, [
           p.popular ? h("span", { class: "tag good" }, ["Чаще всего берут"]) : null,
           h("h3", {}, [p.name]),
-          h("div", { class: "pprice" }, [h("b", {}, [Number(p.price).toLocaleString("ru") + " ₽"]), " в месяц"]),
+          h("div", { class: "pprice" }, [
+            Number(quote.discountPercent) ? h("s", {}, [Number(p.price).toLocaleString("ru") + " ₽"]): null,
+            h("b", {}, [Number(quote.monthlyPrice).toLocaleString("ru") + " ₽"]), " в месяц",
+            Number(quote.discountPercent) ? h("span", { class: "billing-discount" }, ["Скидка " + quote.discountPercent + "%"]) : null
+          ]),
           h("ul", {}, feats.map(function (f) { return h("li", {}, [f]); })),
           btn
-        ]);
-      })));
+        ]));
+        });
+      }
+      renderPlans();
 
       // история платежей
       var pays = d.payments || [];

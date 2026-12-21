@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as store from "./store.js";
-import { planById } from "./plans.js";
+import { planById, planPeriodQuote } from "./plans.js";
 import { UserError } from "./errors.js";
 import { fetchRetry } from "./retry.js";
 import type { User } from "./store.js";
@@ -62,29 +62,31 @@ export function planView(companyId: number) {
 }
 
 /** Создаёт платёж и возвращает ссылку на страницу оплаты. Цена берётся с сервера. */
-export async function createCheckout(user: User, planId: string, returnUrl: string, acceptance?:{accepted:boolean;offer:string;tariff:string;dpa:string}): Promise<{ id: string; url: string }> {
+export async function createCheckout(user: User, planId: string, returnUrl: string, acceptance?:{accepted:boolean;offer:string;tariff:string;dpa:string}, periods = 1): Promise<{ id: string; url: string }> {
   if (process.env.CHECKOUT_ENABLED !== "1") throw new UserError("Онлайн-оплата временно закрыта до проверки безопасного платёжного сценария");
   if (!billingConfigured()) throw new UserError("Онлайн-оплата пока не подключена. Напишите нам, выставим счёт.");
   if (user.role !== "owner" && user.role !== "rop") throw new UserError("Оплатить тариф может владелец или руководитель компании");
   const plan = planById(planId);
   if (!plan) throw new UserError("Неизвестный тариф");
+  const quote = planPeriodQuote(plan, Number(periods));
+  const termLabel = quote.months === 1 ? "30 дней" : `${quote.months} месяцев`;
   const legal=legalVersions();
   if(!legal) throw new UserError("Оплата по новой оферте пока не открыта");
   if(!acceptance?.accepted||acceptance.offer!==legal.offer||acceptance.tariff!==legal.tariff||acceptance.dpa!==legal.dpa) throw new UserError("Примите действующие редакции оферты, тарифа и поручения на обработку данных");
   const orderId=crypto.randomUUID();
   const body: Record<string, unknown> = {
-    amount: { value: rub(plan.price), currency: "RUB" },
+    amount: { value: rub(quote.total), currency: "RUB" },
     capture: true,
     confirmation: { type: "redirect", return_url: returnUrl },
-    description: `Таймкод, тариф «${plan.name}», 30 дней`.slice(0, 128),
-    metadata: { company_id: String(user.company_id), plan: plan.id, order_id:orderId },
+    description: `Таймкод, тариф «${plan.name}», ${termLabel}${quote.discountPercent ? `, скидка ${quote.discountPercent}%` : ""}`.slice(0, 128),
+    metadata: { company_id: String(user.company_id), plan: plan.id, order_id:orderId, periods: String(quote.months), discount_percent: String(quote.discountPercent) },
   };
   // 54-ФЗ: если в магазине включены чеки, ЮKassa требует состав чека и почту покупателя.
   if (process.env.YOOKASSA_RECEIPT === "1") {
     body.receipt = {
       customer: { email: user.email },
       items: [{
-        description: `Таймкод, тариф «${plan.name}»`.slice(0, 128), quantity: "1.00", amount: { value: rub(plan.price), currency: "RUB" },
+        description: `Таймкод, тариф «${plan.name}», ${termLabel}`.slice(0, 128), quantity: "1.00", amount: { value: rub(quote.total), currency: "RUB" },
         vat_code: Number(process.env.YOOKASSA_VAT_CODE || 1), payment_mode: "full_payment", payment_subject: "service",
       }],
     };
@@ -97,18 +99,18 @@ export async function createCheckout(user: User, planId: string, returnUrl: stri
   store.db.exec("BEGIN IMMEDIATE");
   try {
     const at=Date.now();
-    store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created, confirmation_url,order_id) VALUES (?, ?, ?, ?, 'pending', ?, ?,?)").run(p.id, user.company_id, plan.id, plan.price, at, url,orderId);
-    store.db.prepare("INSERT INTO offer_acceptances(company_id,user_id,order_id,payment_id,offer_version,tariff_version,dpa_version,plan,price,minutes,trainer_minutes,managers,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(user.company_id,user.id,orderId,p.id,legal.offer,legal.tariff,legal.dpa,plan.id,plan.price,plan.minutes,plan.trainerMinutes,plan.managers,at);
+    store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created, confirmation_url,order_id,periods) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)").run(p.id, user.company_id, plan.id, quote.total, at, url, orderId, quote.months);
+    store.db.prepare("INSERT INTO offer_acceptances(company_id,user_id,order_id,payment_id,offer_version,tariff_version,dpa_version,plan,price,minutes,trainer_minutes,managers,accepted_at,periods) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(user.company_id,user.id,orderId,p.id,legal.offer,legal.tariff,legal.dpa,plan.id,quote.total,plan.minutes,plan.trainerMinutes,plan.managers,at,quote.months);
     store.db.exec("COMMIT");
   } catch(e) {store.db.exec("ROLLBACK");throw e;}
   return { id: p.id, url };
 }
 
-type Row = { id: string; company_id: number; plan: string; amount: number; status: string };
+type Row = { id: string; company_id: number; plan: string; amount: number; status: string; periods: number };
 
 /** Сверяет платёж с ЮKassa и включает тариф. Тело вебхука не доверяется: статус всегда берётся из API. */
 export async function syncPayment(id: string): Promise<string> {
-  const row = store.db.prepare("SELECT id, company_id, plan, amount, status FROM payments WHERE id = ?").get(id) as Row | undefined;
+  const row = store.db.prepare("SELECT id, company_id, plan, amount, status, periods FROM payments WHERE id = ?").get(id) as Row | undefined;
   if (!row) return "unknown";
   if (row.status === "paid" || row.status === "canceled") return row.status;
   const p = await yk("GET", "/payments/" + encodeURIComponent(id));
@@ -127,7 +129,7 @@ export async function syncPayment(id: string): Promise<string> {
       // Повторный вебхук не должен продлить тариф второй раз.
       const r = store.db.prepare("UPDATE payments SET status = 'paid', paid_at = ? WHERE id = ? AND status = 'pending'").run(Date.now(), id);
       if (Number(r.changes) > 0) {
-        store.activatePlan(row.company_id, row.plan, 1, row.id);
+        store.activatePlan(row.company_id, row.plan, row.periods || 1, row.id);
         store.recordPartnerCommission(row.company_id, row.id, row.amount);
         store.recordAnalyticsEvent(null, "payment", undefined, row.company_id);
       }
