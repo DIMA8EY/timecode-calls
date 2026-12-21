@@ -1424,8 +1424,8 @@ const server = http.createServer(async (req, res) => {
     if(req.method==="POST"&&myProblemRoute){const body=await json<{note?:string}>(req);store.completeMyProblemTask(user,Number(myProblemRoute[1]),String(body.note??""));return send(res,200,{ok:true});}
     const problemAssignment = url.match(/^\/api\/problems\/(\d+)\/assign$/);
     if (req.method === "POST" && problemAssignment) {
-      const b=await json<{managerIds?:number[];note?:string;dueAt?:number}>(req);
-      try { store.routeProblemTask(user,Number(problemAssignment[1]),b.managerIds??[],String(b.note??""),b.dueAt); return send(res,200,{ok:true}); }
+      const b=await json<{managerIds?:number[];note?:string;dueAt?:number;ropId?:number;direct?:boolean}>(req);
+      try { store.routeProblemTask(user,Number(problemAssignment[1]),b.managerIds??[],String(b.note??""),b.dueAt,b.ropId,b.direct===true); return send(res,200,{ok:true}); }
       catch(e) { throw new HttpError(400,userMsg(e,"Не удалось передать поручение")); }
     }
     const problemRoute = url.match(/^\/api\/problems\/(\d+)$/);

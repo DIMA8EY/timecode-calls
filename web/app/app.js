@@ -1088,23 +1088,30 @@
             var route=routes.find(function(x){return x.manager_id===u.id;});
             var check=h("input",{type:"checkbox",value:u.id});
             checks.push(check);
-            var destination=u.supervisor_name?"Руководитель: "+u.supervisor_name:"Без руководителя · напрямую";
+            var destination=u.supervisor_name?"Руководитель сотрудника: "+u.supervisor_name:"Руководитель сотрудника не указан";
             choices.appendChild(h("label",{class:"problem-person"},[check,h("span",{},[h("b",{},[u.name]),h("small",{class:"sub2"},[destination])]),route?h("span",{class:"tag mute"},[route.completed_at?"Выполнено":"Передано"]):null]));
           });
           var note=h("textarea",{class:"inp problem-note-input",rows:3,placeholder:"Например, отработать представление и вопрос об имени клиента"});
           var due=h("input",{class:"inp",type:"date","aria-label":"Срок поручения"});
+          var recipient=me.role==="owner"?h("select",{class:"inp","aria-label":"Кому передать поручение"},[
+            h("option",{value:""},["По руководителю каждого сотрудника"]),
+            ...(p.supervisors||[]).map(function(s){return h("option",{value:s.id},["Руководителю: "+s.name]);}),
+            h("option",{value:"direct"},["Напрямую сотрудникам"])
+          ]):null;
           var error=h("p",{class:"err",hidden:true});
           var button=h("button",{class:"btn sm",type:"button",onclick:function(){
             var ids=checks.filter(function(c){return c.checked;}).map(function(c){return Number(c.value);});
             if(!ids.length||!note.value.trim()){error.hidden=false;error.textContent="Выберите сотрудника и напишите поручение.";return;}
             button.disabled=true;error.hidden=true;
             var body={managerIds:ids,note:note.value.trim()};
+            if(recipient&&recipient.value&&recipient.value!=="direct")body.ropId=Number(recipient.value);
+            if(recipient&&recipient.value==="direct")body.direct=true;
             if(due.value)body.dueAt=new Date(due.value+"T23:59:59").getTime();
             jpost("/api/problems/"+p.id+"/assign",body).then(load).catch(function(e){button.disabled=false;error.hidden=false;error.textContent=e.message;});
           }},["Передать поручение"]);
           var compose=h("details",{class:"problem-compose"},[
             h("summary",{},[me.role==="owner"?"Назначить задачу":"Передать менеджеру"]),
-            h("div",{class:"problem-compose-body"},[h("b",{},["Кому передать"]),choices,note,h("div",{class:"toolbar"},[due,button]),error])
+            h("div",{class:"problem-compose-body"},[h("b",{},["Сотрудники, которым нужно отработать критерий"]),choices,recipient?h("label",{},["Кому направить поручение",recipient]):null,h("label",{},["Что нужно отработать",note]),h("div",{class:"toolbar"},[h("label",{},["Срок выполнения поручения (необязательно)",due]),button]),error])
           ]);
           var details=h("details",{class:"problem-history"},[h("summary",{},["История действий"]),...(p.history||[]).map(function(a){return h("p",{},[h("b",{},[a.actor_name+" · "+new Date(a.created).toLocaleString("ru-RU")]),a.note?" — "+a.note:" — действие обновлено"]);})]);
           var lastCheck=(p.rechecks||[])[0];
@@ -1125,12 +1132,12 @@
             }},["Закрыть проблему"]):null;
             checkControls=h("div",{class:"toolbar"},[(!lastCheck||lastCheck.verdict)?days:null,(!lastCheck||lastCheck.verdict)?checkButton:null,closeButton]);
           }
-          var examples=(p.examples||[]).map(function(e){return h("p",{class:"quote"},["«"+e.quote+"» · "+e.manager+" ",h("button",{class:"lnk",type:"button",onclick:function(){state.call=e.callId;go("call");}},["Открыть звонок"])]);});
+          var examples=(p.examples||[]).map(function(e){return h("p",{class:"quote"},["«"+e.quote+"» · "+e.manager+" · Звонок от "+new Date(e.created).toLocaleDateString("ru-RU")+" ",h("button",{class:"lnk",type:"button",onclick:function(){state.call=e.callId;go("call");}},["Открыть звонок"])]);});
           box.appendChild(h("article",{class:"card p problem-card"},[
             h("div",{class:"ch"},[h("h2",{},[p.title]),h("span",{class:"tag "+(p.confidence==="мало данных"?"warn":"mute")},[p.confidence||"Проблема"])]),
-            h("p",{class:"sub2"},[p.calls!=null?p.calls+" из "+p.sample+" звонков · "+p.frequency+"%":"Нет новых звонков по критерию"]),
+            h("p",{class:"sub2"},[p.calls!=null?"Критерий нарушен в "+p.calls+" из "+p.sample+" проверенных звонков за 30 дней ("+p.frequency+"% звонков)":"Нет новых звонков по критерию"]),
             ...examples,
-            routes.length?h("div",{class:"problem-owner-note"},[h("b",{},["Переданные поручения"]),...routes.map(function(x){return h("p",{},[x.manager_name+" · "+(x.recipient_role==="rop"?"Руководитель "+x.recipient_name:"Напрямую")+" · "+(x.completed_at?"выполнено":x.task_note&&x.recipient_role==="rop"?"передано менеджеру":"в работе")+(x.task_note||x.note?" — "+(x.task_note||x.note):"")]);})]):null,
+            routes.length?h("div",{class:"problem-owner-note"},[h("b",{},["Переданные поручения"]),...routes.map(function(x){return h("p",{},[x.manager_name+" · "+(x.recipient_role==="rop"?"Руководитель "+x.recipient_name:"Напрямую")+" · "+(x.completed_at?"выполнено":x.task_note&&x.recipient_role==="rop"?"передано менеджеру":"в работе")+(x.due_at?" · Срок выполнения: "+new Date(x.due_at).toLocaleDateString("ru-RU"):"")+(x.task_note||x.note?" — "+(x.task_note||x.note):"")]);})]):null,
             p.status!=="closed"&&people.length?compose:null,
             p.status!=="closed"&&!people.length?h("p",{class:"sub2"},["Чтобы назначить задачу, привяжите звонки к менеджеру в разделе «Команда»."]):null,
             checkResult,checkControls,

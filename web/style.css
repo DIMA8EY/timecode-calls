@@ -462,6 +462,7 @@ tbody tr:hover { background: var(--sunk); }
 .problem-compose { margin:18px 0; padding:16px; border:1px solid var(--line); border-radius:12px; }
 .problem-compose > summary { cursor:pointer; font-weight:600; }
 .problem-compose-body { display:grid; gap:12px; margin-top:12px; }
+.problem-compose-body label:not(.problem-person) { display:grid; gap:6px; min-width:0; color:var(--ink2); font-size:13px; }
 .problem-people { display:grid; gap:8px; }
 .problem-person { display:flex; align-items:center; gap:12px; padding:10px 12px; border:1px solid var(--line); border-radius:9px; cursor:pointer; }
 .problem-person input { width:17px; height:17px; accent-color:var(--acc); flex:none; }

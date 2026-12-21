@@ -2080,6 +2080,7 @@ export function listProblems(user: User) {
   processDueProblemRechecks(user.company_id);
   const records = db.prepare(`SELECT p.*,u.name assigned_rop_name FROM problems p LEFT JOIN users u ON u.id=p.assigned_rop_id WHERE p.company_id=? AND (?='owner' OR p.assigned_rop_id=? OR EXISTS(SELECT 1 FROM problem_routes pr WHERE pr.problem_id=p.id AND pr.recipient_id=?)) ORDER BY p.updated DESC`).all(user.company_id,user.role,user.id,user.id) as any[];
   const scopedLive=new Map<string,ReturnType<typeof problemCandidates>>();
+  const supervisors=db.prepare("SELECT id,name FROM users WHERE company_id=? AND role='rop' AND active=1 ORDER BY name").all(user.company_id) as {id:number;name:string}[];
   return records.map((p) => {
     const routes=db.prepare(`SELECT pr.*,u.name recipient_name,u.role recipient_role,m.name manager_name,ta.completed_at,ta.completion_note,ta.note task_note
       FROM problem_routes pr JOIN users u ON u.id=pr.recipient_id JOIN users m ON m.id=pr.manager_id
@@ -2094,7 +2095,7 @@ export function listProblems(user: User) {
     const detected=(user.role==="owner"?live:scopedLive.get(key)??[]).find(x=>x.code===p.code);
     return {...detected,...p,title:detected?.title??RUBRIC.find(r=>r.code===p.code)?.title??p.code,
       detectedManagers:detected?.managers??[],people:people.map(u=>({...u,detected:(detected?.managerIds??[]).includes(u.id)})),
-      routes,managers:user.role==="owner"?managers:managers.filter(m=>people.some(u=>u.id===m.id)),
+      supervisors:user.role==="owner"?supervisors:[],routes,managers:user.role==="owner"?managers:managers.filter(m=>people.some(u=>u.id===m.id)),
       history:db.prepare(`SELECT actor_name,kind,status,note,created FROM problem_actions WHERE problem_id=?${user.role==="rop"&&routes.length?" AND actor_id=?":""} ORDER BY created DESC,id DESC LIMIT 30`)
         .all(p.id,...(user.role==="rop"&&routes.length?[user.id]:[])),
       rechecks:user.role==="rop"&&routes.length?[]:db.prepare("SELECT * FROM problem_rechecks WHERE problem_id=? ORDER BY scheduled DESC LIMIT 10").all(p.id)};
@@ -2161,7 +2162,7 @@ export function completeMyProblemTask(user:User,id:number,note:string){
 }
 
 /** Передаёт поручение сотруднику через его руководителя или напрямую при отсутствии руководителя. */
-export function routeProblemTask(actor:User,id:number,managerIds:number[],note:string,dueAt?:number) {
+export function routeProblemTask(actor:User,id:number,managerIds:number[],note:string,dueAt?:number,ropId?:number,direct=false) {
   if(actor.role!=="owner" && actor.role!=="rop") throw new UserError("Нет доступа");
   const problem=db.prepare("SELECT id,code,status,assigned_rop_id FROM problems WHERE id=? AND company_id=?").get(id,actor.company_id) as {id:number;code:string;status:string;assigned_rop_id:number|null}|undefined;
   if(!problem || problem.status==="closed") throw new UserError("Открытая проблема не найдена");
@@ -2170,14 +2171,16 @@ export function routeProblemTask(actor:User,id:number,managerIds:number[],note:s
   const message=String(note??"").trim().slice(0,1000);
   if(!message) throw new UserError("Напишите короткое поручение");
   if(dueAt!=null && (!Number.isFinite(dueAt)||dueAt<=0)) throw new UserError("Проверьте срок");
+  if(direct && actor.role!=="owner") throw new UserError("Нет доступа");
+  if(ropId!=null && (direct || actor.role!=="owner" || !Number.isSafeInteger(ropId) || !db.prepare("SELECT id FROM users WHERE id=? AND company_id=? AND role='rop' AND active=1").get(ropId,actor.company_id))) throw new UserError("Руководитель не найден");
   const people=ids.map(managerId=>{
     const person=db.prepare(`SELECT u.id,u.name,s.id supervisor_id FROM users u LEFT JOIN users s
       ON s.id=u.supervisor_id AND s.company_id=u.company_id AND s.role='rop' AND s.active=1
       WHERE u.id=? AND u.company_id=? AND u.role='mgr' AND u.active=1`).get(managerId,actor.company_id) as {id:number;name:string;supervisor_id:number|null}|undefined;
     if(!person) throw new UserError("Активный менеджер не найден");
     const route=db.prepare("SELECT recipient_id FROM problem_routes WHERE problem_id=? AND manager_id=?").get(id,managerId) as {recipient_id:number}|undefined;
-    if(actor.role==="rop" && (person.supervisor_id!==actor.id || (route ? route.recipient_id!==actor.id : problem.assigned_rop_id!==actor.id))) throw new UserError("Менеджер не закреплён за вами или поручение не передано вам");
-    return {...person,recipient:actor.role==="owner"?(person.supervisor_id??person.id):person.id};
+    if(actor.role==="rop" && (route ? route.recipient_id!==actor.id : person.supervisor_id!==actor.id || problem.assigned_rop_id!==actor.id)) throw new UserError("Поручение не передано вам");
+    return {...person,recipient:actor.role==="owner"?(direct?person.id:ropId??person.supervisor_id??person.id):person.id};
   });
   const stamp=now(), title=RUBRIC.find(r=>r.code===problem.code)?.title??problem.code;
   db.exec("BEGIN IMMEDIATE");
