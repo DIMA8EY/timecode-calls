@@ -11,15 +11,17 @@ import type { User } from "./store.js";
 // Load only non-secret legal publication settings and the fail-closed checkout switch.
 // Production keeps provider credentials in its process environment; they are never read from here.
 const legalConfigKeys = new Set(["LEGAL_OFFER_VERSION","LEGAL_TARIFF_VERSION","LEGAL_DPA_VERSION","LEGAL_OFFER_URL","LEGAL_TARIFF_URL","LEGAL_DPA_URL","CHECKOUT_ENABLED"]);
-try {
-  const envFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.env");
-  for (const line of fs.readFileSync(envFile, "utf8").split(/\r?\n/)) {
-    const match = /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
-    if (!match || !legalConfigKeys.has(match[1]!)) continue;
-    const value = match[2]!.replace(/^(['"])(.*)\1$/, "$2");
-    process.env[match[1]!] = value;
-  }
-} catch { /* Missing optional config keeps checkout fail-closed. */ }
+if (process.env.SKIP_DOTENV !== "1") {
+  try {
+    const envFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.env");
+    for (const line of fs.readFileSync(envFile, "utf8").split(/\r?\n/)) {
+      const match = /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+      if (!match || !legalConfigKeys.has(match[1]!)) continue;
+      const value = match[2]!.replace(/^(['"])(.*)\1$/, "$2");
+      process.env[match[1]!] = value;
+    }
+  } catch { /* Missing optional config keeps checkout fail-closed. */ }
+}
 
 /* Оплата через ЮKassa. Ключи в engine/.env: YOOKASSA_SHOP_ID и YOOKASSA_SECRET_KEY. Без них оплата выключена, тарифы включает админ вручную. */
 const API = () => (process.env.YOOKASSA_API || "https://api.yookassa.ru/v3").replace(/\/+$/, "");
@@ -50,11 +52,12 @@ async function yk(method: "GET" | "POST", path: string, body?: unknown, idempote
 const rub = (n: number) => n.toFixed(2);
 
 export function planView(companyId: number) {
-  const cp = store.companyPlan(companyId), q = store.quota(companyId);
+  const cp = store.companyPlan(companyId), q = store.quota(companyId), trainer = store.trainerQuota(companyId);
   return {
     id: cp.plan?.id ?? null, name: cp.plan?.name ?? "Пробный", until: cp.plan ? cp.until : null,
     access: store.companyAccess(companyId),
     limit: q.limit, used: q.used, left: Math.max(0, q.left), trial: q.trial, managers: store.managerLimit(companyId),
+    trainerLimit: trainer.limit, trainerUsed: trainer.used, trainerLeft: trainer.left, trainerActive: trainer.active, trainerPeriodEnd: trainer.periodEnd,
   };
 }
 
@@ -95,7 +98,7 @@ export async function createCheckout(user: User, planId: string, returnUrl: stri
   try {
     const at=Date.now();
     store.db.prepare("INSERT INTO payments (id, company_id, plan, amount, status, created, confirmation_url,order_id) VALUES (?, ?, ?, ?, 'pending', ?, ?,?)").run(p.id, user.company_id, plan.id, plan.price, at, url,orderId);
-    store.db.prepare("INSERT INTO offer_acceptances(company_id,user_id,order_id,payment_id,offer_version,tariff_version,dpa_version,plan,price,minutes,managers,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(user.company_id,user.id,orderId,p.id,legal.offer,legal.tariff,legal.dpa,plan.id,plan.price,plan.minutes,plan.managers,at);
+    store.db.prepare("INSERT INTO offer_acceptances(company_id,user_id,order_id,payment_id,offer_version,tariff_version,dpa_version,plan,price,minutes,trainer_minutes,managers,accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(user.company_id,user.id,orderId,p.id,legal.offer,legal.tariff,legal.dpa,plan.id,plan.price,plan.minutes,plan.trainerMinutes,plan.managers,at);
     store.db.exec("COMMIT");
   } catch(e) {store.db.exec("ROLLBACK");throw e;}
   return { id: p.id, url };

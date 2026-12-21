@@ -29,7 +29,7 @@ import * as mangoOffice from "./mango-office.js";
 import * as sipuni from "./sipuni.js";
 import * as uis from "./uis.js";
 import * as zadarma from "./zadarma.js";
-import { PLANS } from "./plans.js";
+import { BILLING_PERIODS, planPeriodQuote, PLANS } from "./plans.js";
 import { checkNpd } from "./npd.js";
 import * as academy from "./academy.js";
 import * as academyAssessment from "./academy-assessment.js";
@@ -38,6 +38,7 @@ import * as academyCertificate from "./academy-certificate.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(here, "../../web");
 const DEMO = path.resolve(here, "../../demo");
+const PARTNER_MATERIALS = path.resolve(process.env.PARTNER_MATERIALS_DIR || path.resolve(here, fs.existsSync(path.resolve(here, "../package.json")) ? "../data/partner-materials" : "../../data/partner-materials"));
 const PORT = Number(process.env.PORT || 3000);
 // Automated retention runs on new-policy data only. Pre-existing rows remain on hold until inventory approval.
 function runDailyMaintenance() {
@@ -390,18 +391,44 @@ function serveAudio(req: http.IncomingMessage, res: http.ServerResponse, a: { fi
   fs.createReadStream(a.file).pipe(res);
 }
 
+/** Партнёрские промоматериалы доступны только с действующей сессией кабинета. */
+function servePartnerMaterialAsset(req: http.IncomingMessage, res: http.ServerResponse, file: string, type: string, downloadName: string, download = false) {
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new HttpError(404, "Материал временно недоступен");
+  const size = fs.statSync(file).size;
+  const headers: Record<string, string> = {
+    "Content-Type": type,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+  };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ""));
+  if (range && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    const end = Math.min(range[1] && range[2] ? Number(range[2]) : size - 1, size - 1);
+    if (start >= size || start > end) { res.writeHead(416, { "Content-Range": `bytes */${size}`, "Cache-Control": "private, no-store" }); res.end(); return; }
+    res.writeHead(206, { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(end - start + 1) });
+    if (req.method === "HEAD") { res.end(); return; }
+    pipeline(fs.createReadStream(file, { start, end }), res, () => {});
+    return;
+  }
+  res.writeHead(200, { ...headers, "Content-Length": String(size) });
+  if (req.method === "HEAD") { res.end(); return; }
+  pipeline(fs.createReadStream(file), res, () => {});
+}
+
 /* ---------- статика ---------- */
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2",
   ".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".json": "application/json; charset=utf-8",
-  ".webmanifest": "application/manifest+json; charset=utf-8", ".xml": "application/xml; charset=utf-8", ".txt": "text/plain; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8", ".xml": "application/xml; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".mp4": "video/mp4",
 };
 const COMPRESSIBLE = new Set([".html", ".js", ".css", ".svg", ".json", ".webmanifest", ".xml", ".txt"]);
 
 /* Подтверждённые публичные реквизиты хранятся в коде; локальный operator.json не должен вернуть старый адрес при развёртывании. */
 type Operator = { name?: string; inn?: string; email?: string; city?: string; telegram?: string };
-const PUBLIC_OPERATOR: Operator = { name:"Сучков Дмитрий Алексеевич", inn:"771895196900", email:"dimasu2008@mail.ru", city:"107392, г. Москва, ул. Знаменская, д. 8" };
+const PUBLIC_OPERATOR: Operator = { name:"Сучков Дмитрий Алексеевич", inn:"771895196900", email:"support@timecode-calls.ru", city:"107392, г. Москва, ул. Знаменская, д. 8" };
 function operator(): Operator {
   try { return { ...(JSON.parse(fs.readFileSync(path.resolve(here, "../operator.json"), "utf8")) as Operator), ...PUBLIC_OPERATOR }; } catch { return PUBLIC_OPERATOR; }
 }
@@ -486,7 +513,7 @@ function notifyRegistration(company: string, name: string, email: string, role: 
   void notifyOwner("Новая регистрация в Таймкоде", `Компания: ${company}\nРоль: ${roleName}\nИмя: ${name}\nEmail: ${email}\nВремя: ${time}`);
 }
 async function notifyOwner(subject: string, body: string) {
-  const to = operator().email || "dimasu2008@mail.ru";
+  const to = operator().email || "support@timecode-calls.ru";
   try { return await sendMail(to, subject, body); }
   catch (e) { console.error("owner notification mail error:", e instanceof Error ? e.message : e); return false; }
 }
@@ -670,7 +697,7 @@ const server = http.createServer(async (req, res) => {
       else if (/^\/partner\/certificate\/[A-Za-z0-9_-]{40,60}$/.test(url)) { if (serveStatic(req, res, WEB, "/certificate-public.html")) return; }
       else if (url === "/app") { res.writeHead(301, { Location: "/app/" }); res.end(); return; }
       else if (url === "/index.html") { res.writeHead(301, { Location: "/" }); res.end(); return; }
-      else if (!url.endsWith(".html") || url.startsWith("/app/")) {
+      else if (!url.endsWith(".html") || url.startsWith("/app/") || /^\/mailru-verification[a-f0-9]+\.html$/.test(url)) {
         let rel = "/";
         try { rel = decodeURIComponent(url); } catch { rel = "/__bad__"; }
         if (serveStatic(req, res, WEB, rel)) return;
@@ -1027,6 +1054,36 @@ const server = http.createServer(async (req, res) => {
       if (!session) throw new HttpError(400, "Ссылка недействительна или уже использована. Запросите новую.");
       return send(res, 200, { ok: true }, { "Set-Cookie": partnerSessionCookie(session.token) });
     }
+    if ((req.method === "GET" || req.method === "HEAD") && url.startsWith("/api/partner/materials/")) {
+      const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
+      if (!partnerId || !store.partnerDashboardFor(partnerId)) throw new HttpError(401, "Войдите в кабинет партнёра");
+      if (url === "/api/partner/materials/report") {
+        const report = path.join(PARTNER_MATERIALS, "report.html");
+        if (!fs.existsSync(report) || !fs.statSync(report).isFile()) throw new HttpError(404, "Разбор временно недоступен");
+        return sendText(req, res, 200, TYPES[".html"]!, fs.readFileSync(report), "private, no-store");
+      }
+      if (url === "/api/partner/materials/cabinet") {
+        const file = path.join(PARTNER_MATERIALS, "cabinet.html");
+        if (!fs.existsSync(file)) throw new HttpError(404, "Демо временно недоступно");
+        return sendText(req, res, 200, TYPES[".html"]!, fs.readFileSync(file), "private, no-store");
+      }
+      if (url === "/api/partner/materials/audio") {
+        return servePartnerMaterialAsset(req, res, path.join(PARTNER_MATERIALS, "customer-call.mp3"), "audio/mpeg", "demo-call.mp3");
+      }
+      if (url === "/api/partner/materials/poster") {
+        return servePartnerMaterialAsset(req, res, path.join(PARTNER_MATERIALS, "video-poster.jpg"), "image/jpeg", "timecode-overview-poster.jpg");
+      }
+      if (url === "/api/partner/materials/video") {
+        const download = /(?:\?|&)download=1(?:&|$)/.test(req.url || "");
+        return servePartnerMaterialAsset(req, res, path.join(PARTNER_MATERIALS, "timecode-overview.mp4"), "video/mp4", "timecode-overview-4k60.mp4", download);
+      }
+      throw new HttpError(404, "Материал не найден");
+    }
+    if (req.method === "POST" && url === "/api/partner/onboarding/claim") {
+      const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
+      if (!partnerId || !store.partnerDashboardFor(partnerId)) throw new HttpError(401, "Войдите в кабинет партнёра");
+      return send(res, 200, { show: store.claimOnboarding("partner", partnerId) });
+    }
     if (req.method === "GET" && url === "/api/partner") {
       const partnerId = store.partnerIdBySession(cookie(req, "partner_sid"));
       if (!partnerId) throw new HttpError(401, "Войдите по ссылке из письма");
@@ -1047,6 +1104,22 @@ const server = http.createServer(async (req, res) => {
       store.recordNpdCheck(partnerId,verified.date,verified.active);
       if(!verified.active) throw new HttpError(422,"ФНС не подтвердила действующий статус НПД. Начисления сохраняются, выплата пока недоступна."+(mailSent?"":" Письмо команде не отправилось."));
       return send(res,200,{ok:true,verified:true,message:mailSent?"Статус НПД подтверждён. Выплаты доступны.":"Статус НПД подтверждён, но письмо команде не отправилось."});
+    }
+    if(req.method==="POST" && url==="/api/partner/payout-profile") {
+      const partnerId=store.partnerIdBySession(cookie(req,"partner_sid"));
+      if(!partnerId) throw new HttpError(401,"Войдите в кабинет партнёра");
+      const body=await json<Record<string,unknown>>(req);
+      try { store.savePartnerPayoutProfile(partnerId,body); } catch(e) { throw new HttpError(400,userMsg(e,"Проверьте реквизиты")); }
+      const partner=store.partnerDashboardFor(partnerId)?.partner;
+      if(partner && store.partnerRequiresNpd(partner.partner_type)) {
+        try {
+          const verified=await checkNpd(String(body.inn).trim());
+          store.recordNpdCheck(partnerId,verified.date,verified.active);
+          if(!verified.active) return send(res,200,{ok:true,message:"Реквизиты сохранены. ФНС не подтвердила НПД."});
+        } catch { return send(res,200,{ok:true,message:"Реквизиты сохранены. ФНС временно недоступна, повторите проверку НПД позже."}); }
+      }
+      await notifyOwner("Партнёр обновил реквизиты","Партнёр №"+partnerId+" отправил реквизиты на проверку.");
+      return send(res,200,{ok:true,message:"Реквизиты сохранены и отправлены на проверку."});
     }
     if(req.method==="POST" && url==="/api/partner/tax-inn") {
       const partnerId=store.partnerIdBySession(cookie(req,"partner_sid"));
@@ -1204,6 +1277,14 @@ const server = http.createServer(async (req, res) => {
     /* --- дальше только после входа --- */
     const sessionToken = cookie(req, "sid");
     const user = store.userBySession(sessionToken);
+    if (req.method === "GET" && url === "/api/public/plans") {
+      const plans = PLANS.map((plan) => ({
+        id: plan.id, name: plan.name, price: plan.price, minutes: plan.minutes, trainerMinutes: plan.trainerMinutes, managers: plan.managers,
+        periods: BILLING_PERIODS.map((period) => planPeriodQuote(plan, period.months)),
+      }));
+      res.setHeader("Cache-Control", "public, max-age=300");
+      return send(res, 200, { plans });
+    }
     if (req.method === "GET" && url === "/api/public/support") {
       const op = operator();
       return send(res, 200, { support: { email: op.email || null, telegram: op.telegram || null } });
@@ -1211,6 +1292,9 @@ const server = http.createServer(async (req, res) => {
     if (!user && store.blockedCompanySession(sessionToken)) throw new HttpError(403,"Доступ компании приостановлен администратором. Обратитесь в поддержку.");
     if (!user) throw new HttpError(401, "Нужно войти");
     const canManage = user.role !== "mgr";
+    if (req.method === "POST" && url === "/api/onboarding/claim") {
+      return send(res, 200, { show: store.claimOnboarding("client", user.id) });
+    }
 
     if (req.method === "GET" && url === "/api/admin/academy") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Недостаточно прав");
@@ -1292,9 +1376,14 @@ const server = http.createServer(async (req, res) => {
       if (user.role === "mgr") throw new HttpError(403, "Недостаточно прав");
       const params = new URL(req.url || "", "http://x").searchParams;
       const fromRaw = params.get("from"), toRaw = params.get("to");
+      const allTime = params.get("period") === "all";
       const managerRaw=params.get("manager");
       if (managerRaw && (!/^\d+$/.test(managerRaw) || !Number.isSafeInteger(Number(managerRaw)) || Number(managerRaw)<1)) throw new HttpError(400,"Некорректный менеджер");
       const managerId=managerRaw?Number(managerRaw):undefined;
+      if (allTime) {
+        if (fromRaw || toRaw) throw new HttpError(400, "Для отчёта за всё время даты указывать не нужно");
+        return send(res, 200, store.auditReport(user,undefined,undefined,managerId,true));
+      }
       if (!fromRaw && !toRaw) return send(res, 200, store.auditReport(user,undefined,undefined,managerId));
       const parseDate = (value: string | null) => {
         if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new HttpError(400, "Укажите даты начала и конца периода");
@@ -1313,6 +1402,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/my-problem-tasks") {
       if(user.role!=="mgr") throw new HttpError(403,"Недостаточно прав");
       return send(res,200,{tasks:store.listMyProblemTasks(user)});
+    }
+    if (req.method === "GET" && url === "/api/task-notifications") {
+      if(user.role!=="rop"&&user.role!=="mgr") throw new HttpError(403,"Недостаточно прав");
+      return send(res,200,{notifications:store.takeProblemNotifications(user)});
     }
     const myProblemRoute=url.match(/^\/api\/my-problem-tasks\/(\d+)\/complete$/);
     if(req.method==="POST"&&myProblemRoute){const body=await json<{note?:string}>(req);store.completeMyProblemTask(user,Number(myProblemRoute[1]),String(body.note??""));return send(res,200,{ok:true});}
@@ -1407,6 +1500,12 @@ const server = http.createServer(async (req, res) => {
         mailed = await sendPartnerWelcomeEmail(req, application.email, partnerType || "Самозанятый (НПД)", referralUrl, true);
       }
       return send(res, 200, { ok: true, mailed, partnerUrl, referralUrl });
+    }
+    if(req.method==="POST" && url==="/api/admin/partners/payout-profile") {
+      if(!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");
+      const b=await json<{partnerId?:unknown;approved?:unknown;note?:unknown}>(req);
+      if(typeof b.approved!=="boolean" || !store.reviewPartnerPayoutProfile(Number(b.partnerId),b.approved,String(b.note||""))) throw new HttpError(400,"Проверьте статус и причину возврата");
+      return send(res,200,{ok:true});
     }
     if (req.method === "POST" && url === "/api/admin/partners/payout") {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
@@ -1548,6 +1647,10 @@ const server = http.createServer(async (req, res) => {
           webhook: w ? { url: w.url, enabled: !!w.enabled, secret: user.role === "owner" ? w.secret : null, last_status: w.last_status, last_at: w.last_at } : null });
       }
       try {
+        if (req.method === "GET" && url === "/api/integrations/bitrix24/application-url") {
+          const portal = new URL(req.url || "/", "http://localhost").searchParams.get("portal") || "";
+          return send(res, 200, { applicationUrl: await crmConnectors.bitrixApplicationUrl(user.company_id, portal) });
+        }
         if (req.method === "GET" && url === "/api/integrations/bitrix24/event") {
           return send(res, 200, crmConnectors.bitrixEventInfo(user.company_id, siteUrl(req)));
         }
@@ -1556,7 +1659,8 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/pair-code") {
           throttle("bitrix-pair-code:" + user.id, 5);
-          return send(res, 200, crmConnectors.createBitrixPairCode(user));
+          const b = await json<{ portal?: unknown }>(req, 65536);
+          return send(res, 200, { ...crmConnectors.createBitrixPairCode(user), applicationUrl: await crmConnectors.bitrixApplicationUrl(user.company_id, String(b.portal || "")) });
         }
         if (req.method === "POST" && url === "/api/integrations/bitrix24/oauth/start") {
           throttle("bitrix-oauth-start:" + user.id, 10);
@@ -1629,7 +1733,9 @@ const server = http.createServer(async (req, res) => {
         if (req.method === "POST" && url === "/api/integrations/bitrix24/sync") {
           throttle("bitrix-sync:" + user.id, 5);
           const b = await json<{ days?: unknown }>(req, 65536);
-          const job=launchBitrixSync(user.company_id,user,Number(b.days||7));
+          const requestedDays=Number(b.days);
+          const days=[0,1,3,7,30].includes(requestedDays)?requestedDays:7;
+          const job=launchBitrixSync(user.company_id,user,days);
           return send(res, 202, job);
         }
         if (req.method === "POST" && url === "/api/integrations/crm-managers") {
@@ -1740,10 +1846,11 @@ const server = http.createServer(async (req, res) => {
       return send(res, 202, { ok: true, status: "processing" });
     }
     if (req.method === "POST" && url === "/api/calls") {
+      if (user.role === "mgr") throw new HttpError(403, "Загружать звонки могут владелец или руководитель компании");
       assertUploadAllowed(user);
       let name = "call.mp3";
       try { name = decodeURIComponent(String(req.headers["x-filename"] || "call.mp3")).slice(0, 200) || "call.mp3"; } catch { /* битое имя файла — берём запасное */ }
-      let managerId: number | null = user.role === "mgr" ? user.id : null;
+      let managerId: number | null = null;
       const wanted = Number(req.headers["x-manager-id"] || 0);
       if (canManage && !wanted) throw new HttpError(400, "Выберите менеджера перед загрузкой звонка");
       if (canManage) {
@@ -1877,11 +1984,28 @@ const server = http.createServer(async (req, res) => {
     }
 
     /* Тренажёр */
+    if (req.method === "POST" && url === "/api/trainer/session/start") {
+      try { return send(res, 200, store.startTrainerSession(user)); }
+      catch (e) { throw new HttpError(409, userMsg(e, "Не удалось начать тренировку")); }
+    }
+    if (req.method === "POST" && url === "/api/trainer/session/heartbeat") {
+      const b=await json<{sessionId?:unknown}>(req);
+      if(typeof b.sessionId!=="string") throw new HttpError(400,"Нет идентификатора сессии");
+      try { return send(res, 200, store.heartbeatTrainerSession(user,b.sessionId)); }
+      catch(e){throw new HttpError(409,userMsg(e,"Сессия тренажёра недоступна"));}
+    }
+    if (req.method === "POST" && url === "/api/trainer/session/end") {
+      const b=await json<{sessionId?:unknown}>(req);
+      if(typeof b.sessionId!=="string") throw new HttpError(400,"Нет идентификатора сессии");
+      try { return send(res, 200, {usedSeconds:store.endTrainerSession(user,b.sessionId)}); }
+      catch(e){throw new HttpError(409,userMsg(e,"Не удалось завершить сессию тренажёра"));}
+    }
     if (req.method === "POST" && url === "/api/trainer/reply") {
       throttle("train:" + user.id, 400);
-      const tq = store.trainerQuota(user.company_id);
-      if (tq.left !== null && tq.left <= 0) throw new HttpError(403, "Пробные минуты закончились. Это общий лимит для загруженных звонков и тренажёра.");
-      const b = await json<{ history: unknown; interjected?: unknown; clientId?: unknown; objections?: unknown; state?: unknown; talkSec?: unknown }>(req);
+      const b = await json<{ history: unknown; interjected?: unknown; clientId?: unknown; objections?: unknown; state?: unknown; talkSec?: unknown; sessionId?:unknown }>(req);
+      if(typeof b.sessionId!=="string") throw new HttpError(403,"Начните новую сессию тренажёра.");
+      try { if(!store.heartbeatTrainerSession(user,b.sessionId).active) throw new HttpError(403,"Квота тренажёра исчерпана. Разговор завершён."); }
+      catch(e){if(e instanceof HttpError) throw e; throw new HttpError(403,userMsg(e,"Сессия тренажёра завершена"));}
       const h = cleanHistory(b.history);
       if (!llmName()) throw new HttpError(503, "Не задан ключ модели");
       const cid = typeof b.clientId === "string" ? b.clientId : "";
@@ -1895,22 +2019,28 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/api/trainer/grade") {
       throttle("train:" + user.id, 80);
       const tq = store.trainerQuota(user.company_id);
-      if (tq.left !== null && tq.left <= 0) throw new HttpError(403, "Пробные минуты закончились. Это общий лимит для загруженных звонков и тренажёра.");
-      const { history } = await json<{ history: unknown }>(req);
+      if (tq.left <= 0) throw new HttpError(403, tq.trial ? "Пробные минуты голосового тренажёра закончились." : "Квота голосового тренажёра за этот расчётный месяц закончилась.");
+      const { history, sessionId } = await json<{ history: unknown; sessionId?:unknown }>(req);
+      if(typeof sessionId!=="string") throw new HttpError(403,"Нет активной сессии тренажёра.");
+      let sessionSeconds:number;
+      try { sessionSeconds=store.endTrainerSession(user,sessionId); }
+      catch(e){throw new HttpError(403,userMsg(e,"Сессия тренажёра завершена"));}
       const h = cleanHistory(history);
       if (!llmName()) throw new HttpError(503, "Не задан ключ модели YandexGPT");
       const a = shapeAnalysis(await gradeTraining(h));
       let trainingId:number;
-      try { trainingId=store.saveTraining(user, { score: a.score, model: a.model, transcript: a.transcript, findings: a.findings }); }
+      try { trainingId=store.saveTraining(user, { score: a.score, model: a.model, transcript: a.transcript, findings: a.findings, durationSec:sessionSeconds, trainerSessionId:sessionId }); }
       catch (e) { throw new HttpError(400, userMsg(e, "Не удалось сохранить разбор тренировки")); }
-      return send(res, 200, { ...a, trainingId, trialQuota: store.quota(user.company_id) });
+      return send(res, 200, { ...a, trainingId, trialQuota: store.quota(user.company_id), trainerQuota: store.trainerQuota(user.company_id) });
     }
     if (req.method === "GET" && url === "/api/trainings") return send(res, 200, { trainings: store.listTrainings(user) });
 
     /* Голос */
     if (req.method === "POST" && url === "/api/voice/stt") {
-      const trainerQuota = store.trainerQuota(user.company_id);
-      if (trainerQuota.left !== null && trainerQuota.left <= 0) throw new HttpError(403, "Пробные минуты закончились. Это общий лимит для загруженных звонков и тренажёра.");
+      const sessionId=req.headers["x-trainer-session"];
+      if(typeof sessionId!=="string") throw new HttpError(403,"Нет активной сессии тренажёра.");
+      try { if(!store.heartbeatTrainerSession(user,sessionId).active) throw new HttpError(403,"Квота тренажёра исчерпана. Разговор завершён."); }
+      catch(e){if(e instanceof HttpError) throw e; throw new HttpError(403,userMsg(e,"Сессия тренажёра завершена"));}
       const key = process.env.YANDEX_STT_KEY || process.env.YANDEX_API_KEY;
       const folder = process.env.YANDEX_FOLDER_ID;
       if (!key || !folder) throw new HttpError(503, "Нет YANDEX_STT_KEY");
@@ -1924,13 +2054,14 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { text: d.result ?? "" });
     }
     if (req.method === "POST" && url === "/api/voice/tts") {
-      const trainerQuota = store.trainerQuota(user.company_id);
-      if (trainerQuota.left !== null && trainerQuota.left <= 0) throw new HttpError(403, "Пробные минуты закончились. Это общий лимит для загруженных звонков и тренажёра.");
       const key = process.env.YANDEX_TTS_KEY;
       const folder = process.env.YANDEX_FOLDER_ID;
       if (!key || !folder) throw new HttpError(503, "no-tts");
       throttle("voice:" + user.id, 400);
-      const tb = await json<{ text: unknown; voice?: unknown; role?: unknown; speed?: unknown }>(req, 100000);
+      const tb = await json<{ text: unknown; voice?: unknown; role?: unknown; speed?: unknown; sessionId?:unknown }>(req, 100000);
+      if(typeof tb.sessionId!=="string") throw new HttpError(403,"Нет активной сессии тренажёра.");
+      try { if(!store.heartbeatTrainerSession(user,tb.sessionId).active) throw new HttpError(403,"Квота тренажёра исчерпана. Разговор завершён."); }
+      catch(e){if(e instanceof HttpError) throw e; throw new HttpError(403,userMsg(e,"Сессия тренажёра завершена"));}
       const text = tb.text;
       if (typeof text !== "string" || !text.trim()) throw new HttpError(400, "Нет текста для озвучки");
       // Голос из настроек пользователя; для «Прослушать» в настройках браузер может прислать свой вариант.

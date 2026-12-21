@@ -10,7 +10,20 @@ beforeAll(async () => {
   s = await import("../src/store.js");
 });
 
+it("показывает экскурсию один раз на аккаунт в каждом кабинете", () => {
+  expect(s.claimOnboarding("client", 987654)).toBe(true);
+  expect(s.claimOnboarding("client", 987654)).toBe(false);
+  expect(s.claimOnboarding("partner", 987654)).toBe(true);
+  expect(s.claimOnboarding("partner", 987654)).toBe(false);
+  expect(s.claimOnboarding("client", 987655)).toBe(true);
+});
+
 describe("партнёрская заявка", () => {
+  it("принимает заявку без Telegram и проверяет указанный username", () => {
+    const data = { name:"Анна", email:"no-telegram@example.ru", telegram:"", company:"", partnerType:"Самозанятый (НПД)", note:"", agreementVersion:"6.4", consentVersion:"3.0", inn:"" };
+    expect(s.addPartnerApplication(data).code).toBeTruthy();
+    expect(() => s.addPartnerApplication({...data,email:"bad-telegram@example.ru",telegram:"invalid"})).toThrow(/Telegram/);
+  });
   it("повторное одобрение возвращает доступ по прежнему коду", () => {
     s.addPartnerApplication({ name: "Пётр Партнёр", email: "partner-audit@example.ru", telegram: "@partner_audit", company: "", partnerType: "Самозанятый", inn:"500100732259", note: "", agreementVersion: "4.0", consentVersion: "2.0" });
     const application = s.listPartnerApplications().find((x) => x.email === "partner-audit@example.ru")!;
@@ -187,28 +200,56 @@ describe("изоляция данных", () => {
   });
 });
 
-describe("общий минутный лимит пробного режима", () => {
-  it("доступны 100 минут, пока не было звонков и тренировок", async () => {
+describe("раздельные квоты анализа и тренажёра", () => {
+  it("пробная компания получает 100 минут анализа и отдельные 10 минут тренажёра", async () => {
     const u = await s.registerCompany("Trial 0", "Тест", "trial0@example.ru", "password123");
-    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 100, left: 100 });
+    expect(s.quota(u.company_id)).toMatchObject({ limit: 100, left: 100, trial: true });
+    expect(s.trainerQuota(u.company_id)).toMatchObject({ limit: 10, left: 10, trial: true });
   });
-  it("минуты завершённых тренировок списываются из общего баланса", async () => {
+  it("звонки не расходуют квоту тренажёра, а тренировки не расходуют квоту анализа", async () => {
     const u = await s.registerCompany("Trial 4", "Тест", "trial4@example.ru", "password123");
+    const id = s.createCall(u.company_id, u.id, null, "trial.mp3", 180);
+    s.finishCall(id, { duration: 180, score: 70, lossAt: null, rejected: 0, model: "test", mock: false, transcript: { duration: 180, lines: [] }, findings: [] });
     s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [], durationSec: 120 });
-    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 100, left: 98 });
+    expect(s.quota(u.company_id)).toMatchObject({ limit: 100, left: 97 });
+    expect(s.trainerQuota(u.company_id)).toMatchObject({ limit: 10, left: 8 });
   });
   it("списывает длительность разговора, а не время ожидания с открытой вкладкой", async () => {
     const u = await s.registerCompany("Trial duration", "Тест", "trial-duration@example.ru", "password123");
     s.saveTraining(u, { score: 70, model: "test", transcript: { duration: 119, lines: [] }, findings: [], durationSec: 1238 });
-    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 100, left: 98 });
+    expect(s.trainerQuota(u.company_id)).toMatchObject({ limit: 10, left: 8 });
     expect(s.db.prepare("SELECT duration FROM trainings WHERE company_id=?").get(u.company_id)).toEqual({ duration: 119 });
   });
-  it("тренировки и загруженные звонки расходуют один баланс", async () => {
+  it("не допускает перерасход тренажёра", async () => {
     const u = await s.registerCompany("Trial 5", "Тест", "trial5@example.ru", "password123");
-    s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [], durationSec: 120 });
-    const id = s.createCall(u.company_id, u.id, null, "trial.mp3", 180);
-    s.finishCall(id, { duration: 180, score: 70, lossAt: null, rejected: 0, model: "test", mock: false, transcript: { duration: 180, lines: [] }, findings: [] });
-    expect(s.trainerQuota(u.company_id)).toEqual({ limit: 100, left: 95 });
+    expect(() => s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [], durationSec: 601 })).toThrow("осталось 10 мин тренажёра");
+    s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [], durationSec: 600 });
+    expect(s.trainerQuota(u.company_id)).toMatchObject({ limit: 10, left: 0 });
+  });
+  it("резервирует лимит на одну серверную сессию и списывает её один раз по секундам", async () => {
+    const u=await s.registerCompany("Trainer session","Тест","trainer-session@example.ru","password123");
+    const mgr=await s.addUser(u.company_id,"Ира","trainer-session-mgr@example.ru","mgr","password123");
+    const at=Date.now(),session=s.startTrainerSession(u,at);
+    expect(session.leftSeconds).toBe(600);
+    expect(()=>s.startTrainerSession(mgr,at+1000)).toThrow("уже идёт тренировка");
+    expect(s.heartbeatTrainerSession(u,session.id,at+12_000)).toEqual({active:true,leftSeconds:588});
+    expect(s.endTrainerSession(u,session.id,at+17_000)).toBe(17);
+    expect(s.endTrainerSession(u,session.id,at+24_000)).toBe(17);
+    s.saveTraining(u,{score:70,model:"test",transcript:{lines:[]},findings:[],trainerSessionId:session.id});
+    expect(s.trainerQuota(u.company_id)).toMatchObject({limit:10,left:9,usedSeconds:17});
+    expect(()=>s.saveTraining(u,{score:70,model:"test",transcript:{lines:[]},findings:[],trainerSessionId:session.id})).toThrow("уже сохранён");
+  });
+  it("оплаченный тренажёрный лимит зависит от тарифа и обновляется по периодам", async () => {
+    const u = await s.registerCompany("Paid trainer", "Тест", "paid-trainer@example.ru", "password123");
+    const start = s.activatePlan(u.company_id, "growth", 2);
+    expect(s.trainerQuota(u.company_id)).toMatchObject({ limit: 250, left: 250, trial: false });
+    s.saveTraining(u, { score: 70, model: "test", transcript: [], findings: [], durationSec: 180 });
+    expect(s.trainerQuota(u.company_id)).toMatchObject({ limit: 250, left: 247 });
+    s.db.prepare("UPDATE subscription_periods SET starts=?,ends=? WHERE company_id=? AND starts=?").run(start - 2000, start - 1000, u.company_id, start);
+    s.db.prepare("UPDATE subscription_periods SET starts=?,ends=? WHERE company_id=? AND starts=?").run(start - 1000, start + 30000, u.company_id, start + 30 * 24 * 3600 * 1000);
+    s.db.prepare("UPDATE trainings SET created=? WHERE company_id=?").run(start - 1500, u.company_id);
+    s.db.prepare("UPDATE companies SET plan_until=? WHERE id=?").run(start + 30000, u.company_id);
+    expect(s.trainerQuota(u.company_id)).toMatchObject({ limit: 250, left: 250, trial: false });
   });
 });
 
@@ -273,6 +314,10 @@ describe("управленческий аудит", () => {
     expect(volume.volumeLimitSeconds).toBe(6000);
     expect(volume.duration).toBe(6000);
     expect(volume.calls).toBe(4);
+    const allTime=s.auditReport(o,undefined,undefined,undefined,true);
+    expect(allTime.allTime).toBe(true);
+    expect(allTime.calls).toBe(5);
+    expect(allTime.duration).toBe(12001);
     const m=await s.addUser(o.company_id,"Менеджер","audit-m@a.ru","mgr","password123");
     expect(()=>s.auditReport(m)).toThrow(/Нет доступа/);
   });
@@ -319,6 +364,7 @@ describe("трекер проблем", () => {
     s.db.prepare("UPDATE problem_rechecks SET scheduled=? WHERE id=?").run(Date.now()-1,recheck.id);
     expect(s.listProblems(owner)[0]!.status).toBe("improved");
     expect(()=>s.listMyProblemTasks(owner)).toThrow();
+    s.updateProblem(rop,id,{action:"assign",managerIds:[mgr.id],comment:"Проверить вопросы"});
     expect(s.listMyProblemTasks(mgr)).toHaveLength(1);
   });
   it("не сравнивает перезамер с недостаточной исходной выборкой", async () => {
@@ -362,6 +408,15 @@ describe("рейтинг менеджеров", () => {
     s.db.prepare("UPDATE calls SET created=? WHERE id=?").run(Date.now()-200*24*60*60*1000,id);
     expect(s.ranking(o,30).list[0]!.calls).toBe(0);
     expect(s.ranking(o,0).list[0]).toMatchObject({ calls: 1, avg: 82, delta: null, place: 1 });
+  });
+  it("не ставит место за 7 дней, если оценённый звонок был раньше периода", async () => {
+    const o = await s.registerCompany("Недельный рейтинг", "Владелец", "weekly-rank@rank.ru", "password123");
+    const manager = await s.addUser(o.company_id, "Олег", "oleg-weekly@rank.ru", "mgr", "password123");
+    const id = s.createCall(o.company_id, o.id, manager.id, "old-week.mp3");
+    s.finishCall(id, { duration: 60, score: 82, lossAt: null, rejected: 0, model: "t", mock: false, transcript: {}, findings: [] });
+    s.db.prepare("UPDATE calls SET created=? WHERE id=?").run(Date.now() - 8 * 24 * 60 * 60 * 1000, id);
+    expect(s.ranking(o, 7).list[0]).toMatchObject({ calls: 0, avg: null, place: 0 });
+    expect(s.ranking(o, 30).list[0]).toMatchObject({ calls: 1, avg: 82, place: 1 });
   });
 });
 

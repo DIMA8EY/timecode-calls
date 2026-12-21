@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 let base = "";
 let server: http.Server;
 let store: typeof import("../src/store.js");
+let partnerMaterialsDir = "";
 let n = 0;
 
 type Opts = { body?: unknown; raw?: Buffer; cookie?: string; headers?: Record<string, string>; csrf?: boolean };
@@ -46,13 +47,23 @@ beforeAll(async () => {
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "moment-http-"));
   process.env.NO_LISTEN = "1"; process.env.SKIP_DOTENV = "1";
   process.env.TRUST_PROXY = "1";
+  partnerMaterialsDir = fs.mkdtempSync(path.join(os.tmpdir(), "moment-partner-materials-"));
+  process.env.PARTNER_MATERIALS_DIR = partnerMaterialsDir;
+  fs.writeFileSync(path.join(partnerMaterialsDir, "report.html"), "<!doctype html><title>Демонстрационный разбор звонка</title>");
+  fs.writeFileSync(path.join(partnerMaterialsDir, "timecode-overview.mp4"), Buffer.alloc(64, 1));
+  fs.writeFileSync(path.join(partnerMaterialsDir, "customer-call.mp3"), Buffer.alloc(32, 2));
+  fs.writeFileSync(path.join(partnerMaterialsDir, "video-poster.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
   delete process.env.YANDEX_GPT_KEY;
   store = await import("../src/store.js");
   server = (await import("../src/server.js")).server;
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-afterAll(async () => { await new Promise((ok) => server.close(ok)); });
+afterAll(async () => {
+  await new Promise((ok) => server.close(ok));
+  fs.rmSync(partnerMaterialsDir, { recursive: true, force: true });
+  delete process.env.PARTNER_MATERIALS_DIR;
+});
 
 describe("вход и CSRF", () => {
   it("регистрация требует отметку и актуальную версию согласия", async () => {
@@ -85,7 +96,7 @@ describe("вход и CSRF", () => {
     expect((await call("GET", "/api/rubric")).status).toBe(401);
   });
   it("без сессии закрытые маршруты отвечают 401", async () => {
-    for (const u of ["/api/me", "/api/calls", "/api/users", "/api/stats", "/api/admin", "/api/partner?code=public-referral-code"]) expect((await call("GET", u)).status).toBe(401);
+    for (const u of ["/api/me", "/api/calls", "/api/users", "/api/stats", "/api/admin", "/api/partner?code=public-referral-code", "/api/partner/materials/report", "/api/partner/materials/audio", "/api/partner/materials/poster", "/api/partner/materials/video"]) expect((await call("GET", u)).status).toBe(401);
     expect((await call("POST", "/api/calls", { raw: Buffer.from("x") })).status).toBe(401);
   });
   it("вход выставляет HttpOnly-куку, неверный пароль даёт 401", async () => {
@@ -134,6 +145,19 @@ describe("добровольная Timecode Academy в партнёрском к
     const session = store.consumePartnerLoginToken(login.token)!;
     const cookie = `partner_sid=${session.token}`;
 
+    const report = await call("GET", "/api/partner/materials/report", { cookie });
+    expect(report.status).toBe(200);
+    expect(report.headers.get("cache-control")).toBe("private, no-store");
+    expect(report.text).toContain("Демонстрационный разбор звонка");
+    expect(report.text).not.toContain("Олег Петрович");
+    const video = await call("GET", "/api/partner/materials/video", { cookie, headers: { range: "bytes=0-31" } });
+    expect(video.status).toBe(206);
+    expect(video.headers.get("content-type")).toBe("video/mp4");
+    expect(video.headers.get("content-range")).toMatch(/^bytes 0-31\//);
+    const audio = await call("GET", "/api/partner/materials/audio", { cookie, headers: { range: "bytes=0-15" } });
+    expect(audio.status).toBe(206);
+    expect(audio.headers.get("content-type")).toBe("audio/mpeg");
+
     const page = await call("GET", "/partner/academy");
     expect(page.status).toBe(200);
     expect(page.text).toContain("Timecode Academy");
@@ -171,6 +195,10 @@ describe("роли", () => {
     const rop = await addStaff(owner, "rop", "audit-rop@h.ru");
     const mgr = await addStaff(owner, "mgr", "audit-mgr@h.ru");
     expect((await call("GET", "/api/audit", { cookie: owner.cookie })).status).toBe(200);
+    const allTime=await call("GET", "/api/audit?period=all", { cookie: owner.cookie });
+    expect(allTime.status).toBe(200);
+    expect(allTime.json.allTime).toBe(true);
+    expect((await call("GET", "/api/audit?period=all&from=2026-01-01", { cookie: owner.cookie })).status).toBe(400);
     expect((await call("GET", "/api/audit", { cookie: rop.cookie })).status).toBe(200);
     expect((await call("GET", "/api/audit", { cookie: mgr.cookie })).status).toBe(403);
   });
@@ -230,7 +258,7 @@ describe("загрузка звонка", () => {
     const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.from("audio") });
     expect(r.status).toBe(403);
   });
-  it("владелец и РОП обязаны назначить менеджера до загрузки; менеджер назначается сам", async () => {
+  it("владелец и РОП назначают менеджера при загрузке, менеджер загружать звонки не может", async () => {
     const owner = await signup("upload-manager-required@h.ru");
     const manager = await addStaff(owner, "mgr", "upload-manager-self@h.ru");
     const rop = await addStaff(owner, "rop", "upload-manager-rop@h.ru");
@@ -245,7 +273,8 @@ describe("загрузка звонка", () => {
     const assigned = await call("POST", "/api/calls", { cookie: owner.cookie, raw: Buffer.from("audio"), headers: { "x-manager-id": String(manager.id) } });
     expect(assigned.status).toBe(202);
     const selfUpload = await call("POST", "/api/calls", { cookie: manager.cookie, raw: Buffer.from("audio") });
-    expect(selfUpload.status).toBe(202);
+    expect(selfUpload.status).toBe(403);
+    expect(selfUpload.json.error).toContain("Загружать звонки могут владелец или руководитель");
   });
   it("пустое тело — 400, файл принимается потоком, ошибка разбора без внутренних деталей", async () => {
     const u = await signup("upl@h.ru");
@@ -300,7 +329,7 @@ describe("загрузка звонка", () => {
     const r = await call("POST", "/api/calls", { cookie: u.cookie, raw: Buffer.from("abc"), headers: { "x-filename": "%E0%A4%A", "x-manager-id": String(mgr.id) } });
     expect(r.status).toBe(202);
   });
-  it("чужой менеджер в x-manager-id отклоняется, у менеджера заголовок игнорируется", async () => {
+  it("чужой менеджер в x-manager-id отклоняется, загрузка менеджеру запрещена", async () => {
     const a = await signup("mgra2@h.ru");
     const b = await signup("mgrb2@h.ru");
     const foreign = await addStaff(b, "mgr", "foreign@h.ru");
@@ -309,7 +338,7 @@ describe("загрузка звонка", () => {
     const own = await addStaff(a, "mgr", "own-mgr@h.ru");
     store.confirmEmail(store.createEmailToken(own.id));
     const ok = await call("POST", "/api/calls", { cookie: own.cookie, raw: Buffer.from("abc"), headers: { "x-manager-id": String(a.id) } });
-    expect(ok.status).toBe(202);
+    expect(ok.status).toBe(403);
   });
 });
 
@@ -364,6 +393,17 @@ describe("статика", () => {
     expect(terms.text).toContain("Редакция 6.4");
     expect((await call("GET", "/net-takoy-stranicy")).status).toBe(404);
   });
+  it("публикует тарифы и рассчитанные периоды без авторизации", async () => {
+    const response = await call("GET", "/api/public/plans");
+    expect(response.status).toBe(200);
+    expect(response.json.plans.map((plan: { id: string; periods: { months: number; total: number; savings: number }[] }) => [
+      plan.id, plan.periods.map((period) => [period.months, period.total, period.savings]),
+    ])).toEqual([
+      ["start", [[1, 29990, 0], [6, 152949, 26991], [12, 251916, 107964]]],
+      ["growth", [[1, 59870, 0], [6, 305337, 53883], [12, 502908, 215532]]],
+      ["team", [[1, 99499, 0], [6, 507445, 89549], [12, 835792, 358196]]],
+    ]);
+  });
   it("сохраняет рекламные метки заявки, включая русские ключевые запросы", async () => {
     const response = await call("POST", "/api/leads", { body: {
       name: "Маркетинговый лид", contact: "lead-utm@example.ru", company: "Тест", teamSize: "5", note: "",
@@ -379,7 +419,7 @@ describe("статика", () => {
     for (const [url, title] of docs) {
       const page=await call("GET",url);
       expect(page.status).toBe(200);
-      expect(page.text).toContain('name="legal-version" content="2026-12-04"');
+      expect(page.text).toContain('name="legal-version" content="' + (url==="/data-processing-agreement"?"2026-12-04":"2026-12-21") + '"');
       expect(page.text.toLowerCase()).toContain(title.toLowerCase());
       expect(page.text).not.toContain("{{");
     }
@@ -439,6 +479,14 @@ describe("статика", () => {
       : realFetch(input,init)) as typeof fetch;
     const npdVerified=await call("POST","/api/partner/npd/verify",{cookie:verified.cookie,body:{inn:"500100732259"}});
     expect(npdVerified.status).toBe(200);
+    const profileBlocked=await call("POST","/api/partner/payout-request",{cookie:verified.cookie,body:{}});
+    expect(profileBlocked.status).toBe(400);
+    expect(profileBlocked.json.error).toContain("Заполните реквизиты");
+    const profile=await call("POST","/api/partner/payout-profile",{cookie:verified.cookie,body:{legalName:"Иванов Иван Иванович",inn:"500100732259",bankAccount:"12345678901234567890",bik:"123456789"}});
+    expect(profile.status).toBe(200);
+    const admin = await signup("dimasu2008@mail.ru");
+    const partnerId=Number((store.db.prepare("SELECT id FROM partners WHERE code=?").get(partner.code) as {id:number}).id);
+    expect((await call("POST","/api/admin/partners/payout-profile",{cookie:admin.cookie,body:{partnerId,approved:true}})).status).toBe(200);
     const first = await call("POST","/api/partner/payout-request",{cookie:verified.cookie,body:{}});
     const duplicate = await call("POST","/api/partner/payout-request",{cookie:verified.cookie,body:{}});
     expect(first.status).toBe(200);
@@ -446,7 +494,6 @@ describe("статика", () => {
     expect(duplicate.json).toMatchObject({created:false,request:{id:first.json.request.id}});
     expect((await call("GET","/api/partner",{cookie:verified.cookie})).json.stats).toMatchObject({requested:6000,available:0});
 
-    const admin = await signup("dimasu2008@mail.ru");
     expect((await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}})).status).toBe(400);
     expect((await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"approved",documentsRef:"test-doc-ref"}})).status).toBe(200);
     const paid = await call("POST","/api/admin/partners/payout-request",{cookie:admin.cookie,body:{id:first.json.request.id,status:"paid",payoutRef:"test-bank-ref"}});
@@ -489,6 +536,7 @@ describe("статика", () => {
     const owner=await signup("problem-owner@h.ru"),rop=await addStaff(owner,"rop","problem-rop@h.ru"),mgr=await addStaff(owner,"mgr","problem-mgr@h.ru"),otherOwner=await signup("problem-other@h.ru"),other=await addStaff(otherOwner,"mgr","problem-other-mgr@h.ru");
     const problem=Number(store.db.prepare("INSERT INTO problems(company_id,code,created,updated,assigned_rop_id) VALUES(?,?,?,?,?)").run(store.userBySession(owner.cookie.split("=")[1]!)!.company_id,"B1",Date.now(),Date.now(),rop.id).lastInsertRowid);
     store.db.prepare("INSERT INTO problem_managers(problem_id,manager_id,manager_name) VALUES(?,?,?)").run(problem,mgr.id,"Менеджер");
+    store.db.prepare("INSERT INTO problem_task_assignments(problem_id,manager_id,assigned_by,note,created,updated) VALUES(?,?,?,?,?,?)").run(problem,mgr.id,rop.id,"Отработать установление контакта",Date.now(),Date.now());
     expect((await call("GET","/api/problems",{cookie:owner.cookie})).status).toBe(200);
     expect((await call("GET","/api/problems",{cookie:rop.cookie})).status).toBe(200);
     expect((await call("GET","/api/problems",{cookie:mgr.cookie})).status).toBe(403);
@@ -496,6 +544,31 @@ describe("статика", () => {
     const foreignTasks=await call("GET","/api/my-problem-tasks",{cookie:other.cookie}); expect(foreignTasks.status).toBe(200); expect(foreignTasks.json.tasks).toHaveLength(0);
     expect((await call("POST",`/api/my-problem-tasks/${problem}/complete`,{cookie:mgr.cookie,body:{note:"Отработал вопрос"}})).status).toBe(200);
     expect((await call("POST",`/api/problems/${problem}`,{cookie:rop.cookie,body:{status:"closed"}})).status).toBe(400);
+  });
+  it("передаёт проблему руководителю и задачу менеджеру с одноразовыми уведомлениями", async () => {
+    const owner=await signup("problem-handoff-owner@h.ru"),rop=await addStaff(owner,"rop","problem-handoff-rop@h.ru"),mgr=await addStaff(owner,"mgr","problem-handoff-mgr@h.ru");
+    const companyId=store.userBySession(owner.cookie.split("=")[1]!)!.company_id,stamp=Date.now();
+    const problem=Number(store.db.prepare("INSERT INTO problems(company_id,code,created,updated) VALUES(?,?,?,?)").run(companyId,"A1",stamp,stamp).lastInsertRowid);
+    const ownerSend=await call("POST",`/api/problems/${problem}`,{cookie:owner.cookie,body:{status:"assigned",ropId:rop.id,comment:"Попросите отработать установление контакта",action:"transfer"}});
+    expect(ownerSend.status).toBe(200);
+    const ropNotice=await call("GET","/api/task-notifications",{cookie:rop.cookie});
+    expect(ropNotice.json.notifications).toHaveLength(1);
+    expect(ropNotice.json.notifications[0]).toMatchObject({kind:"rop_assignment",title:"Основатель передал проблему"});
+    expect((await call("GET","/api/task-notifications",{cookie:rop.cookie})).json.notifications).toHaveLength(0);
+    const assign=await call("POST",`/api/problems/${problem}`,{cookie:rop.cookie,body:{status:"in_progress",managerIds:[mgr.id],comment:"Представьтесь и спросите, удобно ли говорить",action:"assign",dueAt:stamp+86400000}});
+    expect(assign.status).toBe(200);
+    const tasks=await call("GET","/api/my-problem-tasks",{cookie:mgr.cookie});
+    expect(tasks.json.tasks).toHaveLength(1);
+    expect(tasks.json.tasks[0]).toMatchObject({id:problem,note:"Представьтесь и спросите, удобно ли говорить"});
+    const managerNotice=await call("GET","/api/task-notifications",{cookie:mgr.cookie});
+    expect(managerNotice.json.notifications).toHaveLength(1);
+    expect(managerNotice.json.notifications[0]).toMatchObject({kind:"manager_task",title:"Новое поручение от руководителя"});
+    expect((await call("GET","/api/task-notifications",{cookie:mgr.cookie})).json.notifications).toHaveLength(0);
+    expect((await call("POST",`/api/problems/${problem}`,{cookie:mgr.cookie,body:{action:"assign",managerIds:[mgr.id]}})).status).toBe(400);
+    expect((await call("POST",`/api/my-problem-tasks/${problem}/complete`,{cookie:mgr.cookie,body:{note:"Отработал в следующем звонке"}})).status).toBe(200);
+    const completionNotice=await call("GET","/api/task-notifications",{cookie:rop.cookie});
+    expect(completionNotice.json.notifications).toHaveLength(1);
+    expect(completionNotice.json.notifications[0]).toMatchObject({kind:"manager_completed",title:"Менеджер отметил задачу"});
   });
   it("исправляет менеджера звонка и имя РОПа только внутри компании", async () => {
     const owner = await signup("assign-http-owner@h.ru");
@@ -519,6 +592,7 @@ describe("статика", () => {
     const mgr2 = await addStaff(owner, "mgr", "crm-http-mgr2@h.ru");
     const actor = store.userBySession(owner.cookie.split("=")[1]!)!;
     const key = integ.createKey(actor, "CRM").key;
+    expect(await call("GET", "/api/integrations/bitrix24/application-url", { cookie: owner.cookie })).toMatchObject({ status: 200, json: { applicationUrl: null } });
     const id = store.createCall(actor.company_id, actor.id, null, "first.mp3", 0, {source:"amocrm",employeeId:"42",callId:"abc-1"});
     expect((await call("GET", "/api/integrations", {cookie:owner.cookie})).json.crm.unknown[0].employeeId).toBe("42");
     expect((await call("POST", "/api/integrations/crm-managers", {cookie:owner.cookie,body:{source:"amocrm",employeeId:"42",managerId:mgr.id}})).status).toBe(200);
@@ -691,12 +765,13 @@ describe("статика", () => {
       if (savedKey === undefined) delete process.env.INTEGRATION_ENCRYPTION_KEY; else process.env.INTEGRATION_ENCRYPTION_KEY = savedKey;
     }
   });
-  it("общий минутный лимит блокирует тренажёр после его исчерпания", async () => {
+  it("отдельный пробный лимит тренажёра блокирует доступ после его исчерпания", async () => {
     const u0=await signup("trainer-zero@h.ru"),user0=store.userBySession(u0.cookie.split("=")[1]!)!;
-    expect((await call("POST","/api/trainer/reply",{cookie:u0.cookie,body:{history:[]}})).status).toBe(503);
+    store.saveTraining(user0,{score:70,model:"test",transcript:[],findings:[],durationSec:600});
+    expect((await call("POST","/api/trainer/session/start",{cookie:u0.cookie,body:{}})).status).toBe(409);
     const u5=await signup("trainer-five@h.ru"),user5=store.userBySession(u5.cookie.split("=")[1]!)!;
-    store.saveTraining(user5,{score:70,model:"test",transcript:[],findings:[],durationSec:6000});
+    store.saveTraining(user5,{score:70,model:"test",transcript:[],findings:[],durationSec:600});
     const blocked=await call("POST","/api/trainer/reply",{cookie:u5.cookie,body:{history:[]}});
-    expect(blocked.status).toBe(403); expect(blocked.text).toContain("Пробные минуты");
+    expect(blocked.status).toBe(403); expect(blocked.text).toContain("сессию тренажёра");
   });
 });

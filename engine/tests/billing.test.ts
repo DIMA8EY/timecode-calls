@@ -201,7 +201,7 @@ describe("платёж ЮKassa", () => {
     await expect(billing.createCheckout(user, "start", "https://timecode.example/app/?paid=1")).rejects.toThrow("Примите действующие редакции");
     const result = await billing.createCheckout(user, "start", "https://timecode.example/app/?paid=1",{accepted:true,offer:"test-offer",tariff:"test-tariff",dpa:"test-dpa"});
     expect(result.url).toBe(url);
-    expect(store.db.prepare("SELECT offer_version,tariff_version,dpa_version,company_id,user_id,order_id,payment_id,price,minutes,managers FROM offer_acceptances WHERE payment_id=?").get(result.id)).toMatchObject({offer_version:"test-offer",tariff_version:"test-tariff",dpa_version:"test-dpa",company_id:owner.company_id,user_id:user.id,payment_id:result.id,price:29990,minutes:6000,managers:10});
+    expect(store.db.prepare("SELECT offer_version,tariff_version,dpa_version,company_id,user_id,order_id,payment_id,price,minutes,trainer_minutes,managers FROM offer_acceptances WHERE payment_id=?").get(result.id)).toMatchObject({offer_version:"test-offer",tariff_version:"test-tariff",dpa_version:"test-dpa",company_id:owner.company_id,user_id:user.id,payment_id:result.id,price:29990,minutes:6000,trainer_minutes:100,managers:10});
     expect(store.db.prepare("SELECT confirmation_url FROM payments WHERE id=?").get(result.id)).toEqual({ confirmation_url: url });
     expect(billing.pendingPayment(owner.company_id)).toMatchObject({ id: result.id, planName: "Старт", confirmationUrl: url });
   });

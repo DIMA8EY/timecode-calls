@@ -32,6 +32,9 @@ fs.mkdirSync(dir, { recursive: true });
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as { DatabaseSync: new (p: string) => DB };
 export const db = new DatabaseSync(path.join(dir, "moment.db"));
 db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+export function claimOnboarding(scope: "client" | "partner", accountId: number): boolean {
+  return db.prepare("INSERT OR IGNORE INTO onboarding_seen(scope,account_id,seen_at) VALUES(?,?,?)").run(scope,accountId,Date.now()).changes === 1;
+}
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS companies (
@@ -562,14 +565,14 @@ export function markSubscriptionNotice(n:{companyId:number;userId:number;kind:st
 export function logExport(companyId:number,userId:number,outcome:string,at=now()) {
   db.prepare("INSERT INTO export_events(company_id,user_id,created,outcome) VALUES(?,?,?,?)").run(companyId,userId,at,outcome);
 }
-/** Точное число оставшихся секунд общего лимита; в trial входят звонки и завершённые тренировки. */
+/** Точное число оставшихся секунд лимита анализа звонков. */
 function quotaSecondsLeft(companyId: number): number {
   const { plan, periodStart, periodEnd } = companyPlan(companyId);
+  if (!plan && db.prepare("SELECT 1 FROM subscription_periods WHERE company_id=? LIMIT 1").get(companyId)) return 0;
   const since = plan ? periodStart ?? 0 : 0;
   const end = plan ? periodEnd ?? now() : Number.MAX_SAFE_INTEGER;
   const callsSec = Number((db.prepare("SELECT COALESCE(SUM(duration), 0) as sec FROM calls WHERE company_id = ? AND status != 'error' AND created >= ? AND created < ?").get(companyId, since, end) as { sec: number }).sec);
-  const trainerSec = plan ? 0 : Number((db.prepare("SELECT COALESCE(SUM(duration), 0) as sec FROM trainings WHERE company_id = ?").get(companyId) as { sec: number }).sec);
-  return Math.max(0, (plan?.minutes ?? TRIAL.minutes) * 60 - callsSec - trainerSec);
+  return Math.max(0, (plan?.minutes ?? TRIAL.minutes) * 60 - callsSec);
 }
 /** Минуты тарифа: в пробном режиме это общий баланс загруженных звонков и тренажёра. */
 export function quota(companyId: number): { limit: number; used: number; left: number; trial: boolean } {
@@ -581,9 +584,69 @@ export function quota(companyId: number): { limit: number; used: number; left: n
 export function managerLimit(companyId: number): number { return companyPlan(companyId).plan?.managers ?? TRIAL.managers; }
 
 /** В пробном режиме тренажёр расходует тот же минутный баланс, что и загруженные звонки. */
-export function trainerQuota(companyId: number): { limit: number | null; left: number | null } {
-  if (companyPlan(companyId).plan) return { limit: null, left: null };
-  return { limit: TRIAL.minutes, left: quota(companyId).left };
+export function trainerQuota(companyId: number): { limit: number; used: number; usedSeconds: number; left: number; trial: boolean; active: boolean; periodEnd: number | null } {
+  const active = companyPlan(companyId);
+  db.prepare("UPDATE trainer_sessions SET status='expired',ended_at=last_at WHERE company_id=? AND status='active' AND last_at<?").run(companyId,now()-15000);
+  let limit = TRIAL.trainerMinutes, periodEnd: number | null = null, since = 0, until = Number.MAX_SAFE_INTEGER;
+  if (active.plan) {
+    const startsAt = (db.prepare("SELECT trainer_quota_starts_at FROM companies WHERE id=?").get(companyId) as {trainer_quota_starts_at:number|null}|undefined)?.trainer_quota_starts_at ?? 0;
+    if (active.periodStart === null || active.periodStart < startsAt) return { limit: active.plan.trainerMinutes, used: 0, usedSeconds: 0, left: 0, trial: false, active: false, periodEnd: startsAt || active.periodEnd };
+    limit = active.plan.trainerMinutes; since = active.periodStart; until = active.periodEnd ?? active.until ?? Number.MAX_SAFE_INTEGER; periodEnd = until;
+  } else {
+    if (db.prepare("SELECT 1 FROM subscription_periods WHERE company_id=? LIMIT 1").get(companyId)) return { limit: TRIAL.trainerMinutes, used: 0, usedSeconds: 0, left: 0, trial: true, active: false, periodEnd: null };
+    const created = (db.prepare("SELECT created FROM companies WHERE id=?").get(companyId) as {created:number}|undefined)?.created ?? 0;
+    const firstPaid = db.prepare("SELECT MIN(starts) first_start FROM subscription_periods WHERE company_id=?").get(companyId) as {first_start:number|null};
+    since = created; until = firstPaid.first_start ?? Number.MAX_SAFE_INTEGER;
+  }
+  const legacySec = Number((db.prepare("SELECT COALESCE(SUM(duration),0) sec FROM trainings WHERE company_id=? AND trainer_session_id IS NULL AND created>=? AND created<?").get(companyId, since, until) as {sec:number}).sec);
+  const sessionRows = db.prepare("SELECT used_seconds,last_at,reserved_seconds,status FROM trainer_sessions WHERE company_id=? AND started_at>=? AND started_at<?").all(companyId,since,until) as Array<{used_seconds:number;last_at:number;reserved_seconds:number;status:string}>;
+  const sessionSec = sessionRows.reduce((n,row)=>n+Math.min(row.reserved_seconds,row.used_seconds+(row.status==="active"?Math.max(0,Math.floor((now()-row.last_at)/1000)):0)),0);
+  const usedSec = legacySec + sessionSec;
+  const used = Math.ceil(usedSec / 60);
+  return { limit, used: Math.min(limit, used), usedSeconds: usedSec, left: Math.max(0, limit - used), trial: !active.plan, active: true, periodEnd };
+}
+
+/** Резервирует весь свободный остаток за единственной активной сессией компании. */
+export function startTrainerSession(user: User, at = now()): { id: string; leftSeconds: number; limit: number } {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const active = db.prepare("SELECT id,last_at FROM trainer_sessions WHERE company_id=? AND status='active'").get(user.company_id) as {id:string;last_at:number}|undefined;
+    if(active){
+      if(at-active.last_at<=15000) throw new UserError("В компании уже идёт тренировка. Завершите её или дождитесь закрытия неактивной сессии.");
+      db.prepare("UPDATE trainer_sessions SET status='expired',ended_at=last_at WHERE id=? AND status='active'").run(active.id);
+    }
+    const q=trainerQuota(user.company_id),leftSeconds=Math.max(0,q.limit*60-q.usedSeconds);
+    if(leftSeconds<=0) throw new UserError(!q.active&&q.periodEnd?"Квота тренажёра начнёт действовать в следующем расчётном месяце.":q.trial?"Пробные минуты голосового тренажёра закончились.":"Квота голосового тренажёра за этот расчётный месяц закончилась.");
+    const cp=companyPlan(user.company_id),periodStart=cp.plan?cp.periodStart??at:0,id=crypto.randomUUID();
+    db.prepare("INSERT INTO trainer_sessions(id,company_id,user_id,started_at,last_at,period_start,reserved_seconds,status) VALUES(?,?,?,?,?,?,?,'active')")
+      .run(id,user.company_id,user.id,at,at,periodStart,leftSeconds);
+    db.exec("COMMIT");return {id,leftSeconds,limit:q.limit};
+  }catch(e){db.exec("ROLLBACK");throw e;}
+}
+/** Учитывает время по серверным часам и останавливает сессию на границе резерва. */
+export function heartbeatTrainerSession(user:User,id:string,at=now()):{active:boolean;leftSeconds:number}{
+  db.exec("BEGIN IMMEDIATE");
+  try{
+    const row=db.prepare("SELECT last_at,reserved_seconds,used_seconds,status FROM trainer_sessions WHERE id=? AND company_id=? AND user_id=?").get(id,user.company_id,user.id) as {last_at:number;reserved_seconds:number;used_seconds:number;status:string}|undefined;
+    if(!row) throw new UserError("Сессия тренажёра не найдена. Начните новый разговор.");
+    if(row.status!=="active"){db.exec("COMMIT");return {active:false,leftSeconds:0};}
+    if(at-row.last_at>15000){db.prepare("UPDATE trainer_sessions SET status='expired',ended_at=last_at WHERE id=? AND status='active'").run(id);db.exec("COMMIT");return {active:false,leftSeconds:0};}
+    const effectiveAt=Math.max(row.last_at,at),used=Math.min(row.reserved_seconds,row.used_seconds+Math.max(0,Math.floor((effectiveAt-row.last_at)/1000))),active=used<row.reserved_seconds;
+    db.prepare("UPDATE trainer_sessions SET used_seconds=?,last_at=?,status=?,ended_at=? WHERE id=? AND status='active'").run(used,effectiveAt,active?"active":"exhausted",active?null:effectiveAt,id);
+    db.exec("COMMIT");return {active,leftSeconds:Math.max(0,row.reserved_seconds-used)};
+  }catch(e){db.exec("ROLLBACK");throw e;}
+}
+/** Завершает сессию один раз; повторный вызов возвращает уже списанное время. */
+export function endTrainerSession(user:User,id:string,at=now()):number{
+  db.exec("BEGIN IMMEDIATE");
+  try{
+    const row=db.prepare("SELECT last_at,reserved_seconds,used_seconds,status FROM trainer_sessions WHERE id=? AND company_id=? AND user_id=?").get(id,user.company_id,user.id) as {last_at:number;reserved_seconds:number;used_seconds:number;status:string}|undefined;
+    if(!row) throw new UserError("Сессия тренажёра не найдена.");
+    if(row.status!=="active"){db.exec("COMMIT");return row.used_seconds;}
+    const effectiveAt=Math.max(row.last_at,at),used=Math.min(row.reserved_seconds,row.used_seconds+Math.max(0,Math.floor((effectiveAt-row.last_at)/1000)));
+    db.prepare("UPDATE trainer_sessions SET used_seconds=?,last_at=?,status='ended',ended_at=? WHERE id=? AND status='active'").run(used,effectiveAt,effectiveAt,id);
+    db.exec("COMMIT");return used;
+  }catch(e){db.exec("ROLLBACK");throw e;}
 }
 
 /** Включает тариф на 30 дней от конца текущего (или от сейчас). */
@@ -598,7 +661,7 @@ export function activatePlan(companyId: number, planId: string, periods = 1, pay
   const until = base + PERIOD_MS * count;
   const insert = db.prepare("INSERT INTO subscription_periods(company_id,plan,starts,ends,payment_id) VALUES(?,?,?,?,?)");
   for(let i=0;i<count;i++) insert.run(companyId,plan.id,base+PERIOD_MS*i,base+PERIOD_MS*(i+1),i===0?paymentId:null);
-  db.prepare("UPDATE companies SET plan = ?, plan_until = ?, retention_export_until=NULL WHERE id = ?").run(plan.id, until, companyId);
+  db.prepare("UPDATE companies SET plan = ?, plan_until = ?, trainer_quota_starts_at=?, retention_export_until=NULL WHERE id = ?").run(plan.id, until, base, companyId);
   return until;
 }
 export function createCall(companyId: number, uploadedBy: number, managerId: number | null, filename: string, reservedSeconds = 0, crm?: { source: string; employeeId: string; callId: string }): number {
@@ -606,7 +669,9 @@ export function createCall(companyId: number, uploadedBy: number, managerId: num
   try {
     const q = quota(companyId);
     const required = Math.max(0, reservedSeconds);
-    if (quotaSecondsLeft(companyId) <= 0 || (required > 0 && quotaSecondsLeft(companyId) < required)) throw new UserError(q.trial ? `Общего пробного лимита минут недостаточно для этого файла. Минуты расходуются и на звонки, и на тренажёр.` : "Оставшихся минут тарифа недостаточно для этого файла. Перейдите на старший тариф в разделе «Тарифы».");
+    const available=quotaSecondsLeft(companyId);
+    if (available <= 0) throw new UserError(q.trial ? "Пробные минуты анализа звонков закончились." : "Лимит анализа звонков за этот период закончился.");
+    if (required > 0 && available < required) throw new UserError(q.trial ? "Пробных минут анализа звонков недостаточно для этого файла." : "Оставшихся минут анализа звонков недостаточно для этого файла. Перейдите на старший тариф в разделе «Тарифы».");
     const r = db.prepare(
       "INSERT INTO calls (company_id, manager_id, uploaded_by, filename, created, status, duration, crm_source, crm_manager_id, external_id, retention_legacy_hold) VALUES (?, ?, ?, ?, ?, 'processing', ?, ?, ?, ?, 0)"
     ).run(companyId, managerId, uploadedBy, filename, now(), reservedSeconds || null, crm?.source ?? null, crm?.employeeId || null, crm?.callId ?? null);
@@ -980,6 +1045,69 @@ export const MIGRATIONS: string[][] = [
     )`,
     "CREATE INDEX IF NOT EXISTS bitrix_pending_installs_expiry ON bitrix_pending_installs(expires)",
   ],
+  [ // 34: отдельные поручения менеджерам и одноразовые уведомления о передаче
+    `CREATE TABLE IF NOT EXISTS problem_task_assignments (
+      problem_id INTEGER NOT NULL REFERENCES problems(id) ON DELETE CASCADE,
+      manager_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      note TEXT NOT NULL DEFAULT '', due_at INTEGER,
+      created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      completed_at INTEGER, completion_note TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY(problem_id,manager_id)
+    )`,
+    `INSERT OR IGNORE INTO problem_task_assignments(problem_id,manager_id,assigned_by,note,due_at,created,updated)
+     SELECT pm.problem_id,pm.manager_id,p.assigned_rop_id,COALESCE((
+       SELECT a.note FROM problem_actions a JOIN users u ON u.id=a.actor_id
+       WHERE a.problem_id=p.id AND u.role='rop' AND a.kind IN ('work','assign') AND TRIM(a.note)<>''
+       ORDER BY a.created DESC,a.id DESC LIMIT 1
+     ),''),p.due_at,p.updated,p.updated
+     FROM problem_managers pm JOIN problems p ON p.id=pm.problem_id WHERE p.status!='closed'`,
+    "CREATE INDEX IF NOT EXISTS problem_task_assignments_manager ON problem_task_assignments(manager_id,updated)",
+    `CREATE TABLE IF NOT EXISTS problem_notifications (
+      id INTEGER PRIMARY KEY,
+      company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      problem_id INTEGER NOT NULL REFERENCES problems(id) ON DELETE CASCADE,
+      source_action_id INTEGER NOT NULL REFERENCES problem_actions(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL, title TEXT NOT NULL, message TEXT NOT NULL DEFAULT '',
+      created INTEGER NOT NULL, delivered_at INTEGER,
+      UNIQUE(recipient_id,source_action_id)
+    )`,
+    "CREATE INDEX IF NOT EXISTS problem_notifications_pending ON problem_notifications(recipient_id,delivered_at,id)",
+  ],
+  [ // 35: реквизиты партнёра и проверка перед выплатой
+    `CREATE TABLE IF NOT EXISTS partner_payout_profiles (
+      partner_id INTEGER PRIMARY KEY REFERENCES partners(id) ON DELETE CASCADE,
+      legal_name TEXT NOT NULL, registration_number TEXT NOT NULL DEFAULT '',
+      kpp TEXT NOT NULL DEFAULT '', representative TEXT NOT NULL DEFAULT '',
+      bank_account TEXT NOT NULL, bik TEXT NOT NULL,
+      review_status TEXT NOT NULL DEFAULT 'pending' CHECK(review_status IN ('pending','verified','needs_changes')),
+      review_note TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL, reviewed_at INTEGER
+    )`,
+  ],
+  [ // 36: отдельная дата начала квоты тренажёра для ранее оплаченных подписок
+    "ALTER TABLE companies ADD COLUMN trainer_quota_starts_at INTEGER",
+    `UPDATE companies SET trainer_quota_starts_at = COALESCE(
+      (SELECT p.ends FROM subscription_periods p WHERE p.company_id=companies.id AND p.starts<=${now()} AND p.ends>${now()} ORDER BY p.starts DESC LIMIT 1), plan_until
+    ) WHERE plan IS NOT NULL AND trainer_quota_starts_at IS NULL`,
+  ],
+  [ // 37: серверные голосовые сессии с резервированием квоты и идемпотентным списанием
+    "ALTER TABLE trainings ADD COLUMN trainer_session_id TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS trainings_trainer_session ON trainings(trainer_session_id) WHERE trainer_session_id IS NOT NULL",
+    `CREATE TABLE IF NOT EXISTS trainer_sessions (
+      id TEXT PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      started_at INTEGER NOT NULL, last_at INTEGER NOT NULL, period_start INTEGER NOT NULL,
+      reserved_seconds INTEGER NOT NULL, used_seconds INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','ended','exhausted','expired')),
+      ended_at INTEGER
+    )`,
+    "CREATE UNIQUE INDEX IF NOT EXISTS trainer_sessions_one_active_company ON trainer_sessions(company_id) WHERE status='active'",
+    "CREATE INDEX IF NOT EXISTS trainer_sessions_period ON trainer_sessions(company_id,period_start,status)",
+  ],
+  [ // 38: сохраняем согласованный лимит тренажёра в снимке принятого заказа
+    "ALTER TABLE offer_acceptances ADD COLUMN trainer_minutes INTEGER NOT NULL DEFAULT 0",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -1012,6 +1140,11 @@ for (const ddl of [
   "ALTER TABLE clients ADD COLUMN photo TEXT",
 ]) { try { db.exec(ddl); } catch { /* колонка уже есть */ } }
 migrate();
+const onboardingMigrationNeeded = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='onboarding_seen'").get();
+db.exec("CREATE TABLE IF NOT EXISTS onboarding_seen (scope TEXT NOT NULL, account_id INTEGER NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY(scope,account_id))");
+if (onboardingMigrationNeeded) {
+  db.exec("INSERT OR IGNORE INTO onboarding_seen SELECT 'client', id, created FROM users; INSERT OR IGNORE INTO onboarding_seen SELECT 'partner', id, created FROM partners;");
+}
 const purgePartnerSessions = () => { db.prepare("DELETE FROM partner_sessions WHERE expires < ?").run(Date.now()); db.prepare("DELETE FROM partner_login_tokens WHERE expires < ?").run(Date.now()); };
 purgePartnerSessions();
 setInterval(purgePartnerSessions, 3600 * 1000).unref();
@@ -1587,7 +1720,7 @@ export function managerBelongs(companyId: number, userId: number): boolean {
 }
 
 /* ---------- тренировки ---------- */
-export function saveTraining(user: User, d: { score: number; model: string; transcript: unknown; findings: unknown; durationSec?: number }) {
+export function saveTraining(user: User, d: { score: number; model: string; transcript: unknown; findings: unknown; durationSec?: number; trainerSessionId?: string }) {
   const transcript = d.transcript as { duration?: unknown } | null;
   // Предпочитаем длительность разговора из расшифровки: длительность открытой вкладки включает простой.
   const transcriptDuration = Number(transcript?.duration);
@@ -1595,10 +1728,19 @@ export function saveTraining(user: User, d: { score: number; model: string; tran
   db.exec("BEGIN IMMEDIATE");
   try {
     const created = now();
-    const billable = companyPlan(user.company_id).plan ? requested : Math.min(requested, quotaSecondsLeft(user.company_id));
-    if (billable <= 0) throw new UserError("Пробные минуты закончились. Минуты общие для загрузки звонков и тренажёра.");
-    const inserted = db.prepare("INSERT INTO trainings (company_id, user_id, created, score, model, transcript, findings, duration, transcript_created_at, findings_created_at, retention_legacy_hold) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)")
-      .run(user.company_id, user.id, created, d.score, d.model, JSON.stringify(d.transcript), JSON.stringify(d.findings), billable, created, created);
+    let billable=requested;
+    if(d.trainerSessionId){
+      const session=db.prepare("SELECT used_seconds,status FROM trainer_sessions WHERE id=? AND company_id=? AND user_id=?").get(d.trainerSessionId,user.company_id,user.id) as {used_seconds:number;status:string}|undefined;
+      if(!session||session.status==="active") throw new UserError("Сначала завершите сессию тренажёра.");
+      if(db.prepare("SELECT 1 FROM trainings WHERE trainer_session_id=?").get(d.trainerSessionId)) throw new UserError("Разбор этой сессии уже сохранён.");
+      billable=session.used_seconds;
+    }else{
+      const trainer=trainerQuota(user.company_id),remaining=Math.max(0,trainer.limit*60-trainer.usedSeconds);
+      if(remaining<=0) throw new UserError(trainer.trial?"Пробные минуты тренажёра закончились.":"Квота тренажёра за этот расчётный месяц закончилась.");
+      if(requested>remaining) throw new UserError(`Для завершения тренировки нужно ${Math.ceil(requested/60)} мин, осталось ${Math.floor(remaining/60)} мин тренажёра.`);
+    }
+    const inserted = db.prepare("INSERT INTO trainings (company_id, user_id, created, score, model, transcript, findings, duration, transcript_created_at, findings_created_at, retention_legacy_hold, trainer_session_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)")
+      .run(user.company_id, user.id, created, d.score, d.model, JSON.stringify(d.transcript), JSON.stringify(d.findings), billable, created, created, d.trainerSessionId ?? null);
     db.exec("COMMIT");
     return Number(inserted.lastInsertRowid);
   } catch (e) { db.exec("ROLLBACK"); throw e; }
@@ -1803,7 +1945,7 @@ export function stats(user: User) {
 }
 
 /** Управленческий аудит строится только на завершённых реальных разговорах с подтверждённым разбором. */
-export function auditReport(user: User, from?: number, to?: number, managerId?: number) {
+export function auditReport(user: User, from?: number, to?: number, managerId?: number, allTime = false) {
   if (user.role === "mgr") throw new UserError("Нет доступа");
   const explicitRange = from != null && to != null;
   const managers = db.prepare("SELECT id,name FROM users WHERE company_id=? AND role='mgr' ORDER BY name").all(user.company_id) as {id:number;name:string}[];
@@ -1819,7 +1961,7 @@ export function auditReport(user: User, from?: number, to?: number, managerId?: 
   let selectedSeconds = 0;
   for (const c of candidates.slice(0, 5000)) {
     const seconds = c.duration ?? 0;
-    if (!explicitRange && (seconds > AUDIT_VOLUME_LIMIT_SECONDS || selectedSeconds + seconds > AUDIT_VOLUME_LIMIT_SECONDS)) continue;
+    if (!explicitRange && !allTime && (seconds > AUDIT_VOLUME_LIMIT_SECONDS || selectedSeconds + seconds > AUDIT_VOLUME_LIMIT_SECONDS)) continue;
     rows.push(c);
     selectedSeconds += seconds;
   }
@@ -1862,7 +2004,7 @@ export function auditReport(user: User, from?: number, to?: number, managerId?: 
       trend.push({from:start,calls:points.length,score:points.length?Math.round(points.reduce((sum,c)=>sum+c.score,0)/points.length):null});
     }
   }
-  return {ready, minimumCalls:3, calls:rows.length, duration, truncated, volumeLimitSeconds:AUDIT_VOLUME_LIMIT_SECONDS,
+  return {ready, minimumCalls:3, calls:rows.length, duration, truncated, volumeLimitSeconds:AUDIT_VOLUME_LIMIT_SECONDS, allTime,
     managers, managerId:managerId??null, trend, trendUnit: explicitRange && to!-from!<=14*86400000 ? "day" : "week",
     periodFrom:explicitRange?from:selectedDates[0]??null, periodTo:explicitRange?to!-1:selectedDates[selectedDates.length-1]??null,
     averageScore:rows.length?Math.round(rows.reduce((s,c)=>s+c.score,0)/rows.length):null,
@@ -1928,8 +2070,12 @@ function processDueProblemRechecks(companyId:number){
 }
 export function listMyProblemTasks(user: User) {
   if(user.role!=="mgr") throw new UserError("Нет доступа");
-  return db.prepare(`SELECT p.id,p.code,p.status,p.due_at,p.comment,p.updated,pm.manager_name
-    FROM problems p JOIN problem_managers pm ON pm.problem_id=p.id WHERE p.company_id=? AND pm.manager_id=? AND p.status!='closed' ORDER BY p.due_at IS NULL,p.due_at`)
+  return db.prepare(`SELECT p.id,p.code,p.status,pta.due_at,p.updated,manager.name manager_name,pta.note,
+      pta.created assigned_at,pta.completed_at,pta.completion_note
+    FROM problem_task_assignments pta JOIN problems p ON p.id=pta.problem_id
+    JOIN users manager ON manager.id=pta.manager_id
+    WHERE p.company_id=? AND pta.manager_id=? AND p.status!='closed'
+    ORDER BY pta.completed_at IS NOT NULL,pta.due_at IS NULL,pta.due_at,pta.created DESC`)
     .all(user.company_id,user.id).map((raw:any)=>{const live=problemCandidatesForManager(user,raw.code);return {...raw,title:live?.title??raw.code,required:live?.required??"Повторить навык по указанному критерию",example:live?.examples?.[0]??null};});
 }
 function problemCandidatesForManager(user:User,code:string){
@@ -1940,12 +2086,33 @@ function problemCandidatesForManager(user:User,code:string){
 }
 export function completeMyProblemTask(user:User,id:number,note:string){
   if(user.role!=="mgr") throw new UserError("Нет доступа");
-  const row=db.prepare(`SELECT p.id,p.status FROM problems p JOIN problem_managers pm ON pm.problem_id=p.id WHERE p.id=? AND p.company_id=? AND pm.manager_id=?`).get(id,user.company_id,user.id) as {id:number;status:string}|undefined;
+  const row=db.prepare(`SELECT p.id,p.status,p.assigned_rop_id,p.code,ta.completed_at FROM problems p JOIN problem_task_assignments ta ON ta.problem_id=p.id WHERE p.id=? AND p.company_id=? AND ta.manager_id=?`).get(id,user.company_id,user.id) as {id:number;status:string;assigned_rop_id:number|null;code:string;completed_at:number|null}|undefined;
   if(!row) throw new UserError("Задача не найдена");
-  const name=user.name,stamp=now();
-  db.prepare("INSERT INTO problem_actions(problem_id,actor_id,actor_name,kind,status,note,created) VALUES(?,?,?,?,?,?,?)").run(id,user.id,name,"manager_completed",row.status,note.slice(0,500),stamp);
+  if(row.completed_at)return;
+  const name=user.name,stamp=now(),completionNote=note.slice(0,500);
+  db.prepare("UPDATE problem_task_assignments SET completed_at=?,completion_note=?,updated=? WHERE problem_id=? AND manager_id=?").run(stamp,completionNote,stamp,id,user.id);
+  const action=db.prepare("INSERT INTO problem_actions(problem_id,actor_id,actor_name,kind,status,note,created) VALUES(?,?,?,?,?,?,?)").run(id,user.id,name,"manager_completed",row.status,completionNote,stamp);
   db.prepare("UPDATE problems SET updated=? WHERE id=?").run(stamp,id);
+  if(row.assigned_rop_id){
+    const title=RUBRIC.find(x=>x.code===row.code)?.title??row.code;
+    db.prepare("INSERT OR IGNORE INTO problem_notifications(company_id,recipient_id,problem_id,source_action_id,kind,title,message,created) VALUES(?,?,?,?,?,?,?,?)")
+      .run(user.company_id,row.assigned_rop_id,id,Number(action.lastInsertRowid),"manager_completed","Менеджер отметил задачу",`${name} отметил прохождение критерия «${title}».${completionNote?" Комментарий: "+completionNote:""}`,stamp);
+  }
 }
+
+export function takeProblemNotifications(user:User){
+  if(user.role!=="rop"&&user.role!=="mgr") return [];
+  const rows=db.prepare(`SELECT n.id,n.kind,n.title,n.message,n.problem_id problemId,n.created
+    FROM problem_notifications n JOIN problems p ON p.id=n.problem_id
+    WHERE n.company_id=? AND n.recipient_id=? AND n.delivered_at IS NULL AND p.status!='closed'
+      AND ((n.kind='rop_assignment' AND p.assigned_rop_id=n.recipient_id)
+        OR (n.kind='manager_task' AND EXISTS(SELECT 1 FROM problem_task_assignments ta WHERE ta.problem_id=n.problem_id AND ta.manager_id=n.recipient_id))
+        OR (n.kind='manager_completed' AND p.assigned_rop_id=n.recipient_id))
+    ORDER BY n.id LIMIT 20`).all(user.company_id,user.id) as {id:number;kind:string;title:string;message:string;problemId:number;created:number}[];
+  for(const row of rows) db.prepare("UPDATE problem_notifications SET delivered_at=? WHERE id=? AND delivered_at IS NULL").run(now(),row.id);
+  return rows;
+}
+
 export function updateProblem(user: User, id: number, input: {status?:string;ropId?:number|null;dueAt?:number|null;comment?:string;managerIds?:number[];action?:string;recheckDays?:number}) {
   const row=db.prepare("SELECT * FROM problems WHERE id=? AND company_id=?").get(id,user.company_id) as {id:number;code:string;status:string;assigned_rop_id:number|null}|undefined;
   if (!row || user.role==="mgr") throw new UserError("Проблема не найдена");
@@ -1953,6 +2120,17 @@ export function updateProblem(user: User, id: number, input: {status?:string;rop
   if (input.ropId !== undefined) {
     if (user.role!=="owner") throw new UserError("Нет прав назначить руководителя");
     if (input.ropId!==null && !db.prepare("SELECT 1 FROM users WHERE id=? AND company_id=? AND role='rop'").get(input.ropId,user.company_id)) throw new UserError("РОП не найден");
+  }
+  const rawManagerIds=Array.isArray(input.managerIds)?input.managerIds.map(Number):[];
+  if(rawManagerIds.some(x=>!Number.isSafeInteger(x)||x<1)||rawManagerIds.length>100) throw new UserError("Проверьте выбранных менеджеров");
+  const requestedManagerIds=[...new Set(rawManagerIds)];
+  if(user.role==="owner"&&input.action==="transfer"&&!input.ropId) throw new UserError("Выберите руководителя, которому передать проблему");
+  if(input.action==="assign"){
+    if(user.role!=="rop") throw new UserError("Передавать задачу менеджеру может только руководитель");
+    if(!requestedManagerIds.length) throw new UserError("Выберите менеджера, которому передать задачу");
+    const marks=requestedManagerIds.map(()=>"?").join(",");
+    const valid=Number((db.prepare(`SELECT COUNT(*) n FROM users WHERE company_id=? AND role='mgr' AND id IN (${marks})`).get(user.company_id,...requestedManagerIds) as {n:number}).n);
+    if(valid!==requestedManagerIds.length) throw new UserError("Проверьте выбранных менеджеров");
   }
   if (input.status && !PROBLEM_STATES.includes(input.status)) throw new UserError("Неизвестный статус");
   if(input.status&&["improved","unchanged","worse","insufficient_data"].includes(input.status)) throw new UserError("Результат устанавливается только автоматическим перезамером");
@@ -1966,11 +2144,29 @@ export function updateProblem(user: User, id: number, input: {status?:string;rop
   if(input.managerIds){
     db.prepare("DELETE FROM problem_managers WHERE problem_id=?").run(id);
     const ins=db.prepare("INSERT INTO problem_managers(problem_id,manager_id,manager_name) SELECT ?,id,name FROM users WHERE id=? AND company_id=? AND role='mgr'");
-    for(const mid of [...new Set(input.managerIds)].slice(0,100)) ins.run(id,mid,user.company_id);
+    for(const mid of requestedManagerIds.slice(0,100)) ins.run(id,mid,user.company_id);
   }
   const who=db.prepare("SELECT name FROM users WHERE id=?").get(user.id) as {name:string}|undefined;
-  db.prepare("INSERT INTO problem_actions(problem_id,actor_id,actor_name,kind,status,note,created) VALUES(?,?,?,?,?,?,?)")
-    .run(id,user.id,who?.name??"Удалённый пользователь",input.action??(input.ropId!==undefined?"assigned":"status"),next,input.comment?.slice(0,1000)??"",stamp);
+  const actorName=who?.name??"Удалённый пользователь", actionKind=input.action??(input.ropId!==undefined?"assigned":"status"), note=input.comment?.trim().slice(0,1000)??"";
+  const action=db.prepare("INSERT INTO problem_actions(problem_id,actor_id,actor_name,kind,status,note,created) VALUES(?,?,?,?,?,?,?)")
+    .run(id,user.id,actorName,actionKind,next,note,stamp);
+  const actionId=Number(action.lastInsertRowid), criterionTitle=RUBRIC.find(x=>x.code===row.code)?.title??row.code;
+  if(user.role==="owner"&&actionKind==="transfer"&&input.ropId){
+    db.prepare("INSERT OR IGNORE INTO problem_notifications(company_id,recipient_id,problem_id,source_action_id,kind,title,message,created) VALUES(?,?,?,?,?,?,?,?)")
+      .run(user.company_id,input.ropId,id,actionId,"rop_assignment","Основатель передал проблему",`${actorName} передал проблему «${criterionTitle}».${note?" Поручение: "+note:""}`,stamp);
+  }
+  if(user.role==="rop"&&actionKind==="assign"){
+    db.prepare("DELETE FROM problem_task_assignments WHERE problem_id=? AND manager_id NOT IN ("+requestedManagerIds.join(",")+")").run(id);
+    const upsertTask=db.prepare(`INSERT INTO problem_task_assignments(problem_id,manager_id,assigned_by,note,due_at,created,updated,completed_at,completion_note)
+      VALUES(?,?,?,?,?,?,?,NULL,'') ON CONFLICT(problem_id,manager_id) DO UPDATE SET
+      assigned_by=excluded.assigned_by,note=excluded.note,due_at=excluded.due_at,updated=excluded.updated,completed_at=NULL,completion_note=''`);
+    const notify=db.prepare("INSERT OR IGNORE INTO problem_notifications(company_id,recipient_id,problem_id,source_action_id,kind,title,message,created) VALUES(?,?,?,?,?,?,?,?)");
+    for(const managerId of requestedManagerIds.slice(0,100)){
+      upsertTask.run(id,managerId,user.id,note,input.dueAt??null,stamp,stamp);
+      notify.run(user.company_id,managerId,id,actionId,"manager_task","Новое поручение от руководителя",`${actorName} поручил отработать критерий «${criterionTitle}».${note?" Что сделать: "+note:""}`,stamp);
+    }
+    db.prepare("DELETE FROM problem_notifications WHERE problem_id=? AND kind='manager_task' AND delivered_at IS NULL AND recipient_id NOT IN ("+requestedManagerIds.join(",")+")").run(id);
+  }
   if(input.recheckDays){
     const assigned=db.prepare("SELECT manager_id FROM problem_managers WHERE problem_id=?").all(id) as {manager_id:number}[];
     if(!assigned.length) throw new UserError("Сначала назначьте затронутых менеджеров для сравнимого перезамера");
@@ -2077,7 +2273,7 @@ export function addPartnerApplication(d: { name: string; email: string; telegram
   const name = d.name.trim().slice(0, 160), email = d.email.trim().toLowerCase().slice(0, 240), telegram = d.telegram.trim().slice(0, 120);
   if (name.length < 2) throw new UserError("Укажите имя");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new UserError("Укажите корректный email");
-  if (!/^@[A-Za-z][A-Za-z0-9_]{4,31}$/.test(telegram)) throw new UserError("Укажите Telegram в формате @username");
+  if (telegram && !/^@[A-Za-z][A-Za-z0-9_]{4,31}$/.test(telegram)) throw new UserError("Укажите Telegram в формате @username");
   const allowedTypes = ["Самозанятый", "Самозанятый (НПД)", "ИП (НПД)", "ИП", "ООО"];
   const partnerType = d.partnerType.trim();
   const company = d.company.trim().slice(0, 240);
@@ -2105,7 +2301,7 @@ export function addPartnerApplication(d: { name: string; email: string; telegram
   } catch(e) { db.exec("ROLLBACK"); throw e; }
 }
 export function listPartnerApplications() {
-  return db.prepare("SELECT a.id,a.created,a.name,a.email,a.telegram,a.company,a.partner_type,a.note,a.agreement_version,a.agreement_at,a.consent_version,a.consent_at,a.status,a.blocked_from_status,a.inn,a.invited_by_code,p.id AS partner_id,p.code,p.status AS partner_status,p.blocked_from_status AS partner_blocked_from_status,p.created AS activated_at FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id ORDER BY a.created DESC LIMIT 500").all();
+  return db.prepare("SELECT a.id,a.created,a.name,a.email,a.telegram,a.company,a.partner_type,a.note,a.agreement_version,a.agreement_at,a.consent_version,a.consent_at,a.status,a.blocked_from_status,a.inn,a.invited_by_code,p.id AS partner_id,p.code,p.status AS partner_status,p.blocked_from_status AS partner_blocked_from_status,p.created AS activated_at,b.legal_name,b.registration_number,b.kpp,b.representative,b.bank_account,b.bik,b.review_status,b.review_note FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id LEFT JOIN partner_payout_profiles b ON b.partner_id=p.id ORDER BY a.created DESC LIMIT 500").all();
 }
 export function partnerApplication(id: number) {
   return db.prepare("SELECT a.id,a.name,a.email,a.status,a.agreement_version,a.consent_version,p.code FROM partner_applications a LEFT JOIN partners p ON p.application_id=a.id WHERE a.id=?").get(id) as {id:number;name:string;email:string;status:string;agreement_version:string;consent_version:string|null;code:string|null}|undefined;
@@ -2134,6 +2330,36 @@ export function partnerRequiresNpd(partnerType:string): boolean {
 export function partnerRequiresBusinessInn(partnerType:string): boolean {
   return ["ИП", "ООО"].includes(partnerType);
 }
+export function partnerPayoutProfile(partnerId:number) {
+  return db.prepare("SELECT legal_name,registration_number,kpp,representative,bank_account,bik,review_status,review_note,updated,reviewed_at FROM partner_payout_profiles WHERE partner_id=?").get(partnerId) as {legal_name:string;registration_number:string;kpp:string;representative:string;bank_account:string;bik:string;review_status:string;review_note:string;updated:number;reviewed_at:number|null}|undefined;
+}
+export function savePartnerPayoutProfile(partnerId:number, input:Record<string,unknown>) {
+  const partner=db.prepare("SELECT a.partner_type FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {partner_type:string}|undefined;
+  if(!partner) throw new UserError("Кабинет партнёра не найден");
+  const type=partner.partner_type, company=type==="ООО", ip=type==="ИП"||type==="ИП (НПД)";
+  const field=(key:string,max:number)=>String(input[key]??"").trim().slice(0,max);
+  const inn=field("inn",12), name=field("legalName",240), reg=field("registrationNumber",15), kpp=field("kpp",9), representative=field("representative",160), account=field("bankAccount",20), bik=field("bik",9);
+  if(!new RegExp("^[0-9]{"+(company?10:12)+"}$").test(inn)) throw new UserError("Проверьте ИНН");
+  if(name.length<3) throw new UserError(company?"Укажите полное название ООО":"Укажите полное ФИО");
+  if((company||ip)&&!new RegExp("^[0-9]{"+(company?13:15)+"}$").test(reg)) throw new UserError(company?"ОГРН должен содержать 13 цифр":"ОГРНИП должен содержать 15 цифр");
+  if(company&&(!/^[0-9]{9}$/.test(kpp)||representative.length<3)) throw new UserError("Укажите КПП и ФИО представителя ООО");
+  if(!/^[0-9]{20}$/.test(account)||!/^[0-9]{9}$/.test(bik)) throw new UserError("Проверьте номер счёта (20 цифр) и БИК (9 цифр)");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const oldInn=partnerInn(partnerId);
+    if(oldInn!==inn && partnerRequiresNpd(type)) db.prepare("UPDATE partner_npd_checks SET status=0 WHERE partner_id=?").run(partnerId);
+    db.prepare("UPDATE partner_applications SET inn=?,company=CASE WHEN ?=1 THEN ? ELSE company END WHERE id=(SELECT application_id FROM partners WHERE id=?)").run(inn,company?1:0,name,partnerId);
+    db.prepare(`INSERT INTO partner_payout_profiles(partner_id,legal_name,registration_number,kpp,representative,bank_account,bik,updated)
+      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(partner_id) DO UPDATE SET legal_name=excluded.legal_name,registration_number=excluded.registration_number,kpp=excluded.kpp,representative=excluded.representative,bank_account=excluded.bank_account,bik=excluded.bik,updated=excluded.updated,review_status='pending',review_note='',reviewed_at=NULL`)
+      .run(partnerId,name,company||ip?reg:"",company?kpp:"",company?representative:"",account,bik,now());
+    db.exec("COMMIT");
+  } catch(e) { db.exec("ROLLBACK"); throw e; }
+}
+export function reviewPartnerPayoutProfile(partnerId:number, approved:boolean, note:string):boolean {
+  if(!approved&&!note.trim()) return false;
+  return Number(db.prepare("UPDATE partner_payout_profiles SET review_status=?,review_note=?,reviewed_at=? WHERE partner_id=? AND review_status='pending'")
+    .run(approved?"verified":"needs_changes",note.trim().slice(0,500),now(),partnerId).changes)>0;
+}
 export function recordNpdCheck(partnerId:number, date:string, active:boolean): void {
   db.prepare("INSERT INTO partner_npd_checks(partner_id,checked_at,request_date,status,source) VALUES(?,?,?,?,?)").run(partnerId,now(),date,active?1:0,"FNS API");
 }
@@ -2141,6 +2367,7 @@ export function savePartnerNpdInn(partnerId:number,inn:string):void {
   if(!/^\d{12}$/.test(inn)) throw new UserError("Введите ИНН из 12 цифр");
   const partnerType=(db.prepare("SELECT a.partner_type FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {partner_type:string}|undefined)?.partner_type;
   if(!partnerType || !partnerRequiresNpd(partnerType)) throw new UserError("Для выбранной формы участия проверка НПД не нужна");
+  if(partnerType==="ИП (НПД)" || partnerPayoutProfile(partnerId)) throw new UserError("Обновите ИНН через форму реквизитов");
   const updated=db.prepare("UPDATE partner_applications SET inn=? WHERE id=(SELECT application_id FROM partners WHERE id=? AND status='active')").run(inn,partnerId);
   if(!Number(updated.changes)) throw new UserError("Кабинет партнёра не найден");
   db.prepare("UPDATE partner_npd_checks SET status=0 WHERE partner_id=?").run(partnerId);
@@ -2148,6 +2375,7 @@ export function savePartnerNpdInn(partnerId:number,inn:string):void {
 export function savePartnerBusinessInn(partnerId:number,inn:string):void {
   const partner=db.prepare("SELECT a.partner_type,a.company FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {partner_type:string;company:string|null}|undefined;
   if(!partner || !partnerRequiresBusinessInn(partner.partner_type)) throw new UserError("Для этой формы участия ввод ИНН организации недоступен");
+  if(partnerPayoutProfile(partnerId)) throw new UserError("Обновите ИНН через форму реквизитов");
   const digits=partner.partner_type === "ООО" ? 10 : 12;
   if(!new RegExp(`^\\d{${digits}}$`).test(inn)) throw new UserError(`Введите ИНН ${partner.partner_type === "ООО" ? "ООО из 10" : "ИП из 12"} цифр`);
   if(partner.partner_type === "ООО" && !partner.company?.trim()) throw new UserError("В профиле не указано название ООО. Напишите в поддержку кабинета.");
@@ -2470,7 +2698,7 @@ export function partnerDashboardFor(partnerId: number) {
   const tierRate=sales>=tierThresholds.gold?30:sales>=tierThresholds.silver?25:20;
   const pendingRequest=payoutRequests.find((r:any)=>r.status==='pending')||null;
   const all=[...rows,...subRows,...adjustments];
-  return { partner:p, npd:partnerNpdStatus(p.id), stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?tierThresholds.silver:tierRate===25?tierThresholds.gold:null, accrued:all.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:all.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:all.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:all.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, subCommissions:subRows, adjustments, payoutRequests, pendingPayoutRequest:pendingRequest };
+  return { partner:p, payoutProfile:partnerPayoutProfile(p.id)??null, npd:partnerNpdStatus(p.id), stats:{ clients:Number((db.prepare("SELECT COUNT(*) AS n FROM company_referrals WHERE partner_id=?").get(p.id) as {n:number}).n), paidClients:Number((db.prepare("SELECT COUNT(DISTINCT company_id) AS n FROM partner_commissions WHERE partner_id=?").get(p.id) as {n:number}).n), sales, tierRate, nextTierAt:tierRate===20?tierThresholds.silver:tierRate===25?tierThresholds.gold:null, accrued:all.filter(x=>x.status!=='reversed').reduce((s,x)=>s+x.amount,0), paid:all.filter(x=>x.status==='paid').reduce((s,x)=>s+x.amount,0), available:all.filter(x=>x.status==='available').reduce((s,x)=>s+x.amount,0), requested:all.filter(x=>x.status==='requested').reduce((s,x)=>s+x.amount,0)}, commissions:rows, subCommissions:subRows, adjustments, payoutRequests, pendingPayoutRequest:pendingRequest };
 }
 export function acceptPartnerAgreementFor(partnerId:number,version:string):boolean {
   if(version!==PARTNER_AGREEMENT_VERSION) return false;
@@ -2496,6 +2724,7 @@ export function createPartnerPayoutRequestFor(partnerId:number) {
   const partner=db.prepare("SELECT p.id,p.code,p.status,a.name,a.email,a.telegram,a.partner_type,a.agreement_version FROM partners p JOIN partner_applications a ON a.id=p.application_id WHERE p.id=? AND p.status='active'").get(partnerId) as {id:number;code:string;status:string;name:string;email:string;telegram:string;partner_type:string;agreement_version:string}|undefined;
   if(!partner) throw new UserError("Партнёр не найден");
   if(partner.agreement_version==="6.4" && partnerRequiresNpd(partner.partner_type) && !partnerNpdStatus(partner.id).verified) throw new UserError("Подтвердите действующий статус НПД в кабинете перед запросом выплаты");
+  if((partner.partner_type==="ИП"||partner.partner_type==="ООО"||partner.partner_type==="ИП (НПД)"||(partner.agreement_version==="6.4" && partnerRequiresNpd(partner.partner_type))) && partnerPayoutProfile(partner.id)?.review_status!=="verified") throw new UserError("Заполните реквизиты и дождитесь их проверки");
   if(partnerRequiresBusinessInn(partner.partner_type) && !partnerInn(partner.id)) throw new UserError("Добавьте ИНН для выбранной формы участия в кабинете перед запросом выплаты");
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -2556,6 +2785,9 @@ export function listPartnerPayoutRequests() {
 }
 export function approvePartnerPayoutRequest(id:number,documentsRef:string):boolean {
   if(!documentsRef.trim()) return false;
+  const partnerId=partnerIdForPayout(id), type=partnerTypeForPayout(id);
+  const version=Number(id) ? (db.prepare("SELECT a.agreement_version FROM partner_payout_requests r JOIN partners p ON p.id=r.partner_id JOIN partner_applications a ON a.id=p.application_id WHERE r.id=?").get(id) as {agreement_version:string}|undefined)?.agreement_version : undefined;
+  if(partnerId && type && (type==="ИП"||type==="ИП (НПД)"||type==="ООО"||(version==="6.4" && partnerRequiresNpd(type))) && partnerPayoutProfile(partnerId)?.review_status!=="verified") return false;
   return Number(db.prepare("UPDATE partner_payout_requests SET approved_at=?,documents_ref=? WHERE id=? AND status='pending' AND approved_at IS NULL").run(now(),documentsRef.trim().slice(0,200),id).changes)>0;
 }
 export function setPartnerPayoutRequestStatus(id:number,status:'paid'|'rejected',payoutRef:string,note='') {
