@@ -385,7 +385,6 @@
       !p.trial && p.until ? h("span", { class: "quota-date" }, ["до " + new Date(p.until).toLocaleDateString("ru-RU", { day: "numeric", month: "long" })]) : null,
       h("div", { class: "quota-track", role: "meter", "aria-label": p.trial ? "Остаток пробных минут" : "Остаток минут тарифа", "aria-valuemin": "0", "aria-valuemax": String(p.limit), "aria-valuenow": String(p.left), "aria-valuetext": p.left + " из " + p.limit + " минут" }, [h("i", { style: "width:" + leftPct + "%" })]),
       h("span", { class: "quota-caption" }, ["Осталось " + p.left + " из " + p.limit + " минут"]),
-      h("span", { class: "quota-caption" }, ["Отдельная квота анализа звонков"]),
       h("div", { class: "quota-track", role: "meter", "aria-label": "Остаток минут голосового тренажёра", "aria-valuemin": "0", "aria-valuemax": String(p.trainerLimit || 0), "aria-valuenow": String(p.trainerLeft || 0), "aria-valuetext": (p.trainerLeft || 0) + " из " + (p.trainerLimit || 0) + " минут" }, [h("i", { style: "width:" + (p.trainerLimit > 0 ? Math.max(0, Math.min(100, p.trainerLeft / p.trainerLimit * 100)) : 0) + "%" })]),
       h("span", { class: "quota-caption" }, ["Тренажёр: осталось " + (p.trainerLeft || 0) + " из " + (p.trainerLimit || 0) + " минут"]),
       !p.trial && p.trainerPeriodEnd ? h("span", { class: "quota-date" }, ["Квоты обновятся " + new Date(p.trainerPeriodEnd).toLocaleDateString("ru-RU", { day: "numeric", month: "long" })]) : null,
