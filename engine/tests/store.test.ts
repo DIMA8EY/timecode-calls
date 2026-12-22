@@ -389,6 +389,15 @@ describe("трекер проблем", () => {
     s.routeProblemTask(owner,id,[direct.id],"Передать через руководителя");
     expect(s.listMyProblemTasks(direct)).toHaveLength(0);
     expect(()=>s.routeProblemTask(outsider,id,[direct.id],"Чужая задача")).toThrow();
+    const due=Date.now()+86400000;
+    const client="lebedeva";
+    s.routeProblemTask(owner,id,[mgr.id],"Отработать с клиентом",due,undefined,false,client);
+    expect(s.pendingProblemInbox(rop).some(t=>t.id===id && t.trainer_client_id===client)).toBe(true);
+    s.routeProblemTask(rop,id,[mgr.id],"Отработать с клиентом");
+    const task=s.pendingProblemInbox(mgr).find(t=>t.id===id);
+    expect(task?.trainer_client_id).toBe(client);
+    expect(task?.due_at).toBe(due);
+    expect(s.pendingProblemInbox(rop).some(t=>t.id===id && t.manager_id===mgr.id)).toBe(false);
   });
   it("фиксирует проблему, ограничивает РОПа назначением и автоматически сравнивает новые звонки", async () => {
     const owner=await s.registerCompany("Проблемы","Оля","problems@a.ru","password123");

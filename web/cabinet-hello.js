@@ -20,7 +20,7 @@
   }
 
   function play() {
-    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (document.hidden || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
     if (document.querySelector(".tc-hello-intro")) return;
 
     var intro = document.createElement("div");
@@ -30,13 +30,28 @@
     intro.innerHTML = '<div class="tc-hello-copy"><svg class="tc-hello-word" viewBox="0 -200 620 230" focusable="false"><path d="' + buildHelloPath() + '" pathLength="1" /></svg><span class="tc-hello-caption">Добро пожаловать в Таймкод</span></div><div class="tc-hello-progress" aria-hidden="true"></div>';
     document.body.appendChild(intro);
 
+    // Keep the word visible by default. Animate only once the stylesheet is ready.
+    if (window.getComputedStyle(intro).position !== "fixed") { intro.remove(); return; }
     var compact = window.matchMedia && window.matchMedia("(max-width: 600px)").matches;
-    window.setTimeout(function () {
-      intro.classList.add("tc-hello-intro--lift");
-    }, compact ? 1650 : 2640);
-    window.setTimeout(function () {
+    var timers = [];
+    function finish() {
+      timers.forEach(function (timer) { window.clearTimeout(timer); });
+      document.removeEventListener("visibilitychange", onVisibility);
       intro.remove();
-    }, compact ? 2220 : 3420);
+    }
+    function onVisibility() { if (document.hidden) finish(); }
+    document.addEventListener("visibilitychange", onVisibility);
+    // Two frames allow the initial state to paint before starting the stroke.
+    window.requestAnimationFrame(function () {
+      window.requestAnimationFrame(function () {
+        if (!intro.isConnected || document.hidden) { finish(); return; }
+        intro.classList.add("tc-hello-intro--playing");
+        timers.push(window.setTimeout(function () { intro.classList.add("tc-hello-intro--lift"); }, compact ? 1650 : 2640));
+        timers.push(window.setTimeout(finish, compact ? 2350 : 3600));
+      });
+    });
+    // Also remove the overlay if animation frames never arrive.
+    timers.push(window.setTimeout(finish, 4500));
   }
 
   window.TimecodeHello = { play: play };

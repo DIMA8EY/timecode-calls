@@ -41,9 +41,12 @@
   stroke-width: 12;
   stroke-linecap: round;
   stroke-linejoin: round;
+  stroke-dasharray: none;
+  stroke-dashoffset: 0;
+}
+.tc-hello-intro--playing .tc-hello-word path {
   stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: tc-hello-draw 2.2s cubic-bezier(.34,.02,.2,1) .12s forwards;
+  animation: tc-hello-draw 2.2s cubic-bezier(.34,.02,.2,1) .12s both;
 }
 .tc-hello-caption {
   color: var(--hello-muted);
@@ -79,7 +82,7 @@
 .tc-hello-intro--lift { animation: tc-hello-lift .78s cubic-bezier(.72,0,.2,1) both; }
 @keyframes tc-hello-arrive { from { opacity: 0 } to { opacity: 1 } }
 @keyframes tc-hello-copy-in { from { opacity: 0; transform: translateY(5vh) scale(.985) } to { opacity: 1; transform: translateY(2vh) scale(1) } }
-@keyframes tc-hello-draw { to { stroke-dashoffset: 0 } }
+@keyframes tc-hello-draw { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
 @keyframes tc-hello-caption-in { to { opacity: 1; transform: translateY(0) } }
 @keyframes tc-hello-progress-fill { to { transform: scaleX(1) } }
 @keyframes tc-hello-lift { to { transform: translateY(-102%); visibility: hidden } }
@@ -93,7 +96,8 @@
     animation-duration: .55s;
   }
   .tc-hello-word { width: min(78vw, 430px); max-height: 24svh; }
-  .tc-hello-word path { stroke-width: 10; animation-duration: 1.3s; }
+  .tc-hello-word path { stroke-width: 10; }
+  .tc-hello-intro--playing .tc-hello-word path { animation-duration: 1.3s; }
   .tc-hello-caption {
     max-width: 32ch;
     font-size: clamp(10px, 2.8vw, 12px);

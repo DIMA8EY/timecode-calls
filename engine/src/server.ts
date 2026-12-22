@@ -1451,6 +1451,9 @@ const server = http.createServer(async (req, res) => {
       if(user.role!=="mgr") throw new HttpError(403,"Недостаточно прав");
       return send(res,200,{tasks:store.listMyProblemTasks(user)});
     }
+    if (req.method === "GET" && url === "/api/task-inbox") {
+      return send(res,200,{tasks:store.pendingProblemInbox(user)});
+    }
     if (req.method === "GET" && url === "/api/task-notifications") {
       if(user.role!=="owner"&&user.role!=="rop"&&user.role!=="mgr") throw new HttpError(403,"Недостаточно прав");
       return send(res,200,{notifications:store.takeProblemNotifications(user)});

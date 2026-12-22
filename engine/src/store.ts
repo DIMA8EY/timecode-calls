@@ -2224,7 +2224,7 @@ export function routeProblemTask(actor:User,id:number,managerIds:number[],note:s
       .run(id,actor.id,actor.name,"assign","in_progress",message,stamp);
     const actionId=Number(action.lastInsertRowid);
     for(const person of people) {
-      const inherited=actor.role==="rop"?db.prepare("SELECT trainer_client_id FROM problem_routes WHERE problem_id=? AND manager_id=?").get(id,person.id) as {trainer_client_id:string|null}|undefined:undefined;
+      const inherited=actor.role==="rop"?db.prepare("SELECT trainer_client_id,due_at FROM problem_routes WHERE problem_id=? AND manager_id=?").get(id,person.id) as {trainer_client_id:string|null;due_at:number|null}|undefined:undefined;
       if(actor.role==="owner") {
         if(person.recipient!==person.id) db.prepare("DELETE FROM problem_task_assignments WHERE problem_id=? AND manager_id=? AND assigned_by=?")
           .run(id,person.id,actor.id);
@@ -2237,7 +2237,7 @@ export function routeProblemTask(actor:User,id:number,managerIds:number[],note:s
       const direct=person.recipient===person.id;
       if(direct) db.prepare(`INSERT INTO problem_task_assignments(problem_id,manager_id,assigned_by,note,due_at,created,updated)
         VALUES(?,?,?,?,?,?,?) ON CONFLICT(problem_id,manager_id) DO UPDATE SET assigned_by=excluded.assigned_by,note=excluded.note,
-        due_at=excluded.due_at,updated=excluded.updated,completed_at=NULL,completion_note=''`).run(id,person.id,actor.id,message,dueAt??null,stamp,stamp);
+        due_at=excluded.due_at,updated=excluded.updated,completed_at=NULL,completion_note=''`).run(id,person.id,actor.id,message,dueAt??inherited?.due_at??null,stamp,stamp);
       if(direct) db.prepare("UPDATE problem_task_assignments SET trainer_client_id=?,reviewed_at=NULL WHERE problem_id=? AND manager_id=?").run(trainerClientId??inherited?.trainer_client_id??null,id,person.id);
       else if(actor.role==="owner") db.prepare("UPDATE problem_routes SET trainer_client_id=? WHERE problem_id=? AND manager_id=?").run(trainerClientId??null,id,person.id);
       if(person.recipient!==actor.id) {
@@ -2250,6 +2250,22 @@ export function routeProblemTask(actor:User,id:number,managerIds:number[],note:s
     db.prepare("UPDATE problems SET status='in_progress',updated=? WHERE id=?").run(stamp,id);
     db.exec("COMMIT");
   } catch(e) { db.exec("ROLLBACK"); throw e; }
+}
+
+/** Active assignments addressed to this person, retained until completion or closure. */
+export function pendingProblemInbox(user:User) {
+  if(user.role==="rop") return db.prepare(`SELECT pr.problem_id id,p.code,pr.note,pr.due_at,pr.trainer_client_id,
+    pr.manager_id,m.name manager_name,pr.updated assigned_at
+    FROM problem_routes pr JOIN problems p ON p.id=pr.problem_id JOIN users m ON m.id=pr.manager_id
+    WHERE p.company_id=? AND pr.recipient_id=? AND p.status!='closed'
+      AND NOT EXISTS(SELECT 1 FROM problem_task_assignments t WHERE t.problem_id=pr.problem_id AND t.manager_id=pr.manager_id AND t.assigned_by=?
+        AND t.updated>=pr.updated)
+    ORDER BY pr.due_at IS NULL,pr.due_at,pr.updated DESC`).all(user.company_id,user.id,user.id).map((r:any)=>({...r,title:RUBRIC.find(c=>c.code===r.code)?.title??r.code}));
+  if(user.role==="mgr") return db.prepare(`SELECT t.problem_id id,p.code,t.note,t.due_at,t.trainer_client_id,t.created assigned_at
+    FROM problem_task_assignments t JOIN problems p ON p.id=t.problem_id
+    WHERE p.company_id=? AND t.manager_id=? AND t.completed_at IS NULL AND p.status!='closed'
+    ORDER BY t.due_at IS NULL,t.due_at,t.created DESC`).all(user.company_id,user.id).map((r:any)=>({...r,title:RUBRIC.find(c=>c.code===r.code)?.title??r.code}));
+  return [];
 }
 
 export function takeProblemNotifications(user:User){
