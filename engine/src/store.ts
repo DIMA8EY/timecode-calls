@@ -2070,7 +2070,7 @@ export function problemCandidates(user: User, days = 30, managerIds?: number[]) 
     const g = groups.get(f.code) ?? {calls:new Set<number>(),managers:new Map<number,string>(),examples:[],bad:0,loss:0};
     if (!g.calls.has(row.id)) { g.calls.add(row.id); g.bad++; if (row.loss_at != null || highRiskFailures([f]).length) g.loss++; }
     if (row.manager_id != null) g.managers.set(row.manager_id,row.manager_name ?? "Сотрудник удалён");
-    if (g.examples.length < 3 && f.quote) g.examples.push({callId:row.id,created:row.created,manager:row.manager_name ?? "Сотрудник удалён",quote:f.quote,at:f.at});
+    if (g.examples.length < 3 && !g.examples.some(e=>e.callId===row.id)) g.examples.push({callId:row.id,created:row.created,manager:row.manager_name ?? "Сотрудник не указан",quote:f.quote||"",at:f.at??null});
     groups.set(f.code,g);
   }
   return [...groups.entries()].filter(([,g]) => g.calls.size >= (managerIds ? 1 : 2)).map(([code,g]) => {

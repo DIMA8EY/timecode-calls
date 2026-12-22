@@ -1091,7 +1091,8 @@
         if(!items.length){box.appendChild(h("div",{class:"card"},[h("div",{class:"empty"},["Повторяющихся проблем пока не найдено."])]));return;}
         var groups={attention:h("section",{class:"problem-list"},[h("h2",{},["Требуют внимания"])]),work:h("section",{class:"problem-list"},[h("h2",{},["В работе"])]),result:h("section",{class:"problem-list"},[h("h2",{},["Результаты"])] )};
         var counts={attention:0,work:0,result:0};
-        items.forEach(function(p){
+        items.sort(function(a,b){return (b.frequency||0)-(a.frequency||0)||(b.calls||0)-(a.calls||0);});
+        items.forEach(function(p,index){
           var routes=p.routes||[], people=(p.people||[]).filter(function(u){return u.detected||routes.some(function(x){return x.manager_id===u.id;});});
           var choices=h("div",{class:"problem-people"}), checks=[];
           people.forEach(function(u){
@@ -1102,7 +1103,7 @@
             choices.appendChild(h("label",{class:"problem-person"},[check,h("span",{},[h("b",{},[u.name]),h("small",{class:"sub2"},[destination])]),route?h("span",{class:"tag mute"},[route.completed_at?"Выполнено":"Передано"]):null]));
           });
           var note=h("textarea",{class:"inp problem-note-input",rows:3,placeholder:"Например, отработать представление и вопрос об имени клиента"});
-          note.value="Отработать критерий «"+p.title+"». Разобрать примеры звонков и повторить нужный этап разговора.";
+          note.value="Отработать: "+p.title+".";
           var trainer=trainerPicker();
           var suggest=h("button",{class:"btn ghost sm",type:"button",onclick:function(){
             api("/api/clients").then(function(c){var words=(p.title+" "+(p.description||"")).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(function(w){return w.length>4;});
@@ -1112,7 +1113,7 @@
           }},["Подобрать клиента"]);
           var due=h("input",{class:"inp",type:"date","aria-label":"Срок поручения"});
           var recipient=me.role==="owner"?h("select",{class:"inp","aria-label":"Кому передать поручение"},[
-            h("option",{value:""},["По руководителю каждого сотрудника"]),
+            h("option",{value:""},["Закреплённым руководителям"]),
             ...(p.supervisors||[]).map(function(s){return h("option",{value:s.id},["Руководителю: "+s.name]);}),
             h("option",{value:"direct"},["Напрямую сотрудникам"])
           ]):null;
@@ -1130,7 +1131,7 @@
           }},["Передать поручение"]);
           var compose=h("details",{class:"problem-compose"},[
             h("summary",{},[me.role==="owner"?"Назначить задачу":"Передать менеджеру"]),
-            h("div",{class:"problem-compose-body"},[h("b",{},["Сотрудники, которым нужно отработать критерий"]),choices,recipient?h("label",{},["Кому направить поручение",recipient]):null,h("label",{},["Подсказка к поручению — можно изменить",note]),h("label",{},["Клиент для тренировки (необязательно)",trainer]),suggest,h("div",{class:"toolbar"},[h("label",{},["Срок выполнения поручения (необязательно)",due]),button]),error])
+            h("div",{class:"problem-compose-body"},[h("b",{},["Сотрудники, которым нужно отработать критерий"]),choices,recipient?h("label",{},["Кому направить поручение",recipient]):null,h("label",{},["Поручение",note]),h("label",{},["Клиент для тренировки (необязательно)",trainer]),suggest,h("div",{class:"toolbar"},[h("label",{},["Срок выполнения поручения (необязательно)",due]),button]),error])
           ]);
           var details=h("details",{class:"problem-history"},[h("summary",{},["История действий"]),...(p.history||[]).map(function(a){return h("p",{},[h("b",{},[a.actor_name+" · "+new Date(a.created).toLocaleString("ru-RU")]),a.note?" — "+a.note:" — действие обновлено"]);})]);
           var lastCheck=(p.rechecks||[])[0];
@@ -1156,11 +1157,11 @@
             }},["Закрыть проблему"]):null;
             checkControls=h("div",{class:"toolbar"},[(!lastCheck||lastCheck.verdict)?days:null,(!lastCheck||lastCheck.verdict)?checkButton:null,closeButton]);
           }
-          var examples=(p.examples||[]).map(function(e){return h("p",{class:"quote"},["«"+e.quote+"» · "+e.manager+" · Звонок от "+new Date(e.created).toLocaleDateString("ru-RU")+" ",h("button",{class:"lnk",type:"button",onclick:function(){state.callSource=null;state.call=e.callId;state.callAt=e.at;go("call");}},["Открыть с таймкода"])]);});
+          var examples=(p.examples||[]).map(function(e){return h("p",{class:"quote"},[e.quote?"«"+e.quote+"» · ":"",e.manager+" · Звонок от "+new Date(e.created).toLocaleDateString("ru-RU")+" ",h("button",{class:"lnk",type:"button",onclick:function(){state.callSource=null;state.call=e.callId;state.callAt=e.at;go("call");}},[e.at!=null?"Открыть с таймкода":"Открыть звонок"])]);});
           var group=p.status==="closed"||(p.taskResults||[]).some(function(t){return t.reviewed_at&&t.new_calls>=5;})?"result":routes.length?"work":"attention";
-          counts[group]++;
+          var rank=++counts[group];
           groups[group].appendChild(h("article",{class:"card p problem-card"},[
-            h("div",{class:"ch"},[h("h2",{},[p.title]),h("span",{class:"tag "+(p.confidence==="мало данных"?"warn":"mute")},[p.confidence||"Проблема"])]),
+            h("div",{class:"ch"},[h("h2",{},[rank+". "+p.title]),p.confidence==="мало данных"?h("span",{class:"tag warn"},["Мало данных"]):null]),
             h("p",{class:"sub2"},[p.calls!=null?"Критерий нарушен в "+p.calls+" из "+p.sample+" проверенных звонков за 30 дней ("+p.frequency+"% звонков)":"Нет новых звонков по критерию"]),
             ...examples,
             ...(p.taskResults||[]).filter(function(t){return t.reviewed_at;}).map(function(t){return h("p",{class:"sub2"},[t.name+" · После отработки: "+(t.new_calls<5?"недостаточно данных ("+t.new_calls+" из 5 звонков)":t.new_bad+" из "+t.new_calls+" звонков с нарушением")+". До отработки: "+t.baseline_bad+" из "+t.baseline_calls+"."]);}),
