@@ -215,8 +215,8 @@
       var status = payment ? payment.status : "unknown";
       var success = status === "paid", pending = status === "pending", retryable = pending || !!data.error;
       var plan = payment && (data.plans || []).find(function (p) { return p.id === payment.plan; });
-      var title = success ? (preview ? "Предпросмотр успешной оплаты" : "Оплата прошла!") : pending ? "Платёж проверяется" : data.error ? "Проверяем платёж" : status === "canceled" ? "Платёж не завершён" : status === "mismatch" ? "Не удалось подтвердить оплату" : "Пока не нашли платёж";
-      var description = success
+      var title = success ? (preview ? "Предпросмотр успешной оплаты" : payment.is_test ? "Тестовая оплата прошла!" : "Оплата прошла!") : pending ? "Платёж проверяется" : data.error ? "Проверяем платёж" : status === "canceled" ? "Платёж не завершён" : status === "mismatch" ? "Не удалось подтвердить оплату" : "Пока не нашли платёж";
+      var description = success && payment.is_test ? "Проверка завершена. Деньги не списаны, действующая подписка не изменена." : success
         ? "Тариф подключён. Теперь можно спокойно разбирать звонки, видеть качество разговоров и помогать команде увереннее двигаться к своим целям."
         : pending ? "ЮKassa ещё подтверждает операцию. Мы не будем отмечать тариф оплаченным, пока не получим подтверждение. Обновите статус через несколько секунд."
         : data.error ? "Не получилось получить актуальный статус прямо сейчас. Попробуйте проверить ещё раз через несколько секунд."
