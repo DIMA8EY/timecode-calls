@@ -2307,7 +2307,7 @@ export function updateProblem(user: User, id: number, input: {status?:string;rop
   }
   if (input.status && !PROBLEM_STATES.includes(input.status)) throw new UserError("Неизвестный статус");
   if(input.status&&["improved","unchanged","worse","insufficient_data"].includes(input.status)) throw new UserError("Результат устанавливается только автоматическим перезамером");
-  if(input.status==="closed"&&!db.prepare("SELECT 1 FROM problem_rechecks WHERE problem_id=? AND verdict IS NOT NULL LIMIT 1").get(id)) throw new UserError("Закрыть проблему можно после перезамера");
+  if(input.status==="closed" && user.role!=="owner") throw new UserError("Закрытие выполняет владелец");
   if(input.status==="waiting_recheck"&&!input.recheckDays) throw new UserError("Укажите срок перезамера в днях");
   if(input.recheckDays&&!((input.managerIds?.length??0)>0||Number((db.prepare("SELECT COUNT(*) n FROM problem_managers WHERE problem_id=?").get(id) as {n:number}).n)>0)) throw new UserError("Сначала назначьте затронутых менеджеров для сравнимого перезамера");
   const stamp=now(); const next=input.status??(input.ropId!==undefined?"assigned":row.status);
