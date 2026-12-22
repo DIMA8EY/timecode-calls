@@ -1,3 +1,4 @@
+import { request as httpsRequest } from "node:https";
 import { db } from "./store.js";
 
 export type ClientAlertType = "deal_risk" | "low_score" | "repeated_criterion" | "quality_drop" | "daily_digest" | "weekly_digest";
@@ -67,22 +68,32 @@ export function telegramConfigured() { return !!(process.env.TG_TOKEN && process
 
 export async function sendAdminTelegram(text: string): Promise<boolean> {
   if (!telegramConfigured()) return false;
-  if (process.env.TG_RELAY === "ssh") {
-    // The local worker retrieves this durable queue over authenticated SSH.
-    // No Telegram credentials or message contents are exposed through a public endpoint.
-    db.exec(`CREATE TABLE IF NOT EXISTS telegram_relay_queue (
-      id INTEGER PRIMARY KEY, message TEXT NOT NULL, created INTEGER NOT NULL, delivered INTEGER NOT NULL DEFAULT 0)`);
-    db.prepare("INSERT INTO telegram_relay_queue(message,created) VALUES (?,?)").run(text.slice(0,3900),Date.now());
-    return true;
-  }
   try {
-    const r = await fetch("https://api.telegram.org/bot" + process.env.TG_TOKEN + "/sendMessage", {
-      method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({chat_id:process.env.TG_CHAT,text:text.slice(0,3900)}),
-      signal:AbortSignal.timeout(10000),
+    const body = JSON.stringify({chat_id:process.env.TG_CHAT,text:text.slice(0,3900)});
+    return await new Promise<boolean>(resolve => {
+      const req = httpsRequest({
+        hostname:"api.telegram.org", servername:"api.telegram.org", port:443,
+        path:"/bot" + process.env.TG_TOKEN + "/sendMessage", method:"POST",
+        headers:{"Content-Type":"application/json","Content-Length":Buffer.byteLength(body)},
+        lookup: ((_host: string, options: {all?: boolean}, callback: Function) => {
+          const address = process.env.TG_API_IP || "149.154.167.220";
+          if (options.all) callback(null,[{address,family:4}]);
+          else callback(null,address,4);
+        }) as unknown as typeof import("node:dns").lookup,
+        signal:AbortSignal.timeout(10000)
+      }, res => {
+        let data = "";
+        res.setEncoding("utf8");
+        res.on("data", chunk => { data += chunk; });
+        res.on("end", () => {
+          try { resolve(res.statusCode === 200 && JSON.parse(data).ok === true); }
+          catch { resolve(false); }
+        });
+        res.on("error", () => resolve(false));
+      });
+      req.on("error", () => resolve(false));
+      req.end(body);
     });
-    const data = await r.json() as {ok?:boolean};
-    return r.ok && data.ok === true;
   } catch { return false; } // Never log a URL containing the bot token.
 }
 
