@@ -236,12 +236,14 @@
         : retryable ? h("button", { class: "btn", type: "button", onclick: function () { showPaymentResult(paymentId); } }, ["Проверить ещё раз"])
         : h("button", { class: "btn", type: "button", onclick: function () { go("plans"); } }, ["Вернуться к тарифам"])];
       if (success) actions.push(h("button", { class: "btn ghost", type: "button", onclick: function () { go("calls"); } }, ["Открыть звонки"]));
-      var card = h("section", { class: "payment-result-card" }, [
-        h("div", { class: "payment-result-icon " + (success ? "success" : pending ? "pending" : "attention") }, [success ? "✓" : pending ? "…" : "!"]),
+      var seal = success ? h("div", { class: "payment-seal", "aria-hidden": "true", html:
+        '<svg viewBox="0 0 96 96" fill="none"><circle cx="48" cy="48" r="44" stroke="currentColor" stroke-opacity=".22"/><circle cx="48" cy="48" r="36" stroke="currentColor" stroke-width="2"/><path d="M32 48l11 11 22-24" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      }) : null;
+      var card = h("section", { class: "payment-result-card" + (success ? " payment-result-success" : "") }, [
+        seal || h("div", { class: "payment-result-icon " + (pending ? "pending" : "attention") }, [pending ? "…" : "!"]),
         h("p", { class: "payment-result-kicker" }, [success ? "ВСЁ ГОТОВО" : pending ? "ПОДТВЕРЖДЕНИЕ ОПЛАТЫ" : "СТАТУС ПЛАТЕЖА"]),
         h("h1", {}, [title]),
         h("p", { class: "payment-result-copy" }, [description]), details,
-        success ? h("p", { class: "payment-result-wish" }, ["Желаем вам сильной команды, качественных разговоров и новых достижений!"]) : null,
         h("div", { class: "payment-result-actions" }, actions),
         h("p", { class: "payment-result-support" }, ["Нужна помощь? ", support])
       ]);
@@ -3444,10 +3446,12 @@
           btn = h("p", { class: "sub2", style: "margin-top:10px;font-size:12px" }, [checkoutNote]);
         }
         var feats = [p.minutes.toLocaleString("ru") + " минут анализа/мес", p.trainerMinutes.toLocaleString("ru") + " минут тренажёра/мес", "До " + p.managers + " менеджеров", "Аналитика и рейтинг"];
-        planCards.appendChild(h("article", { class: "billing-plan" + (p.popular ? " featured" : "") }, [
+        if (p.id === "start" || p.id === "growth" || p.id === "team") {
+          feats.push(p.id === "start" ? "Telegram: риски сделок, низкие оценки и ежедневная сводка" : "Telegram: все уведомления, включая снижение качества и недельную сводку");
+        }
+        planCards.appendChild(h("article", { class: "billing-plan" + (p.id === "growth" ? " featured" : "") }, [
           h("div", { class: "billing-plan-top" }, [
-            h("span", { class: "billing-plan-symbol", "aria-hidden": "true" }, [p.popular ? "✦" : p.id === "start" ? "Ⅰ" : "Ⅱ"]),
-            p.popular ? h("span", { class: "billing-popular" }, ["Чаще выбирают"]) : null
+            p.id === "growth" ? h("span", { class: "billing-popular" }, ["Чаще выбирают"]) : null
           ]),
           h("h3", {}, [p.name]),
           h("div", { class: "billing-price", "aria-live": "polite" }, [

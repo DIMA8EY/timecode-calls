@@ -55,3 +55,22 @@
 .billing-terms a { color:var(--acc); text-decoration-color:color-mix(in srgb,var(--acc) 45%,transparent); text-underline-offset:3px; }
 .billing-plan.featured::before { content:""; position:absolute; inset:0 20px auto; height:2px; background:linear-gradient(90deg,transparent,var(--acc),transparent); }
 .billing-plan:focus-within { border-color:var(--acc); }
+/* Confirmed payment */
+.payment-result-wrap:has(.payment-result-success) { min-height:min(76vh,800px); background:radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--acc) 13%,transparent),transparent 60%); }
+.payment-result-success { position:relative; isolation:isolate; overflow:hidden; width:min(100%,720px); border-color:color-mix(in srgb,var(--acc) 30%,var(--line)); background:linear-gradient(160deg,var(--acc-soft),var(--card) 38%); padding:clamp(26px,5vw,56px); }
+.payment-result-success::before { content:""; position:absolute; inset:0 12% auto; height:2px; background:linear-gradient(90deg,transparent,var(--acc),transparent); }
+.payment-seal { width:96px; height:96px; margin:0 auto 20px; color:var(--acc); border-radius:50%; background:radial-gradient(circle,var(--acc-soft),transparent 70%); }
+.payment-seal svg { display:block; width:100%; height:100%; }
+.payment-result-success h1 { font-size:clamp(36px,5.5vw,58px); font-weight:600; }
+.payment-result-success .payment-result-details { margin-top:28px; gap:0; border:1px solid var(--line); border-radius:16px; overflow:hidden; background:var(--card); }
+.payment-result-success .payment-result-details > div { border:0; border-radius:0; background:transparent; padding:16px; }
+.payment-result-success .payment-result-details > div + div { border-inline-start:1px solid var(--line); }
+.payment-result-success .payment-result-actions { margin-top:28px; }
+.payment-result-success .payment-result-support { border-top:1px solid var(--line); padding-top:18px; margin-top:26px; }
+.billing-plan-top:empty { display:none; }
+.billing-plan-top { min-height:0; justify-content:flex-start; }
+.billing-plan h3 { margin-top:10px; }
+@media(max-width:560px) {
+  .payment-result-success .payment-result-details { grid-template-columns:1fr; }
+  .payment-result-success .payment-result-details > div + div { border-inline-start:0; border-top:1px solid var(--line); }
+}
