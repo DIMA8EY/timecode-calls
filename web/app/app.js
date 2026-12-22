@@ -2809,7 +2809,7 @@
           var msg=h("p",{class:"sub2",role:"status"});
           function failed(e) { msg.className="err"; msg.textContent=e.message; }
           var nodes=[h("b",{style:"font-size:15px"},["Уведомления в Telegram"]),
-            h("p",{class:"sub2"},["Подключение для владельца компании. Выберите события, которые хотите получать."])];
+            h("p",{class:"sub2"},["Выберите события, которые хотите получать."])];
           if (!d.available.length) {
             nodes.push(h("p",{class:"sub2"},["Доступно на платном тарифе."]));
           } else if (!d.configured) {
@@ -2846,7 +2846,7 @@
             var save=h("button",{class:"btn",type:"button"},["Сохранить уведомления"]);
             save.onclick=function(){
               jpost("/api/settings/telegram/types",{types:checks.filter(function(x){return x.input.checked;}).map(function(x){return x.type;})})
-                .then(function(){msg.className="ok-msg";msg.textContent="Настройки сохранены";}).catch(failed);
+                .then(function(){msg.textContent="";showSuccessToast("Настройки уведомлений сохранены");}).catch(failed);
             };
             var off=h("button",{class:"btn ghost sm",type:"button"},["Отключить"]);
             off.onclick=function(){jpost("/api/settings/telegram/disconnect",{}).then(loadTelegram).catch(failed);};
@@ -3454,14 +3454,13 @@
           jpost("/api/billing/history/clear",{}).then(function(){go("plans");}).catch(function(e){showActionToast(e.message,6000);clearButton.disabled=false;});
         };
         box.appendChild(h("div", { class: "card p" }, [
-          h("b", { style: "font-size:15px" }, ["История платежей"]),
-          clearButton,
-          h("table", { style: "width:100%;margin-top:8px" }, [
+          h("div",{class:"payment-history-heading"},[h("b", { style: "font-size:15px" }, ["История платежей"]),clearButton]),
+          h("div",{class:"payment-history-scroll"},[h("table", { style: "width:100%;margin-top:8px" }, [
             h("thead", {}, [h("tr", {}, ["Дата", "Тариф", "Сумма", "Статус"].map(function (t) { return h("th", { style: "text-align:left;padding:4px 8px 4px 0" }, [t]); }))]),
             h("tbody", {}, pays.map(function (py) {
               return h("tr", {}, [when(py.created), (py.plan || ""), Number(py.amount).toLocaleString("ru") + " ₽", py.status].map(function (v) { return h("td", { style: "padding:4px 8px 4px 0;font-size:13px" }, [v]); }));
             }))
-          ])
+          ])])
         ]));
       }
       if (info.user && info.user.role === "owner") {

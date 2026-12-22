@@ -1155,3 +1155,12 @@ textarea.inp { resize: vertical; font: inherit; }
 @keyframes task-toast-in { from { opacity:0; transform:translateY(12px) scale(.98); } to { opacity:1; transform:translateY(0) scale(1); } }
 @media (max-width:600px) { .task-toast-stack { right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); width:calc(100vw - 24px); } }
 @media (prefers-reduced-motion:reduce) { .task-toast { animation:none; } }
+
+.payment-history-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.payment-history-heading .btn { margin-inline-start:auto; flex:0 0 auto; }
+.payment-history-scroll { min-width:0; max-width:100%; overflow-x:auto; }
+@media (max-width:480px) {
+  .payment-history-heading { gap:8px; }
+  .payment-history-heading .btn { max-width:100%; white-space:normal; }
+  .payment-history-scroll table { min-width:360px; }
+}
