@@ -14,6 +14,8 @@ import { llmName, complete } from "./llm.js";
 import { stepClient, gradeTraining, SCENARIO } from "./trainer.js";
 import * as store from "./store.js";
 import { adminAlertSummary, startAdminTelegram, telegramConfigured } from "./telegram-alerts.js";
+import { forwardShiftLead, shiftOrigin } from "./shift-leads.js";
+import { ASSISTANT_QUESTIONS, salesAssistant } from "./sales-assistant.js";
 import { UserError, userMsg } from "./errors.js";
 import { NATIVE_EXT, CONVERTIBLE_EXT, canConvert, toMp3, probeDuration } from "./convert.js";
 import { VOICES, FEMALE_VOICES, cleanVoice } from "./voices.js";
@@ -711,6 +713,21 @@ const server = http.createServer(async (req, res) => {
 
     if (!url.startsWith("/api/")) return send(res, 404, { error: "Не найдено" });
 
+    if (url === "/api/shift/lead") {
+      const origin=String(req.headers.origin||"");
+      if (!shiftOrigin(origin)) throw new HttpError(403,"Нет доступа");
+      res.setHeader("Access-Control-Allow-Origin",origin);
+      res.setHeader("Vary","Origin");
+      res.setHeader("Access-Control-Allow-Methods","POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers","Content-Type");
+      if (req.method==="OPTIONS") { res.writeHead(204); res.end(); return; }
+      if (req.method!=="POST") throw new HttpError(405,"Метод не поддерживается");
+      throttle("shift-lead:"+ip,10);
+      const body=await json<unknown>(req);
+      if (!await forwardShiftLead(body)) throw new HttpError(503,"Не удалось передать заявку");
+      return send(res,200,{ok:true});
+    }
+
     /* --- Публичный API: Bearer-ключ, без кук, без CSRF-заголовка --- */
     if (url.startsWith("/api/v1/")) {
       throttle("apikey:" + ip, 600);
@@ -1294,6 +1311,14 @@ const server = http.createServer(async (req, res) => {
     if (!user && store.blockedCompanySession(sessionToken)) throw new HttpError(403,"Доступ компании приостановлен администратором. Обратитесь в поддержку.");
     if (!user) throw new HttpError(401, "Нужно войти");
     const canManage = user.role !== "mgr";
+    if (url==="/api/sales-assistant" && req.method==="POST") {
+      if (!canManage) throw new HttpError(403,"Нет доступа");
+      throttle("sales-assistant:"+user.id,60);
+      const b=await json<{question?:unknown}>(req);
+      const q=Number(b.question);
+      if (!Number.isInteger(q) || q<0 || q>=ASSISTANT_QUESTIONS.length) throw new HttpError(400,"Неизвестный вопрос");
+      return send(res,200,salesAssistant(user,q));
+    }
     if (req.method === "POST" && url === "/api/onboarding/claim") {
       return send(res, 200, { show: store.claimOnboarding("client", user.id) });
     }
