@@ -200,7 +200,7 @@
       }
     }).catch(function (e) { if (e.code === 401) showAuth("login"); else showAuth("login", "Сервер недоступен: " + e.message); });
   }
-  function showPaymentResult(paymentId) {
+  function showPaymentResult(paymentId, preview) {
     var screens = $("#screens");
     buildNav(); addQuota();
     $("#ttl").textContent = "Оплата";
@@ -215,7 +215,7 @@
       var status = payment ? payment.status : "unknown";
       var success = status === "paid", pending = status === "pending", retryable = pending || !!data.error;
       var plan = payment && (data.plans || []).find(function (p) { return p.id === payment.plan; });
-      var title = success ? "Оплата прошла!" : pending ? "Платёж проверяется" : data.error ? "Проверяем платёж" : status === "canceled" ? "Платёж не завершён" : status === "mismatch" ? "Не удалось подтвердить оплату" : "Пока не нашли платёж";
+      var title = success ? (preview ? "Предпросмотр успешной оплаты" : "Оплата прошла!") : pending ? "Платёж проверяется" : data.error ? "Проверяем платёж" : status === "canceled" ? "Платёж не завершён" : status === "mismatch" ? "Не удалось подтвердить оплату" : "Пока не нашли платёж";
       var description = success
         ? "Тариф подключён. Теперь можно спокойно разбирать звонки, видеть качество разговоров и помогать команде увереннее двигаться к своим целям."
         : pending ? "ЮKassa ещё подтверждает операцию. Мы не будем отмечать тариф оплаченным, пока не получим подтверждение. Обновите статус через несколько секунд."
@@ -232,7 +232,7 @@
         ? h("a", { href: "mailto:" + info.support.email }, [info.support.email])
         : h("button", { class: "lnk", type: "button", onclick: function () { $("#support").click(); } }, ["Свяжитесь с поддержкой"]);
       var actions = [success
-        ? h("button", { class: "btn", type: "button", onclick: function () { go("dash"); } }, ["Перейти в кабинет"])
+        ? h("button", { class: "btn", type: "button", onclick: function () { go(preview ? "plans" : "dash"); } }, [preview ? "Вернуться к тарифам" : "Перейти в кабинет"])
         : retryable ? h("button", { class: "btn", type: "button", onclick: function () { showPaymentResult(paymentId); } }, ["Проверить ещё раз"])
         : h("button", { class: "btn", type: "button", onclick: function () { go("plans"); } }, ["Вернуться к тарифам"])];
       if (success) actions.push(h("button", { class: "btn ghost", type: "button", onclick: function () { go("calls"); } }, ["Открыть звонки"]));
@@ -246,15 +246,17 @@
         h("p", { class: "payment-result-support" }, ["Нужна помощь? ", support])
       ]);
       screens.appendChild(h("div", { class: "payment-result-wrap" }, [card]));
-      if (success || status === "canceled" || status === "mismatch") {
+      if (!preview && (success || status === "canceled" || status === "mismatch")) {
         try { localStorage.removeItem("timecode_checkout_payment"); } catch (e) {}
       }
-      if (success) {
+      if (success && !preview) {
         info.plan = data.plan;
         try { if (localStorage.getItem("timecode_tracked_payment") !== payment.id) { localStorage.setItem("timecode_tracked_payment", payment.id); track("payment"); } } catch (e) {}
       }
     }
-    api("/api/billing/status").then(render).catch(function () { render({ payments: [], plans: [], error: true }); });
+    if (preview) {
+      render({payments:[{id:"preview",status:"paid",plan:"start",amount:29990}],plans:info.plans || []});
+    } else api("/api/billing/status").then(render).catch(function () { render({ payments: [], plans: [], error: true }); });
   }
   $("#toSettings").addEventListener("click", function () { if (me) go("settings"); });
   $("#out").addEventListener("click", function () {
@@ -389,7 +391,6 @@
       h("span", { class: "quota-caption" }, ["Осталось " + p.left + " из " + p.limit + " минут"]),
       h("div", { class: "quota-track", role: "meter", "aria-label": "Остаток минут голосового тренажёра", "aria-valuemin": "0", "aria-valuemax": String(p.trainerLimit || 0), "aria-valuenow": String(p.trainerLeft || 0), "aria-valuetext": (p.trainerLeft || 0) + " из " + (p.trainerLimit || 0) + " минут" }, [h("i", { style: "width:" + (p.trainerLimit > 0 ? Math.max(0, Math.min(100, p.trainerLeft / p.trainerLimit * 100)) : 0) + "%" })]),
       h("span", { class: "quota-caption" }, ["Тренажёр: осталось " + (p.trainerLeft || 0) + " из " + (p.trainerLimit || 0) + " минут"]),
-      !p.trial && p.trainerPeriodEnd ? h("span", { class: "quota-date" }, ["Квоты обновятся " + new Date(p.trainerPeriodEnd).toLocaleDateString("ru-RU", { day: "numeric", month: "long" })]) : null,
       quotaAlert("Анализ звонков",p.used,p.limit), quotaAlert("Тренажёр",p.trainerUsed,p.trainerLimit),
       low && !expired ? h("span", { class: "quota-warning" }, [trialExhausted ? "Выберите тариф, чтобы продолжить разборы" : "Осталось не более 10% минут"]) : null,
       me.role === "owner" || me.role === "rop" ? h("button", { class: "quota-manage", type: "button", onclick: function () { go("plans"); } }, ["Управление тарифом"]) : null
@@ -2801,8 +2802,9 @@
     }
     if (isOwner) {
       var tgBox=h("div",{class:"card p"},[loading()]);
+      var pendingTelegramUrl="";
       r.appendChild(tgBox);
-      function loadTelegram() {
+      function loadTelegram(checked) {
         api("/api/settings/telegram").then(function(d) {
           var msg=h("p",{class:"sub2",role:"status"});
           function failed(e) { msg.className="err"; msg.textContent=e.message; }
@@ -2817,13 +2819,22 @@
             connect.onclick=function(){
               connect.disabled=true;
               jpost("/api/settings/telegram/connect",{}).then(function(x){
+                pendingTelegramUrl=x.url;
                 var link=h("a",{class:"btn",href:x.url,target:"_blank",rel:"noopener"},["Открыть бота и нажать Старт"]);
                 msg.className="sub2"; msg.replaceChildren(link);
                 var check=h("button",{class:"btn ghost sm",type:"button"},["Проверить подключение"]);
-                check.onclick=loadTelegram; msg.appendChild(check);
+                check.onclick=function(){loadTelegram(true);}; msg.appendChild(check);
+                if (checked) msg.appendChild(h("span",{class:"sub2"},[" Пока не подключено. Нажмите «Старт» в боте и повторите проверку через минуту."]));
               }).catch(failed).finally(function(){connect.disabled=false;});
             };
             nodes.push(connect);
+            if (checked) {
+              msg.className="sub2";
+              msg.textContent="Подключение пока не подтверждено. После «Старт» подождите до минуты и проверьте снова. ";
+              if (pendingTelegramUrl) msg.appendChild(h("a",{href:pendingTelegramUrl,target:"_blank",rel:"noopener"},["Открыть бота"]));
+              var retry=h("button",{class:"btn ghost sm",type:"button"},["Проверить подключение"]);
+              retry.onclick=function(){loadTelegram(true);}; nodes.push(retry);
+            }
           } else {
             nodes.push(h("p",{class:"sub2"},["Чат подключён"]));
             var checks=[];
@@ -3355,6 +3366,7 @@
         h("p", { class: "sub2", style: "margin:10px 0 0" }, [hint]),
         h("p", { class: "sub2", style: "margin:6px 0 0" }, ["Тренажёр: осталось " + (q.trainerLeft || 0) + " из " + (q.trainerLimit || 0) + " минут"])
       ]));
+      if (info.isAdmin) box.appendChild(h("button",{class:"btn ghost",type:"button",onclick:function(){showPaymentResult("preview",true);}},["Предпросмотр успешной оплаты"]));
 
       if (!plans.length) return;
 
@@ -3435,8 +3447,15 @@
       // история платежей
       var pays = d.payments || [];
       if (pays.length) {
+        var clearButton=info.user && info.user.role==="owner" ? h("button",{class:"btn ghost sm",type:"button"},["Очистить отображение"]) : null;
+        if (clearButton) clearButton.onclick=function(){
+          if (!confirm("Скрыть прежние платежи из истории кабинета? Платёжные записи сохранятся для учёта и возвратов.")) return;
+          clearButton.disabled=true;
+          jpost("/api/billing/history/clear",{}).then(function(){go("plans");}).catch(function(e){showActionToast(e.message,6000);clearButton.disabled=false;});
+        };
         box.appendChild(h("div", { class: "card p" }, [
           h("b", { style: "font-size:15px" }, ["История платежей"]),
+          clearButton,
           h("table", { style: "width:100%;margin-top:8px" }, [
             h("thead", {}, [h("tr", {}, ["Дата", "Тариф", "Сумма", "Статус"].map(function (t) { return h("th", { style: "text-align:left;padding:4px 8px 4px 0" }, [t]); }))]),
             h("tbody", {}, pays.map(function (py) {

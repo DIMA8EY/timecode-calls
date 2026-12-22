@@ -15,6 +15,7 @@ import { stepClient, gradeTraining, SCENARIO } from "./trainer.js";
 import * as store from "./store.js";
 import { adminAlertSummary, startAdminTelegram, telegramConfigured } from "./telegram-alerts.js";
 import * as clientTelegram from "./client-telegram.js";
+import { historyCutoff, clearHistoryView } from "./payment-history.js";
 import { forwardShiftLead, shiftOrigin } from "./shift-leads.js";
 import { ASSISTANT_QUESTIONS, salesAssistant } from "./sales-assistant.js";
 import { UserError, userMsg } from "./errors.js";
@@ -1664,7 +1665,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url === "/api/billing/status") {
       await syncPending(user.company_id);
       const plans = PLANS.map((plan) => ({ ...plan, periods: BILLING_PERIODS.map((period) => planPeriodQuote(plan, period.months)) }));
-      return send(res, 200, { plan: planView(user.company_id), plans, configured: billingConfigured(), checkoutEnabled: checkoutEnabled(), legal: legalVersions(), payments: listPayments(user.company_id), refundablePayments:user.role==="owner"?listRefundablePayments(user.company_id):[], refundRequests:user.role==="owner"?store.listOwnRefundRequests(user.company_id,user.id):[] });
+      return send(res, 200, { plan: planView(user.company_id), plans, configured: billingConfigured(), checkoutEnabled: checkoutEnabled(), legal: legalVersions(), payments: listPayments(user.company_id).filter(p=>Number(p.created)>historyCutoff(user.company_id)), refundablePayments:user.role==="owner"?listRefundablePayments(user.company_id):[], refundRequests:user.role==="owner"?store.listOwnRefundRequests(user.company_id,user.id):[] });
+    }
+    if (req.method === "POST" && url === "/api/billing/history/clear") {
+      if (user.role !== "owner") throw new HttpError(403,"Доступно владельцу компании");
+      clearHistoryView(user.company_id);
+      return send(res,200,{ok:true});
     }
     if(req.method==="POST" && url==="/api/billing/refund-request") {
       if(user.role!=="owner") throw new HttpError(403,"Запросить возврат может только владелец компании");
