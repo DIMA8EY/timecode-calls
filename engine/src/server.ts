@@ -13,6 +13,7 @@ import { RUBRIC } from "./rubric.js";
 import { llmName, complete } from "./llm.js";
 import { stepClient, gradeTraining, SCENARIO } from "./trainer.js";
 import * as store from "./store.js";
+import { adminAlertSummary, startAdminTelegram, telegramConfigured } from "./telegram-alerts.js";
 import { UserError, userMsg } from "./errors.js";
 import { NATIVE_EXT, CONVERTIBLE_EXT, canConvert, toMp3, probeDuration } from "./convert.js";
 import { VOICES, FEMALE_VOICES, cleanVoice } from "./voices.js";
@@ -488,16 +489,6 @@ const METRIKA = `<!-- Yandex.Metrika, runs by default; visitor can opt out in pr
   if(!noticeSeen){if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",showBanner,{once:true});else showBanner();}
 })();</script>`;
 
-const TG_TOKEN = process.env.TG_TOKEN || "";
-const TG_CHAT = process.env.TG_CHAT || "";
-function notifyTelegram(text: string) {
-  if (!TG_TOKEN || !TG_CHAT) return;
-  fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: TG_CHAT, text, parse_mode: "HTML" }),
-    signal: AbortSignal.timeout(10000),
-  }).catch((e) => console.error("tg notify error:", e.message));
-}
 async function sendVerification(req: http.IncomingMessage, user: { id: number; email: string; name: string }): Promise<boolean> {
   const link = (smtpConfigured() ? siteUrl(req) : 'http://' + (req.headers.host || 'localhost')) + '/api/auth/verify?token=' + store.createEmailToken(user.id);
   try {
@@ -507,9 +498,7 @@ async function sendVerification(req: http.IncomingMessage, user: { id: number; e
 }
 function notifyRegistration(company: string, name: string, email: string, role: string) {
   const time = new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
-  const f = (v: string) => esc(String(v).slice(0, 120));
   const roleName = role === "rop" ? "Руководитель отдела продаж" : "Основатель";
-  notifyTelegram(`<b>Новая регистрация</b>\nКомпания: ${f(company)}\nИмя: ${f(name)}\nРоль: ${roleName}\nEmail: ${f(email)}\nВремя: ${time}`);
   void notifyOwner("Новая регистрация в Таймкоде", `Компания: ${company}\nРоль: ${roleName}\nИмя: ${name}\nEmail: ${email}\nВремя: ${time}`);
 }
 async function notifyOwner(subject: string, body: string) {
@@ -1457,6 +1446,10 @@ const server = http.createServer(async (req, res) => {
       if(!store.isAdmin(user))throw new HttpError(403,"Нет доступа");
       return send(res,200,{insights:store.companyInsights()});
     }
+    if(req.method==="GET" && url==="/api/admin/telegram-summary"){
+      if(!store.isAdmin(user))throw new HttpError(403,"Нет доступа");
+      return send(res,200,{configured:telegramConfigured(),summary:adminAlertSummary()});
+    }
     if (req.method === "POST" && url === "/api/admin/manage") {
       if (!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");
       const b = await json<{entity?:unknown;id?:unknown;action?:unknown}>(req);
@@ -2150,6 +2143,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 export { server };
+if (!process.env.NO_LISTEN) startAdminTelegram();
 if (!process.env.NO_LISTEN) server.listen(PORT, () => console.log(`Таймкод: http://localhost:${PORT}   (демо для встреч: /demo)`));
 
 process.on("unhandledRejection", (e) => console.error("unhandledRejection", e));

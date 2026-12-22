@@ -3527,6 +3527,18 @@
         kpi("Звонки", String(d.totalCalls), ""),
         kpi("Заявки", String(d.leads.length), "")
       ]));
+      var telegramBox=h("section",{class:"card p"},[h("h3",{},["Telegram · сводка администратора"]),loading()]);
+      box.appendChild(telegramBox);
+      api("/api/admin/telegram-summary").then(function(d){
+        var s=d.summary;
+        telegramBox.replaceChildren(h("h3",{},["Telegram · сводка администратора"]),
+          h("p",{class:"sub2"},[d.configured?"Telegram настроен":"Telegram не подключён"]),
+          h("p",{},["За последние 24 часа"]),
+          h("div",{class:"tw"},[h("table",{},[h("tbody",{},[
+            ["Новые компании",s.companies],["Первые загрузки",s.firstCalls],["Оплаты",s.payments],
+            ["Ошибки обработки",s.errors],["Партнёрские заявки",s.partners]
+          ].map(function(row){return h("tr",{},[h("td",{},[row[0]]),h("td",{},[String(row[1])])]);}))])]));
+      }).catch(function(e){telegramBox.appendChild(h("p",{class:"err"},[e.message]));});
       var insightsBox=h("section",{class:"card p"},[h("h3",{},["Эффективность компаний"]),loading()]);
       box.appendChild(insightsBox);
       api("/api/admin/company-insights").then(function(data){
