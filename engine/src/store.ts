@@ -1131,6 +1131,13 @@ export const MIGRATIONS: string[][] = [
     )`,
     "CREATE INDEX IF NOT EXISTS problem_routes_recipient ON problem_routes(recipient_id,problem_id)",
   ],
+  [
+    "ALTER TABLE problem_task_assignments ADD COLUMN trainer_client_id TEXT",
+    "ALTER TABLE problem_routes ADD COLUMN trainer_client_id TEXT",
+    "ALTER TABLE problem_task_assignments ADD COLUMN reviewed_at INTEGER",
+    "ALTER TABLE problem_task_assignments ADD COLUMN baseline_calls INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE problem_task_assignments ADD COLUMN baseline_bad INTEGER NOT NULL DEFAULT 0",
+  ],
 ];
 export function migrate(): number {
   let v = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -2095,7 +2102,7 @@ export function listProblems(user: User) {
     const detected=(user.role==="owner"?live:scopedLive.get(key)??[]).find(x=>x.code===p.code);
     return {...detected,...p,title:detected?.title??RUBRIC.find(r=>r.code===p.code)?.title??p.code,
       detectedManagers:detected?.managers??[],people:people.map(u=>({...u,detected:(detected?.managerIds??[]).includes(u.id)})),
-      supervisors:user.role==="owner"?supervisors:[],routes,managers:user.role==="owner"?managers:managers.filter(m=>people.some(u=>u.id===m.id)),
+      supervisors:user.role==="owner"?supervisors:[],taskResults:problemTaskResults(user.company_id,p.id,p.code).filter(t=>user.role==="owner"||people.some(u=>u.id===t.manager_id)),routes,managers:user.role==="owner"?managers:managers.filter(m=>people.some(u=>u.id===m.id)),
       history:db.prepare(`SELECT actor_name,kind,status,note,created FROM problem_actions WHERE problem_id=?${user.role==="rop"&&routes.length?" AND actor_id=?":""} ORDER BY created DESC,id DESC LIMIT 30`)
         .all(p.id,...(user.role==="rop"&&routes.length?[user.id]:[])),
       rechecks:user.role==="rop"&&routes.length?[]:db.prepare("SELECT * FROM problem_rechecks WHERE problem_id=? ORDER BY scheduled DESC LIMIT 10").all(p.id)};
@@ -2125,7 +2132,7 @@ function processDueProblemRechecks(companyId:number){
 }
 export function listMyProblemTasks(user: User) {
   if(user.role!=="mgr") throw new UserError("Нет доступа");
-  return db.prepare(`SELECT p.id,p.code,p.status,pta.due_at,p.updated,manager.name manager_name,pta.note,
+  return db.prepare(`SELECT p.id,p.code,p.status,pta.due_at,pta.trainer_client_id,p.updated,manager.name manager_name,pta.note,
       pta.created assigned_at,pta.completed_at,pta.completion_note
     FROM problem_task_assignments pta JOIN problems p ON p.id=pta.problem_id
     JOIN users manager ON manager.id=pta.manager_id
@@ -2145,6 +2152,9 @@ export function completeMyProblemTask(user:User,id:number,note:string){
   if(!row) throw new UserError("Задача не найдена");
   if(row.completed_at)return;
   const name=user.name,stamp=now(),completionNote=note.slice(0,500);
+  const baseline=db.prepare("SELECT findings FROM calls WHERE company_id=? AND manager_id=? AND status='done' AND COALESCE(kind,'talk')='talk' AND mock=0 AND duration>0 AND score IS NOT NULL AND created>=?").all(user.company_id,user.id,stamp-30*86400000) as {findings:string|null}[];
+  const bad=baseline.filter(x=>((safeParse(x.findings)??[]) as {code:string;verdict:string}[]).some(f=>f.code===row.code&&f.verdict==="bad")).length;
+  db.prepare("UPDATE problem_task_assignments SET reviewed_at=?,baseline_calls=?,baseline_bad=? WHERE problem_id=? AND manager_id=?").run(stamp,baseline.length,bad,id,user.id);
   db.prepare("UPDATE problem_task_assignments SET completed_at=?,completion_note=?,updated=? WHERE problem_id=? AND manager_id=?").run(stamp,completionNote,stamp,id,user.id);
   const action=db.prepare("INSERT INTO problem_actions(problem_id,actor_id,actor_name,kind,status,note,created) VALUES(?,?,?,?,?,?,?)").run(id,user.id,name,"manager_completed",row.status,completionNote,stamp);
   db.prepare("UPDATE problems SET updated=? WHERE id=?").run(stamp,id);
@@ -2161,8 +2171,29 @@ export function completeMyProblemTask(user:User,id:number,note:string){
   }
 }
 
+/** Сравнение по сохранённой разметке после отметки об отработке. */
+export function problemTaskResults(companyId:number,problemId:number,code:string){
+  const tasks=db.prepare(`SELECT t.manager_id,u.name,t.reviewed_at,t.baseline_calls,t.baseline_bad,t.completed_at
+    FROM problem_task_assignments t JOIN users u ON u.id=t.manager_id WHERE t.problem_id=? AND u.company_id=?`).all(problemId,companyId) as {manager_id:number;name:string;reviewed_at:number|null;baseline_calls:number;baseline_bad:number;completed_at:number|null}[];
+  return tasks.map(t=>{
+    const rows=t.reviewed_at?db.prepare("SELECT findings FROM calls WHERE company_id=? AND manager_id=? AND created>? AND status='done' AND COALESCE(kind,'talk')='talk' AND mock=0 AND duration>0 AND score IS NOT NULL").all(companyId,t.manager_id,t.reviewed_at) as {findings:string|null}[]:[];
+    const bad=rows.filter(x=>((safeParse(x.findings)??[]) as {code:string;verdict:string}[]).some(f=>f.code===code&&f.verdict==="bad")).length;
+    return {...t,new_calls:rows.length,new_bad:bad};
+  });
+}
+
+export function reviewProblemTask(user:User,id:number,managerId:number){
+  if(user.role!=="owner" && user.role!=="rop") throw new UserError("Нет доступа");
+  const task=db.prepare(`SELECT t.manager_id,p.code FROM problem_task_assignments t JOIN problems p ON p.id=t.problem_id
+    JOIN users u ON u.id=t.manager_id WHERE p.id=? AND p.company_id=? AND u.company_id=? AND t.manager_id=? AND p.status!='closed'`).get(id,user.company_id,user.company_id,managerId) as {manager_id:number;code:string}|undefined;
+  if(!task || (user.role==="rop" && !db.prepare("SELECT 1 FROM problem_task_assignments WHERE problem_id=? AND manager_id=? AND assigned_by=?").get(id,managerId,user.id))) throw new UserError("Поручение не найдено");
+  const stamp=now(), rows=db.prepare("SELECT findings FROM calls WHERE company_id=? AND manager_id=? AND status='done' AND COALESCE(kind,'talk')='talk' AND mock=0 AND duration>0 AND score IS NOT NULL AND created>=?").all(user.company_id,managerId,stamp-30*86400000) as {findings:string|null}[];
+  const bad=rows.filter(x=>((safeParse(x.findings)??[]) as {code:string;verdict:string}[]).some(f=>f.code===task.code&&f.verdict==="bad")).length;
+  db.prepare("UPDATE problem_task_assignments SET reviewed_at=?,baseline_calls=?,baseline_bad=?,completed_at=COALESCE(completed_at,?) WHERE problem_id=? AND manager_id=? AND reviewed_at IS NULL").run(stamp,rows.length,bad,stamp,id,managerId);
+}
+
 /** Передаёт поручение сотруднику через его руководителя или напрямую при отсутствии руководителя. */
-export function routeProblemTask(actor:User,id:number,managerIds:number[],note:string,dueAt?:number,ropId?:number,direct=false) {
+export function routeProblemTask(actor:User,id:number,managerIds:number[],note:string,dueAt?:number,ropId?:number,direct=false,trainerClientId?:string) {
   if(actor.role!=="owner" && actor.role!=="rop") throw new UserError("Нет доступа");
   const problem=db.prepare("SELECT id,code,status,assigned_rop_id FROM problems WHERE id=? AND company_id=?").get(id,actor.company_id) as {id:number;code:string;status:string;assigned_rop_id:number|null}|undefined;
   if(!problem || problem.status==="closed") throw new UserError("Открытая проблема не найдена");
@@ -2172,6 +2203,7 @@ export function routeProblemTask(actor:User,id:number,managerIds:number[],note:s
   if(!message) throw new UserError("Напишите короткое поручение");
   if(dueAt!=null && (!Number.isFinite(dueAt)||dueAt<=0)) throw new UserError("Проверьте срок");
   if(direct && actor.role!=="owner") throw new UserError("Нет доступа");
+  if(trainerClientId && !builtinClient(trainerClientId) && !customClient(actor.company_id,trainerClientId)) throw new UserError("Клиент тренажёра не найден в компании");
   if(ropId!=null && (direct || actor.role!=="owner" || !Number.isSafeInteger(ropId) || !db.prepare("SELECT id FROM users WHERE id=? AND company_id=? AND role='rop' AND active=1").get(ropId,actor.company_id))) throw new UserError("Руководитель не найден");
   const people=ids.map(managerId=>{
     const person=db.prepare(`SELECT u.id,u.name,s.id supervisor_id FROM users u LEFT JOIN users s
@@ -2189,6 +2221,7 @@ export function routeProblemTask(actor:User,id:number,managerIds:number[],note:s
       .run(id,actor.id,actor.name,"assign","in_progress",message,stamp);
     const actionId=Number(action.lastInsertRowid);
     for(const person of people) {
+      const inherited=actor.role==="rop"?db.prepare("SELECT trainer_client_id FROM problem_routes WHERE problem_id=? AND manager_id=?").get(id,person.id) as {trainer_client_id:string|null}|undefined:undefined;
       if(actor.role==="owner") {
         if(person.recipient!==person.id) db.prepare("DELETE FROM problem_task_assignments WHERE problem_id=? AND manager_id=? AND assigned_by=?")
           .run(id,person.id,actor.id);
@@ -2202,6 +2235,8 @@ export function routeProblemTask(actor:User,id:number,managerIds:number[],note:s
       if(direct) db.prepare(`INSERT INTO problem_task_assignments(problem_id,manager_id,assigned_by,note,due_at,created,updated)
         VALUES(?,?,?,?,?,?,?) ON CONFLICT(problem_id,manager_id) DO UPDATE SET assigned_by=excluded.assigned_by,note=excluded.note,
         due_at=excluded.due_at,updated=excluded.updated,completed_at=NULL,completion_note=''`).run(id,person.id,actor.id,message,dueAt??null,stamp,stamp);
+      if(direct) db.prepare("UPDATE problem_task_assignments SET trainer_client_id=?,reviewed_at=NULL WHERE problem_id=? AND manager_id=?").run(trainerClientId??inherited?.trainer_client_id??null,id,person.id);
+      else if(actor.role==="owner") db.prepare("UPDATE problem_routes SET trainer_client_id=? WHERE problem_id=? AND manager_id=?").run(trainerClientId??null,id,person.id);
       if(person.recipient!==actor.id) {
         const recipients=people.filter(p=>p.recipient===person.recipient).map(p=>p.name).join(", ");
         db.prepare(`INSERT OR IGNORE INTO problem_notifications(company_id,recipient_id,problem_id,source_action_id,kind,title,message,created)

@@ -1422,10 +1422,16 @@ const server = http.createServer(async (req, res) => {
     }
     const myProblemRoute=url.match(/^\/api\/my-problem-tasks\/(\d+)\/complete$/);
     if(req.method==="POST"&&myProblemRoute){const body=await json<{note?:string}>(req);store.completeMyProblemTask(user,Number(myProblemRoute[1]),String(body.note??""));return send(res,200,{ok:true});}
+    const problemReview=url.match(/^\/api\/problems\/(\d+)\/review$/);
+    if(req.method==="POST" && problemReview){
+      const b=await json<{managerId:number}>(req);
+      try {store.reviewProblemTask(user,Number(problemReview[1]),Number(b.managerId));return send(res,200,{ok:true});}
+      catch(e){throw new HttpError(400,userMsg(e,"Не удалось отметить разбор"));}
+    }
     const problemAssignment = url.match(/^\/api\/problems\/(\d+)\/assign$/);
     if (req.method === "POST" && problemAssignment) {
-      const b=await json<{managerIds?:number[];note?:string;dueAt?:number;ropId?:number;direct?:boolean}>(req);
-      try { store.routeProblemTask(user,Number(problemAssignment[1]),b.managerIds??[],String(b.note??""),b.dueAt,b.ropId,b.direct===true); return send(res,200,{ok:true}); }
+      const b=await json<{managerIds?:number[];note?:string;dueAt?:number;ropId?:number;direct?:boolean;trainerClientId?:string}>(req);
+      try { store.routeProblemTask(user,Number(problemAssignment[1]),b.managerIds??[],String(b.note??""),b.dueAt,b.ropId,b.direct===true,b.trainerClientId); return send(res,200,{ok:true}); }
       catch(e) { throw new HttpError(400,userMsg(e,"Не удалось передать поручение")); }
     }
     const problemRoute = url.match(/^\/api\/problems\/(\d+)$/);
