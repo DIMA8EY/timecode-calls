@@ -1089,6 +1089,8 @@
         box.appendChild(h("p",{class:"sub2"},["Повторяющиеся ошибки по оценочной карте за последние 30 дней. Выберите сотрудника и передайте короткое поручение."]));
         var items=d.problems||[];
         if(!items.length){box.appendChild(h("div",{class:"card"},[h("div",{class:"empty"},["Повторяющихся проблем пока не найдено."])]));return;}
+        var groups={attention:h("section",{class:"problem-list"},[h("h2",{},["Требуют внимания"])]),work:h("section",{class:"problem-list"},[h("h2",{},["В работе"])]),result:h("section",{class:"problem-list"},[h("h2",{},["Результаты"])] )};
+        var counts={attention:0,work:0,result:0};
         items.forEach(function(p){
           var routes=p.routes||[], people=(p.people||[]).filter(function(u){return u.detected||routes.some(function(x){return x.manager_id===u.id;});});
           var choices=h("div",{class:"problem-people"}), checks=[];
@@ -1102,6 +1104,12 @@
           var note=h("textarea",{class:"inp problem-note-input",rows:3,placeholder:"Например, отработать представление и вопрос об имени клиента"});
           note.value="Отработать критерий «"+p.title+"». Разобрать примеры звонков и повторить нужный этап разговора.";
           var trainer=trainerPicker();
+          var suggest=h("button",{class:"btn ghost sm",type:"button",onclick:function(){
+            api("/api/clients").then(function(c){var words=(p.title+" "+(p.description||"")).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(function(w){return w.length>4;});
+              var ranked=(c.clients||[]).map(function(x){var text=(x.description+" "+x.role).toLowerCase();return {client:x,score:words.filter(function(w){return text.indexOf(w.slice(0,5))>=0;}).length};}).sort(function(a,b){return b.score-a.score;});
+              if(ranked.length){trainer.value=ranked[0].client.id;suggest.textContent="Подсказка: "+ranked[0].client.name;}
+            }).catch(function(e){alert(e.message);});
+          }},["Подобрать клиента"]);
           var due=h("input",{class:"inp",type:"date","aria-label":"Срок поручения"});
           var recipient=me.role==="owner"?h("select",{class:"inp","aria-label":"Кому передать поручение"},[
             h("option",{value:""},["По руководителю каждого сотрудника"]),
@@ -1122,7 +1130,7 @@
           }},["Передать поручение"]);
           var compose=h("details",{class:"problem-compose"},[
             h("summary",{},[me.role==="owner"?"Назначить задачу":"Передать менеджеру"]),
-            h("div",{class:"problem-compose-body"},[h("b",{},["Сотрудники, которым нужно отработать критерий"]),choices,recipient?h("label",{},["Кому направить поручение",recipient]):null,h("label",{},["Подсказка к поручению — можно изменить",note]),h("label",{},["Клиент для тренировки (необязательно)",trainer]),h("div",{class:"toolbar"},[h("label",{},["Срок выполнения поручения (необязательно)",due]),button]),error])
+            h("div",{class:"problem-compose-body"},[h("b",{},["Сотрудники, которым нужно отработать критерий"]),choices,recipient?h("label",{},["Кому направить поручение",recipient]):null,h("label",{},["Подсказка к поручению — можно изменить",note]),h("label",{},["Клиент для тренировки (необязательно)",trainer]),suggest,h("div",{class:"toolbar"},[h("label",{},["Срок выполнения поручения (необязательно)",due]),button]),error])
           ]);
           var details=h("details",{class:"problem-history"},[h("summary",{},["История действий"]),...(p.history||[]).map(function(a){return h("p",{},[h("b",{},[a.actor_name+" · "+new Date(a.created).toLocaleString("ru-RU")]),a.note?" — "+a.note:" — действие обновлено"]);})]);
           var lastCheck=(p.rechecks||[])[0];
@@ -1148,8 +1156,10 @@
             }},["Закрыть проблему"]):null;
             checkControls=h("div",{class:"toolbar"},[(!lastCheck||lastCheck.verdict)?days:null,(!lastCheck||lastCheck.verdict)?checkButton:null,closeButton]);
           }
-          var examples=(p.examples||[]).map(function(e){return h("p",{class:"quote"},["«"+e.quote+"» · "+e.manager+" · Звонок от "+new Date(e.created).toLocaleDateString("ru-RU")+" ",h("button",{class:"lnk",type:"button",onclick:function(){state.call=e.callId;go("call");}},["Открыть звонок"])]);});
-          box.appendChild(h("article",{class:"card p problem-card"},[
+          var examples=(p.examples||[]).map(function(e){return h("p",{class:"quote"},["«"+e.quote+"» · "+e.manager+" · Звонок от "+new Date(e.created).toLocaleDateString("ru-RU")+" ",h("button",{class:"lnk",type:"button",onclick:function(){state.callSource=null;state.call=e.callId;state.callAt=e.at;go("call");}},["Открыть с таймкода"])]);});
+          var group=p.status==="closed"||(p.taskResults||[]).some(function(t){return t.reviewed_at&&t.new_calls>=5;})?"result":routes.length?"work":"attention";
+          counts[group]++;
+          groups[group].appendChild(h("article",{class:"card p problem-card"},[
             h("div",{class:"ch"},[h("h2",{},[p.title]),h("span",{class:"tag "+(p.confidence==="мало данных"?"warn":"mute")},[p.confidence||"Проблема"])]),
             h("p",{class:"sub2"},[p.calls!=null?"Критерий нарушен в "+p.calls+" из "+p.sample+" проверенных звонков за 30 дней ("+p.frequency+"% звонков)":"Нет новых звонков по критерию"]),
             ...examples,
@@ -1161,6 +1171,7 @@
             details
           ]));
         });
+        Object.keys(groups).forEach(function(k){if(counts[k])box.appendChild(groups[k]);});
       }).catch(function(e){if(box.isConnected)fail(box,e);});
     }
     refreshProblemScreen=load;load();
@@ -1679,6 +1690,14 @@
       ]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Проверка по оценочной карте"])]), findingsList(c.findings, callManagerName)]));
       box.appendChild(h("div", { class: "card" }, [h("div", { class: "ch" }, [h("h2", {}, ["Расшифровка"]), c.loss_at != null ? h("span", { class: "hint" }, ["Таймкод отмечает фрагмент разговора с сигналом риска потери сделки."]) : null]), transcriptBox(c.transcript, c.loss_at)]));
+      if(state.callAt!=null){
+        var at=Number(state.callAt);state.callAt=null;
+        var audio=box.querySelector("audio");
+        if(audio&&Number.isFinite(at)&&at>=0){var seek=function(){audio.currentTime=Math.min(at,Number.isFinite(audio.duration)?audio.duration:at);};
+          if(audio.readyState>=1)seek();else audio.addEventListener("loadedmetadata",seek,{once:true});
+          audio.scrollIntoView({block:"center",behavior:"smooth"});
+        }
+      }
     }).catch(function (e) { fail(box, e); });
   }
 
