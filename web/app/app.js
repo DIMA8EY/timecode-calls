@@ -94,6 +94,7 @@
 
   /* ===================== вход и регистрация ===================== */
   function showAuth(mode, notice) {
+    if(assistantWidget) { assistantWidget.remove(); assistantWidget=null; }
     $("#app").classList.remove("on");
     var box = $("#auth"); box.hidden = false; box.innerHTML = "";
     var reg = mode === "register";
@@ -184,6 +185,7 @@
       RUBRIC = r.rubric;
       if (paidReturn || crmOAuthReturn) history.replaceState(null, "", location.pathname + location.hash);
       $("#auth").hidden = true; $("#app").classList.add("on");
+      mountAssistantWidget();
       $("#acctName").textContent = me.name;
       $("#acctRole").textContent = ROLE_NAME[me.role] + " · " + info.company;
       startProblemNotificationPolling();
@@ -336,7 +338,6 @@
     { k: "analytics", t: "Аналитика", i: "ana", r: ["owner", "rop", "mgr"] },
     { k: "audit", t: "Отчёт по звонкам", i: "report", r: ["owner", "rop"] },
     { k: "problems", t: "Проблемы", i: "problem", r: ["owner", "rop"] },
-    { k: "assistant", t: "Помощник", i: "train", r: ["owner", "rop"] },
     { k: "rank", t: "Рейтинг", i: "rank", r: ["owner", "rop", "mgr"] },
     { k: "team", t: "Команда", i: "team", r: ["owner", "rop"] },
     { k: "rubric", t: "Оценочная карта", i: "rub", r: ["owner", "rop"] },
@@ -532,7 +533,7 @@
     if (info && info.verified === false) r.appendChild(verifyBanner());
     var notice = currentAccessNotice(k);
     if (notice) r.appendChild(notice);
-    ({ dash: scrDash, calls: scrCalls, call: scrCall, upload: scrUpload, train: scrTrain, mytasks: scrMyTasks, rank: scrRank, analytics: scrAnalytics, audit: scrAudit, problems: scrProblems, assistant: scrAssistant, team: scrTeam, rubric: scrRubric, settings: scrSettings, plans: scrPlans, integr: scrIntegr, admin: scrAdmin }[k])(r);
+    ({ dash: scrDash, calls: scrCalls, call: scrCall, upload: scrUpload, train: scrTrain, mytasks: scrMyTasks, rank: scrRank, analytics: scrAnalytics, audit: scrAudit, problems: scrProblems, team: scrTeam, rubric: scrRubric, settings: scrSettings, plans: scrPlans, integr: scrIntegr, admin: scrAdmin }[k])(r);
     window.scrollTo({ top: 0 });
   }
   function ruTitle(code) { var c = (RUBRIC || []).filter(function (x) { return x.code === code; })[0]; return c ? c.title : code; }
@@ -670,18 +671,35 @@
     return JSON.stringify(stable);
   }
   var dashboardCache=null;
-  function scrAssistant(r) {
+  var assistantWidget=null;
+  function mountAssistantWidget() {
+    if(assistantWidget) { assistantWidget.remove(); assistantWidget=null; }
+    if(!me || (me.role!=="owner" && me.role!=="rop")) return;
     var questions=["Какие звонки проверить?","Что чаще не получается?","Как изменилось качество?","Как работают менеджеры?"];
-    var result=h("div",{class:"card p"},["Выберите вопрос о звонках за последние 7 дней."]);
-    var buttons=questions.map(function(q,i){return h("button",{class:"btn ghost",type:"button",onclick:function(){
+    var result=h("div",{class:"tc-chat-result","aria-live":"polite"},["Выберите вопрос о звонках за последние 7 дней."]);
+    var panel=h("section",{class:"tc-chat-panel",role:"dialog","aria-label":"Помощник руководителя",hidden:""});
+    var launcher=h("button",{class:"tc-chat-launch",type:"button","aria-label":"Открыть помощника","aria-expanded":"false",html:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l2-4a8.5 8.5 0 1 1 15-4.5Z"/><path d="M9 11h7M9 14h4"/></svg>'});
+    function open(value) {
+      panel.hidden=!value; launcher.setAttribute("aria-expanded",String(value));
+      launcher.setAttribute("aria-label",value?"Закрыть помощника":"Открыть помощника");
+      if(value) close.focus(); else launcher.focus();
+    }
+    var close=h("button",{class:"tc-chat-close",type:"button","aria-label":"Закрыть помощника",onclick:function(){open(false);}},["×"]);
+    var buttons=questions.map(function(q,i){return h("button",{class:"tc-chat-question",type:"button",onclick:function(){
       result.replaceChildren(loading());
       jpost("/api/sales-assistant",{question:i}).then(function(d){
-        result.replaceChildren(h("h3",{},[q]),h("p",{style:"white-space:pre-line"},[d.text]));
-        (d.calls||[]).forEach(function(c){result.appendChild(h("button",{class:"btn ghost sm",type:"button",onclick:function(){state.callSource=null;state.call=c.id;go("call");}},["Открыть звонок #"+c.id+(c.at!=null?" · "+mmss(c.at):"")]));});
+        result.replaceChildren(h("b",{},[q]),h("p",{style:"white-space:pre-line"},[d.text]));
+        (d.calls||[]).forEach(function(c){result.appendChild(h("button",{class:"tc-chat-question",type:"button",onclick:function(){
+          open(false); state.callSource=null;state.call=c.id;go("call");
+        }},["Открыть звонок #"+c.id+(c.at!=null?" · "+mmss(c.at):"")]));});
       }).catch(function(e){result.replaceChildren(h("p",{class:"err"},[e.message]));});
     }},[q]);});
-    r.appendChild(h("section",{class:"card p"},[h("h2",{},["Помощник руководителя"]),h("p",{class:"sub2"},["Ответы по сохранённым разборам вашей компании."]),h("div",{style:"display:flex;flex-wrap:wrap;gap:8px"},buttons)]));
-    r.appendChild(result);
+    panel.appendChild(h("header",{class:"tc-chat-header"},[h("b",{},["Помощник руководителя"]),close]));
+    panel.appendChild(h("div",{class:"tc-chat-body"},[result,h("div",{class:"tc-chat-questions"},buttons)]));
+    launcher.addEventListener("click",function(){open(panel.hidden);});
+    panel.addEventListener("keydown",function(e){if(e.key==="Escape") open(false);});
+    assistantWidget=h("div",{class:"tc-chat-widget"},[panel,launcher]);
+    document.body.appendChild(assistantWidget);
   }
   function scrDash(r) {
     var identity=String(me.id)+":"+String(me.company_id||"")+":"+me.role;
