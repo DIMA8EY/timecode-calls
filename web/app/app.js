@@ -2500,6 +2500,15 @@
     go2.addEventListener("click", function () { close(); onYes(); });
     close = openModal(title, [h("p", {}, [text]), h("div", { class: "row" }, [h("button", { class: "btn ghost", type: "button", onclick: function () { close(); } }, ["Отмена"]), go2])]);
   }
+  function supervisorSavedModal(employee, supervisor){
+    var close, confirm=h("button",{class:"btn",type:"button"},["Понятно"]);
+    confirm.addEventListener("click",function(){close();});
+    close=openModal("Руководитель сохранён",[
+      h("p",{},[supervisor?"Для сотрудника «"+employee+"» назначен руководитель «"+supervisor+"». Поручения по проблемам можно передавать этому руководителю.":"У сотрудника «"+employee+"» снято назначение руководителя."]),
+      h("div",{class:"row"},[confirm])
+    ]);
+    confirm.focus();
+  }
   var teamCacheUserId = null, teamCacheData = null, teamCacheSignature = null;
   function scrTeam(r) {
     var cachedTeam = teamCacheUserId === me.id ? teamCacheData : null;
@@ -2546,8 +2555,9 @@
               supervisorSelect.value=supervisor?String(supervisor.id):"";
               supervisorSelect.addEventListener("change",function(){
                 supervisorSelect.disabled=true;
+                var selected=supervisors.find(function(x){return String(x.id)===supervisorSelect.value;});
                 jpost("/api/users/"+u.id+"/supervisor",{supervisorId:supervisorSelect.value?Number(supervisorSelect.value):null})
-                  .then(function(){note(true,"Руководитель сохранён");load();})
+                  .then(function(){load();supervisorSavedModal(u.name,selected?selected.name:null);})
                   .catch(function(e){supervisorSelect.disabled=false;supervisorSelect.value=supervisor?String(supervisor.id):"";note(false,e.message);});
               });
               supervisorCell=supervisorSelect;
