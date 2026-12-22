@@ -1453,6 +1453,10 @@ const server = http.createServer(async (req, res) => {
       if (!store.isAdmin(user)) throw new HttpError(403, "Нет доступа");
       return send(res, 200, { ...store.adminData(), partnerApplications: store.listPartnerApplications(), partnerCommissions: store.listPartnerCommissions(), partnerPayoutRequests: store.listPartnerPayoutRequests(), refunds:listRefunds(), refundRequests:store.listRefundRequests() });
     }
+    if(req.method==="GET" && url==="/api/admin/company-insights"){
+      if(!store.isAdmin(user))throw new HttpError(403,"Нет доступа");
+      return send(res,200,{insights:store.companyInsights()});
+    }
     if (req.method === "POST" && url === "/api/admin/manage") {
       if (!store.isAdmin(user)) throw new HttpError(403,"Нет доступа");
       const b = await json<{entity?:unknown;id?:unknown;action?:unknown}>(req);

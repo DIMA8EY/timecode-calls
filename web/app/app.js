@@ -3512,6 +3512,23 @@
         kpi("Звонки", String(d.totalCalls), ""),
         kpi("Заявки", String(d.leads.length), "")
       ]));
+      var insightsBox=h("section",{class:"card p"},[h("h3",{},["Эффективность компаний"]),loading()]);
+      box.appendChild(insightsBox);
+      api("/api/admin/company-insights").then(function(data){
+        var insights=data.insights||[];
+        insightsBox.replaceChildren(h("h3",{},["Эффективность компаний"]),h("p",{class:"sub2"},["По сохранённым оценкам звонков. Кандидат в кейсы требует проверки результата и согласия клиента."]));
+        if(!insights.length){insightsBox.appendChild(h("p",{class:"sub2"},["Пока нет оценённых звонков."]));return;}
+        var names=new Map(d.companies.map(function(c){return [c.id,c.name];}));
+        var table=h("table",{style:"min-width:740px"},[
+          h("thead",{},[h("tr",{},["Компания","Первый звонок","Активные дни","Динамика оценки","Кейс"].map(function(t){return h("th",{},[t]);}))]),
+          h("tbody",{},insights.map(function(i){return h("tr",{},[
+            h("td",{},[names.get(i.companyId)||"Компания #"+i.companyId]),h("td",{},[new Date(i.first).toLocaleDateString("ru-RU")]),
+            h("td",{},[String(i.activeDays)+" · "+i.calls+" звонков"]),
+            h("td",{},[i.change===null?"Мало данных для сравнения":i.startScore+" → "+i.endScore+" ("+(i.change>0?"+":"")+i.change+")"]),
+            h("td",{},[i.candidate?h("span",{class:"tag good"},["Кандидат"]):"—"])
+          ]);}))]);
+        insightsBox.appendChild(h("div",{class:"tw"},[table]));
+      }).catch(function(e){insightsBox.appendChild(h("p",{class:"err"},[e.message]));});
       api("/api/admin/storage-integrity").then(function (inv) {
         function inventoryCard(data) {
           var rows=data.items||[];

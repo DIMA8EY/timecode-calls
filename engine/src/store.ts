@@ -3014,6 +3014,26 @@ export function setPartnerPayoutRequestStatus(id:number,status:'paid'|'rejected'
 const ADMIN_EMAIL = "dimasu2008@mail.ru";
 export function isAdmin(user: User): boolean { return user.email === ADMIN_EMAIL && isEmailVerified(user.id); }
 
+/** Агрегаты для внутренней админки. Использует сохранённые оценки звонков. */
+export function companyInsights(){
+  const rows=db.prepare(`SELECT company_id,created,score FROM calls WHERE status='done' AND COALESCE(kind,'talk')='talk'
+    AND mock=0 AND duration>0 AND score IS NOT NULL ORDER BY created`).all() as {company_id:number;created:number;score:number}[];
+  const grouped=new Map<number,typeof rows>();
+  for(const row of rows){const list=grouped.get(row.company_id)??[];list.push(row);grouped.set(row.company_id,list);}
+  const day=86400000;
+  return [...grouped.entries()].map(([companyId,list])=>{
+    const first=list[0]!.created,last=list[list.length-1]!.created,span=last-first;
+    const activeDays=new Set(list.map(x=>Math.floor(x.created/day))).size;
+    const initial=list.filter(x=>x.created<first+7*day),recent=list.filter(x=>x.created>=last-7*day);
+    const average=(a:typeof rows)=>a.length?Math.round(a.reduce((s,x)=>s+x.score,0)/a.length):null;
+    const startScore=average(initial),endScore=average(recent);
+    const comparable=span>=14*day&&initial.length>=5&&recent.length>=5;
+    const change=comparable&&startScore!==null&&endScore!==null?endScore-startScore:null;
+    return {companyId,first,last,activeDays,calls:list.length,startScore,endScore,initialCalls:initial.length,recentCalls:recent.length,change,
+      candidate:span>=29*day&&list.length>=30&&comparable&&change!==null&&change>=10};
+  });
+}
+
 const ANALYTICS_EVENTS = new Set(["registration", "first_call_uploaded", "first_report", "demo_booked", "payment"]);
 export type AnalyticsEvent = typeof ANALYTICS_EVENTS extends Set<infer T> ? T : never;
 export function recordAnalyticsEvent(user: User | null, event: string, utm?: Record<string, unknown>, companyId?: number): boolean {
