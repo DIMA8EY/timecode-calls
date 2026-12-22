@@ -1,5 +1,6 @@
 import { request as httpsRequest } from "node:https";
 import { db } from "./store.js";
+import { companyPlan } from "./store.js";
 
 export type ClientAlertType = "deal_risk" | "low_score" | "repeated_criterion" | "quality_drop" | "daily_digest" | "weekly_digest";
 export type AdminAlertType = "company_registered" | "first_call" | "payment" | "processing_error" | "partner_registered";
@@ -68,12 +69,17 @@ export function telegramConfigured() { return !!(process.env.TG_TOKEN && process
 
 export async function sendAdminTelegram(text: string): Promise<boolean> {
   if (!telegramConfigured()) return false;
+  return sendTelegram(process.env.TG_CHAT!, text);
+}
+
+export async function telegramApi(method: string, payload: object): Promise<unknown> {
+  if (!process.env.TG_TOKEN) return null;
   try {
-    const body = JSON.stringify({chat_id:process.env.TG_CHAT,text:text.slice(0,3900)});
-    return await new Promise<boolean>(resolve => {
+    const body = JSON.stringify(payload);
+    return await new Promise<unknown>(resolve => {
       const req = httpsRequest({
         hostname:"api.telegram.org", servername:"api.telegram.org", port:443,
-        path:"/bot" + process.env.TG_TOKEN + "/sendMessage", method:"POST",
+        path:"/bot" + process.env.TG_TOKEN + "/" + method, method:"POST",
         headers:{"Content-Type":"application/json","Content-Length":Buffer.byteLength(body)},
         lookup: ((_host: string, options: {all?: boolean}, callback: Function) => {
           const address = process.env.TG_API_IP || "149.154.167.220";
@@ -86,15 +92,19 @@ export async function sendAdminTelegram(text: string): Promise<boolean> {
         res.setEncoding("utf8");
         res.on("data", chunk => { data += chunk; });
         res.on("end", () => {
-          try { resolve(res.statusCode === 200 && JSON.parse(data).ok === true); }
-          catch { resolve(false); }
+          try { const parsed=JSON.parse(data); resolve(res.statusCode === 200 && parsed.ok === true ? parsed.result : null); }
+          catch { resolve(null); }
         });
-        res.on("error", () => resolve(false));
+        res.on("error", () => resolve(null));
       });
-      req.on("error", () => resolve(false));
+      req.on("error", () => resolve(null));
       req.end(body);
     });
-  } catch { return false; } // Never log a URL containing the bot token.
+  } catch { return null; } // Never log a URL containing the bot token.
+}
+
+export async function sendTelegram(chat: string, text: string): Promise<boolean> {
+  return !!await telegramApi("sendMessage",{chat_id:chat,text:text.slice(0,3900),link_preview_options:{is_disabled:true}});
 }
 
 let running = false;
@@ -111,7 +121,11 @@ export function startAdminTelegram() {
       const start = Number((db.prepare("SELECT value FROM telegram_admin_state WHERE key='started'").get() as {value:string}).value);
       const add = (key:string, message:string) => db.prepare("INSERT OR IGNORE INTO telegram_admin_events(key,message) VALUES (?,?)").run(key,message);
       const rows = (sql:string) => db.prepare(sql).all(start) as Array<Record<string,number>>;
-      for (const r of rows("SELECT id FROM companies WHERE created>=?")) add("company:"+r.id,"Новая компания · ID "+r.id);
+      const companies=db.prepare(`SELECT c.id,c.name,u.role FROM companies c
+        LEFT JOIN users u ON u.id=(SELECT id FROM users WHERE company_id=c.id ORDER BY created,id LIMIT 1)
+        WHERE c.created>=?`).all(start) as Array<{id:number;name:string;role:string|null}>;
+      for (const c of companies) add("company:"+c.id,
+        `Новая регистрация Timecode\nКомпания: ${c.name}\nРоль: ${c.role==="rop"?"Руководитель отдела продаж":"Основатель"}\nID компании: #${c.id}`);
       for (const r of rows("SELECT company_id,min(created) created FROM calls GROUP BY company_id HAVING min(created)>=?"))
         add("first:"+r.company_id,"Первый звонок загружен · компания #"+r.company_id);
       for (const r of rows("SELECT id,company_id FROM payments WHERE status='paid' AND paid_at>=?"))

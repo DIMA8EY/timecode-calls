@@ -2799,6 +2799,53 @@
         h("p", { class: "sub2", style: "margin:6px 0 0" }, ["На экране входа нажмите «Забыли пароль?» — ссылка для смены пароля придёт на почту аккаунта и будет действовать 30 минут."])
       ]));
     }
+    if (isOwner) {
+      var tgBox=h("div",{class:"card p"},[loading()]);
+      r.appendChild(tgBox);
+      function loadTelegram() {
+        api("/api/settings/telegram").then(function(d) {
+          var msg=h("p",{class:"sub2",role:"status"});
+          function failed(e) { msg.className="err"; msg.textContent=e.message; }
+          var nodes=[h("b",{style:"font-size:15px"},["Уведомления в Telegram"]),
+            h("p",{class:"sub2"},["Подключение для владельца компании. Выберите события, которые хотите получать."])];
+          if (!d.available.length) {
+            nodes.push(h("p",{class:"sub2"},["Доступно на платном тарифе."]));
+          } else if (!d.configured) {
+            nodes.push(h("p",{class:"sub2"},["Telegram временно недоступен."]));
+          } else if (!d.connected) {
+            var connect=h("button",{class:"btn",type:"button"},["Подключить Telegram"]);
+            connect.onclick=function(){
+              connect.disabled=true;
+              jpost("/api/settings/telegram/connect",{}).then(function(x){
+                var link=h("a",{class:"btn",href:x.url,target:"_blank",rel:"noopener"},["Открыть бота и нажать Старт"]);
+                msg.className="sub2"; msg.replaceChildren(link);
+                var check=h("button",{class:"btn ghost sm",type:"button"},["Проверить подключение"]);
+                check.onclick=loadTelegram; msg.appendChild(check);
+              }).catch(failed).finally(function(){connect.disabled=false;});
+            };
+            nodes.push(connect);
+          } else {
+            nodes.push(h("p",{class:"sub2"},["Чат подключён"]));
+            var checks=[];
+            d.available.forEach(function(t){
+              var input=h("input",{type:"checkbox"}); input.checked=d.types.indexOf(t)!==-1;
+              checks.push({type:t,input:input});
+              nodes.push(h("label",{class:"chk"},[input,h("span",{},[d.labels[t]])]));
+            });
+            var save=h("button",{class:"btn",type:"button"},["Сохранить уведомления"]);
+            save.onclick=function(){
+              jpost("/api/settings/telegram/types",{types:checks.filter(function(x){return x.input.checked;}).map(function(x){return x.type;})})
+                .then(function(){msg.className="ok-msg";msg.textContent="Настройки сохранены";}).catch(failed);
+            };
+            var off=h("button",{class:"btn ghost sm",type:"button"},["Отключить"]);
+            off.onclick=function(){jpost("/api/settings/telegram/disconnect",{}).then(loadTelegram).catch(failed);};
+            nodes.push(save,off);
+          }
+          nodes.push(msg); tgBox.replaceChildren.apply(tgBox,nodes);
+        }).catch(function(e){tgBox.replaceChildren(h("p",{class:"err"},[e.message]));});
+      }
+      loadTelegram();
+    }
   }
   function showRecover() {
     var box = $("#auth"); box.hidden = false; box.innerHTML = "";

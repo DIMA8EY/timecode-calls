@@ -14,6 +14,7 @@ import { llmName, complete } from "./llm.js";
 import { stepClient, gradeTraining, SCENARIO } from "./trainer.js";
 import * as store from "./store.js";
 import { adminAlertSummary, startAdminTelegram, telegramConfigured } from "./telegram-alerts.js";
+import * as clientTelegram from "./client-telegram.js";
 import { forwardShiftLead, shiftOrigin } from "./shift-leads.js";
 import { ASSISTANT_QUESTIONS, salesAssistant } from "./sales-assistant.js";
 import { UserError, userMsg } from "./errors.js";
@@ -1310,6 +1311,25 @@ const server = http.createServer(async (req, res) => {
     }
     if (!user && store.blockedCompanySession(sessionToken)) throw new HttpError(403,"Доступ компании приостановлен администратором. Обратитесь в поддержку.");
     if (!user) throw new HttpError(401, "Нужно войти");
+    if (url.startsWith("/api/settings/telegram")) {
+      if (user.role !== "owner") throw new HttpError(403, "Подключение доступно владельцу");
+      try {
+        if (req.method === "GET" && url === "/api/settings/telegram")
+          return send(res,200,clientTelegram.clientTelegramView(user.company_id));
+        if (req.method === "POST" && url === "/api/settings/telegram/connect")
+          return send(res,200,{url:clientTelegram.beginClientTelegram(user.company_id)});
+        if (req.method === "POST" && url === "/api/settings/telegram/types") {
+          const b=await json<{types?:unknown}>(req);
+          clientTelegram.saveClientTelegram(user.company_id,b.types);
+          return send(res,200,{ok:true});
+        }
+        if (req.method === "POST" && url === "/api/settings/telegram/disconnect") {
+          clientTelegram.disconnectClientTelegram(user.company_id);
+          return send(res,200,{ok:true});
+        }
+      } catch (e) { throw new HttpError(400,userMsg(e,"Не удалось изменить подключение")); }
+      throw new HttpError(404,"Не найдено");
+    }
     const canManage = user.role !== "mgr";
     if (url==="/api/sales-assistant" && req.method==="POST") {
       if (!canManage) throw new HttpError(403,"Нет доступа");
@@ -2168,7 +2188,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 export { server };
-if (!process.env.NO_LISTEN) startAdminTelegram();
+if (!process.env.NO_LISTEN) { startAdminTelegram(); clientTelegram.startClientTelegram(); }
 if (!process.env.NO_LISTEN) server.listen(PORT, () => console.log(`Таймкод: http://localhost:${PORT}   (демо для встреч: /demo)`));
 
 process.on("unhandledRejection", (e) => console.error("unhandledRejection", e));
