@@ -51,6 +51,7 @@ describe("retention policy", () => {
     store.db.prepare("UPDATE calls SET audio='missing-synthetic.mp3' WHERE id=?").run(id);
     const inventory=store.storageIntegrityInventory();
     expect(inventory.missingReferences).toBe(1);
+    expect(inventory.items.find(item=>item.entity_type==="call" && item.entity_id===id)).toMatchObject({audio_referenced:1,audio_exists:0});
     expect(JSON.stringify(inventory)).not.toContain("missing-synthetic");
     store.logDataAccess(company.company_id,company.id,"call",id,"audio_stream","authorized");
     const event=store.db.prepare("SELECT company_id,actor_id,object_type,object_id,action,outcome FROM data_access_events ORDER BY id DESC LIMIT 1").get();

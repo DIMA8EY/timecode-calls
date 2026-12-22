@@ -1406,7 +1406,7 @@ export function storageIntegrityInventory(offset=0,limit=100) {
         CASE WHEN t.findings IS NOT NULL THEN 1 ELSE 0 END,t.findings_created_at,t.retention_legacy_hold,t.legal_hold
       FROM trainings t
     ) ORDER BY created DESC,entity_type,entity_id LIMIT ? OFFSET ?`).all(Math.min(100,Math.max(1,limit|0)),Math.max(0,offset|0)) as Array<Record<string,unknown>>;
-  for(const item of items) { item.audio_exists=item.audio_ref!=null&&audioAvailable(String(item.audio_ref))?1:0; delete item.audio_ref; }
+  for(const item of items) { item.audio_referenced=item.audio_ref!=null?1:0; item.audio_exists=item.audio_ref!=null&&audioAvailable(String(item.audio_ref))?1:0; delete item.audio_ref; }
   return { generatedAt:now(), audioFiles, orphanFiles, references:refs.length, missingReferences, totalObjects, offset:Math.max(0,offset|0), limit:Math.min(100,Math.max(1,limit|0)), companies, items };
 }
 

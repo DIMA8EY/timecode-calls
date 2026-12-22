@@ -3551,7 +3551,7 @@
             h("thead",{},[h("tr",{},["Компания ID","Тип","ID объекта","Создан","Аудио","Транскрипция","Результат","Legacy hold","Legal hold"].map(function(t){return h("th",{},[t]);}))]),
             h("tbody",{},rows.map(function(x){return h("tr",{},[
               h("td",{class:"mono"},[String(x.company_id)]),h("td",{},[x.entity_type==="call"?"Звонок":"Тренажёр"]),h("td",{class:"mono"},[String(x.entity_id)]),
-              h("td",{},[when(x.created)]),h("td",{},[x.entity_type!=="call"?"не хранится":x.audio_exists?"есть":"отсутствует"]),
+              h("td",{},[when(x.created)]),h("td",{},[x.audio_exists?"есть":x.audio_referenced?"файл отсутствует":"не сохранено"]),
               h("td",{},[x.transcript_present?"есть":"нет"]),h("td",{},[x.result_present?"есть":"нет"]),h("td",{},[x.legacy_hold?"да":"нет"]),h("td",{},[x.legal_hold?"да":"нет"])
             ]);}))
           ]);
