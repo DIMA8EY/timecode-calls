@@ -67,6 +67,14 @@ export function telegramConfigured() { return !!(process.env.TG_TOKEN && process
 
 export async function sendAdminTelegram(text: string): Promise<boolean> {
   if (!telegramConfigured()) return false;
+  if (process.env.TG_RELAY === "ssh") {
+    // The local worker retrieves this durable queue over authenticated SSH.
+    // No Telegram credentials or message contents are exposed through a public endpoint.
+    db.exec(`CREATE TABLE IF NOT EXISTS telegram_relay_queue (
+      id INTEGER PRIMARY KEY, message TEXT NOT NULL, created INTEGER NOT NULL, delivered INTEGER NOT NULL DEFAULT 0)`);
+    db.prepare("INSERT INTO telegram_relay_queue(message,created) VALUES (?,?)").run(text.slice(0,3900),Date.now());
+    return true;
+  }
   try {
     const r = await fetch("https://api.telegram.org/bot" + process.env.TG_TOKEN + "/sendMessage", {
       method:"POST", headers:{"Content-Type":"application/json"},
