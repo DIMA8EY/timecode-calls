@@ -1109,7 +1109,6 @@ export const MIGRATIONS: string[][] = [
   ],
   [ // 39: срок платёжного заказа
     "ALTER TABLE payments ADD COLUMN periods INTEGER NOT NULL DEFAULT 1",
-    "ALTER TABLE payments ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0",
   ],
   [ // 40: срок тарифа, принятый в заказе
     "ALTER TABLE offer_acceptances ADD COLUMN periods INTEGER NOT NULL DEFAULT 1",
@@ -1138,6 +1137,9 @@ export const MIGRATIONS: string[][] = [
     "ALTER TABLE problem_task_assignments ADD COLUMN reviewed_at INTEGER",
     "ALTER TABLE problem_task_assignments ADD COLUMN baseline_calls INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE problem_task_assignments ADD COLUMN baseline_bad INTEGER NOT NULL DEFAULT 0",
+  ],
+  [ // 44: отличаем тестовые платежи от боевых в существующих базах
+    "ALTER TABLE payments ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0",
   ],
 ];
 export function migrate(): number {
