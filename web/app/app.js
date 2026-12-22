@@ -446,6 +446,13 @@
     taskToastStack.appendChild(toast);
     window.setTimeout(function(){if(toast.isConnected)toast.remove();},duration||6000);
   }
+  function showSuccessToast(message){
+    if(!taskToastStack){taskToastStack=h("div",{class:"task-toast-stack","aria-live":"polite","aria-relevant":"additions"});document.body.appendChild(taskToastStack);}
+    while(taskToastStack.children.length>=3)taskToastStack.firstElementChild.remove();
+    var toast=h("section",{class:"task-toast",role:"status"},[
+      h("div",{class:"task-toast-heading"},[h("span",{class:"task-toast-label"},["Сохранено"]),h("button",{class:"task-toast-close",type:"button","aria-label":"Закрыть уведомление",onclick:function(){toast.remove();}},["×"])]),h("p",{},[message])]);
+    taskToastStack.appendChild(toast);window.setTimeout(function(){toast.remove();},6000);
+  }
   function showProblemNotification(notification) {
     if (!taskToastStack) {
       taskToastStack = h("div", { class:"task-toast-stack", "aria-live":"polite", "aria-relevant":"additions" });
@@ -1117,6 +1124,14 @@
             ...(p.supervisors||[]).map(function(s){return h("option",{value:s.id},["Руководителю: "+s.name]);}),
             h("option",{value:"direct"},["Напрямую сотрудникам"])
           ]):null;
+          var recipientLabel=recipient?h("label",{},["Кому направить поручение",recipient]):null;
+          function updateRecipientLabel(){
+            if(!recipient)return;
+            var one=checks.filter(function(c){return c.checked;}).length===1;
+            recipient.options[0].textContent=one?"Закреплённому руководителю":"Закреплённым руководителям";
+            recipient.options[recipient.options.length-1].textContent=one?"Напрямую сотруднику":"Напрямую сотрудникам";
+          }
+          checks.forEach(function(c){c.addEventListener("change",updateRecipientLabel);});
           var error=h("p",{class:"err",hidden:true});
           var button=h("button",{class:"btn sm",type:"button",onclick:function(){
             var ids=checks.filter(function(c){return c.checked;}).map(function(c){return Number(c.value);});
@@ -1127,11 +1142,11 @@
             if(recipient&&recipient.value&&recipient.value!=="direct")body.ropId=Number(recipient.value);
             if(recipient&&recipient.value==="direct")body.direct=true;
             if(due.value)body.dueAt=new Date(due.value+"T23:59:59").getTime();
-            jpost("/api/problems/"+p.id+"/assign",body).then(load).catch(function(e){button.disabled=false;error.hidden=false;error.textContent=e.message;});
+            jpost("/api/problems/"+p.id+"/assign",body).then(function(){showSuccessToast("Проблема «"+p.title+"» передана в работу.");load();}).catch(function(e){button.disabled=false;error.hidden=false;error.textContent=e.message;});
           }},["Передать поручение"]);
           var compose=h("details",{class:"problem-compose"},[
             h("summary",{},[me.role==="owner"?"Назначить задачу":"Передать менеджеру"]),
-            h("div",{class:"problem-compose-body"},[h("b",{},["Сотрудники, которым нужно отработать критерий"]),choices,recipient?h("label",{},["Кому направить поручение",recipient]):null,h("label",{},["Поручение",note]),h("label",{},["Клиент для тренировки (необязательно)",trainer]),suggest,h("div",{class:"toolbar"},[h("label",{},["Срок выполнения поручения (необязательно)",due]),button]),error])
+            h("div",{class:"problem-compose-body"},[h("b",{},["Сотрудники, которым нужно отработать критерий"]),choices,recipientLabel,h("label",{},["Поручение",note]),h("label",{},["Клиент для тренировки (необязательно)",trainer]),suggest,h("div",{class:"toolbar"},[h("label",{},["Срок выполнения поручения (необязательно)",due]),button]),error])
           ]);
           var details=h("details",{class:"problem-history"},[h("summary",{},["История действий"]),...(p.history||[]).map(function(a){return h("p",{},[h("b",{},[a.actor_name+" · "+new Date(a.created).toLocaleString("ru-RU")]),a.note?" — "+a.note:" — действие обновлено"]);})]);
           var lastCheck=(p.rechecks||[])[0];
