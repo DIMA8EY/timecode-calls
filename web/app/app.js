@@ -3348,7 +3348,7 @@
 
   /* ===================== тарифы ===================== */
   function scrPlans(r) {
-    var box = h("div", { style: "display:flex;flex-direction:column;gap:16px" }, [loading()]);
+    var box = h("div", { class: "billing-page" }, [loading()]);
     r.appendChild(box);
 
     api("/api/billing/status").then(function (d) {
@@ -3360,11 +3360,23 @@
       var planName = q.id ? ("«" + (q.name || q.id) + "»") : "пробный";
       var hint = q.trial ? "Пробный доступ включает 100 минут анализа звонков и отдельно 10 минут голосового тренажёра."
         : ("Тариф " + planName + (q.until ? (", действует до " + when(q.until)) : "") + ". Лимиты анализа и тренажёра обновляются ежемесячно отдельно.");
-      box.appendChild(h("div", { class: "card p" }, [
-        h("div", { style: "display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap" }, [h("b", {}, ["Ваш тариф: " + planName]), h("span", { class: "mono" }, ["осталось " + q.left + " из " + q.limit + " мин"])]),
-        h("div", { class: "quota-track", style: "margin-top:10px", role: "meter", "aria-label": q.trial ? "Остаток пробных минут" : "Остаток минут тарифа", "aria-valuemin": "0", "aria-valuemax": String(q.limit), "aria-valuenow": String(q.left), "aria-valuetext": q.left + " из " + q.limit + " минут" }, [h("i", { style: "width:" + (q.limit > 0 ? Math.max(0, Math.min(100, q.left / q.limit * 100)) : 0) + "%" })]),
-        h("p", { class: "sub2", style: "margin:10px 0 0" }, [hint]),
-        h("p", { class: "sub2", style: "margin:6px 0 0" }, ["Тренажёр: осталось " + (q.trainerLeft || 0) + " из " + (q.trainerLimit || 0) + " минут"])
+      function quotaMeter(label, left, limit) {
+        var percent = limit > 0 ? Math.max(0, Math.min(100, left / limit * 100)) : 0;
+        return h("div", { class: "billing-meter" }, [
+          h("div", { class: "billing-meter-label" }, [h("span", {}, [label]), h("strong", {}, [left.toLocaleString("ru") + " / " + limit.toLocaleString("ru") + " мин"])]),
+          h("div", { class: "billing-meter-track", role: "meter", "aria-label": label, "aria-valuemin": "0", "aria-valuemax": String(Math.max(1, limit)), "aria-valuenow": String(left) }, [h("i", { style: "width:" + percent + "%" })])
+        ]);
+      }
+      box.appendChild(h("section", { class: "billing-overview" }, [
+        h("div", { class: "billing-overview-head" }, [
+          h("div", {}, [h("div", { class: "billing-kicker" }, ["Управление подпиской"]), h("h2", {}, ["Ваш тариф: " + planName])]),
+          h("span", { class: "billing-status" }, [q.trial ? "Пробный доступ" : "Подписка"])
+        ]),
+        h("p", { class: "billing-hint" }, [hint]),
+        h("div", { class: "billing-meters" }, [
+          quotaMeter("Анализ звонков", Number(q.left || 0), Number(q.limit || 0)),
+          quotaMeter("Голосовой тренажёр", Number(q.trainerLeft || 0), Number(q.trainerLimit || 0))
+        ])
       ]));
       if (info.isAdmin) box.appendChild(h("button",{class:"btn ghost",type:"button",onclick:function(){showPaymentResult("preview",true);}},["Предпросмотр успешной оплаты"]));
 
@@ -3392,12 +3404,15 @@
         });
         return option;
       }));
-      box.appendChild(periodPicker);
+      box.appendChild(h("div", { class: "billing-section-head" }, [
+        h("div", {}, [h("div", { class: "billing-kicker" }, ["Тарифные планы"]), h("h2", {}, ["Выберите тариф"]), h("p", {}, ["Выберите объём и период оплаты. Лимиты обновляются каждый месяц."])]),
+        periodPicker
+      ]));
       var legalCheck = null;
       var canPay = info.user && (info.user.role === "owner" || info.user.role === "rop");
       if (legal && canPay) {
         if (checkoutEnabled && configured) legalCheck = h("input", { type: "checkbox" });
-        var terms = h("div", { class: "card p", style: "margin:12px 0" }, [
+        var terms = h("div", { class: "billing-terms" }, [
           h("p", {}, ["Перед оплатой ознакомьтесь с документами:"]),
           h("a", { href: legal.urls.offer, target: "_blank", rel: "noopener" }, ["Оферта"]), " · ",
           h("a", { href: legal.urls.tariff, target: "_blank", rel: "noopener" }, ["Тарифная спецификация"]), " · ",
@@ -3429,16 +3444,23 @@
           btn = h("p", { class: "sub2", style: "margin-top:10px;font-size:12px" }, [checkoutNote]);
         }
         var feats = [p.minutes.toLocaleString("ru") + " минут анализа/мес", p.trainerMinutes.toLocaleString("ru") + " минут тренажёра/мес", "До " + p.managers + " менеджеров", "Аналитика и рейтинг"];
-        planCards.appendChild(h("div", { class: "plan" + (p.popular ? " hot" : "") }, [
-          p.popular ? h("span", { class: "tag good" }, ["Чаще всего берут"]) : null,
-          h("h3", {}, [p.name]),
-          h("div", { class: "pprice" }, [
-            Number(quote.discountPercent) ? h("s", {}, [Number(p.price).toLocaleString("ru") + " ₽"]): null,
-            h("b", {}, [Number(quote.monthlyPrice).toLocaleString("ru") + " ₽"]), " в месяц",
-            Number(quote.discountPercent) ? h("span", { class: "billing-discount" }, ["Скидка " + quote.discountPercent + "%"]) : null
+        planCards.appendChild(h("article", { class: "billing-plan" + (p.popular ? " featured" : "") }, [
+          h("div", { class: "billing-plan-top" }, [
+            h("span", { class: "billing-plan-symbol", "aria-hidden": "true" }, [p.popular ? "✦" : p.id === "start" ? "Ⅰ" : "Ⅱ"]),
+            p.popular ? h("span", { class: "billing-popular" }, ["Чаще выбирают"]) : null
           ]),
-          h("ul", {}, feats.map(function (f) { return h("li", {}, [f]); })),
-          btn
+          h("h3", {}, [p.name]),
+          h("div", { class: "billing-price", "aria-live": "polite" }, [
+            h("strong", {}, [Number(quote.monthlyPrice).toLocaleString("ru") + " ₽"]),
+            h("span", {}, ["/ месяц"])
+          ]),
+          h("div", { class: "billing-price-detail" }, [
+            Number(quote.discountPercent) ? h("s", {}, [Number(p.price).toLocaleString("ru") + " ₽"]) : null,
+            Number(quote.discountPercent) ? h("span", { class: "billing-discount" }, ["Скидка " + quote.discountPercent + "%"]) : h("span", {}, ["При оплате на месяц"])
+          ]),
+          h("div", { class: "billing-features-label" }, ["Включено в тариф"]),
+          h("ul", { class: "billing-features" }, feats.map(function (f) { return h("li", {}, [f]); })),
+          btn ? (btn.tagName === "BUTTON" ? (btn.className = "btn billing-pay", btn.removeAttribute("style"), btn) : btn) : null
         ]));
         });
       }
